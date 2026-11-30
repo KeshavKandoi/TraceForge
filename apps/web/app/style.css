@@ -111,3 +111,13 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
   background: transparent;
   color: var(--muted);
 }
+.overview-metrics { margin-bottom: 18px; }
+.overview-heading { justify-content: space-between; margin-bottom: 14px; }
+.overview-heading h2 { margin: 0; }
+.overview-heading ~ p + button { margin-top: 12px; }
+.trace-summary summary, .step-detail summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.trace-reference { margin-top: 10px; }
+.trace-reference code { overflow-wrap: anywhere; }
+.step-detail dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0 0 16px; }
+.step-detail dt { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+.step-detail dd { margin: 0; overflow-wrap: anywhere; }
