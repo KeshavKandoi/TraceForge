@@ -1,6 +1,8 @@
-.PHONY: up demo preview init verify config test node-runtime test-node-runtime
+.PHONY: up lite demo preview init verify config test node-runtime test-node-runtime
 up: init
 	docker compose up --build -d
+lite:
+	docker compose -p traceforge-lite -f docker-compose.lite.yml up --build -d
 demo: init
 	docker compose --profile demo up --build -d
 	@echo "Open http://localhost:3000 to try TraceForge."
