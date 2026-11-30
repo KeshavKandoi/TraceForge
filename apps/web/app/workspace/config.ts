@@ -1,7 +1,10 @@
 import "server-only";
 
-export function ingestionEndpoint() {
+export function ingestionEndpoint(host: string | null) {
   const configured = process.env.TRACEFORGE_INGESTION_ENDPOINT;
+  if (!configured && process.env.TRACEFORGE_MULTI_USER === "1" && /^localhost(?::[0-9]+)?$/.test(host ?? "")) {
+    return "http://127.0.0.1:8000/v1/traces";
+  }
   let endpoint = "";
   if (configured) {
     try {
