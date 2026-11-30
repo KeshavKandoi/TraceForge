@@ -64,6 +64,8 @@ Each account owns one isolated workspace. Users can create an account at `/signu
 
 To test the account pages on your Mac, enable multi-user mode with PostgreSQL and the signing secret, leave the public ingestion endpoint unset, and open http://localhost:3000/signup. Public account access uses HTTPS.
 
+From the signed-in workspace at `http://localhost:3000`, **Integrations** also offers a loopback connection URL for a backend running directly on the same machine. Copy the line into that backend’s environment. This route uses the same workspace key and trace isolation as HTTPS ingestion.
+
 Existing demo traces stay in the local workspace. The hosted workspace provides trace search, detail, and service maps. The demo Prometheus metrics are available in the local workspace. Password recovery, per-workspace quotas and key rotation, and production backups and monitoring remain deployment considerations.
 
 ### Local development
