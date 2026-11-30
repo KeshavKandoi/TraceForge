@@ -49,9 +49,17 @@ The default deployment supports authenticated OTLP/HTTP ingestion into a shared 
 
 Configure your TLS reverse proxy to forward only `POST /v1/traces` on the ingestion hostname to FastAPI on port 8000, preserving the Authorization header. Set a request-size limit of 4 MiB and rate limits appropriate for your traffic. Keep the Collector and ClickHouse internal. Serve the workspace over HTTPS behind access control for your team.
 
-For Node.js, open **Integrations**, unlock the workspace, and copy the `TRACEFORGE_DSN` connection line to your app server. Get the optional Node preload file at `/traceforge.cjs`, install `@opentelemetry/auto-instrumentations-node`, and preload the file with `node --require ./traceforge.cjs server.js` using your actual entry file. When testing with a local `.env`, add `--env-file=.env` on Node.js 22. The helper converts the connection URL into OpenTelemetry exporter settings. Other languages and existing SDK setups can use **Advanced OpenTelemetry configuration**.
+For an app running on the TraceForge Node.js runtime, open **Integrations**, copy the `TRACEFORGE_DSN` connection line into the app's server environment, and redeploy. Other runtimes with an existing SDK can use **Advanced OpenTelemetry configuration**.
 
 Make a request to your app and look for it in **Trace Explorer**. The gateway accepts uncompressed OTLP/HTTP protobuf batches up to 4 MiB. Keep the connection URL in server-side configuration. For separate customer workspaces, use the multi-user configuration below.
+
+### Offer the pre-instrumented Node.js runtime
+
+The deployment operator runs `make node-runtime` to build `traceforge-node:22`. Use that image as the application's Node.js 22 base image and keep its existing application installation and start command. For a remote deployment, publish the base image to a registry your host can pull from. Keep the runtime's `NODE_OPTIONS` preload in effect and supply the DSN through the deployment environment before Node starts.
+
+Apps on this runtime need only `TRACEFORGE_DSN` to enable incoming Node HTTP tracing. It records HTTP method, response status, and timing. Application-specific work such as calls inside a WebSocket handler still needs instrumentation that understands those operations. Tracing stays off when the DSN is absent. Use a reachable HTTPS ingestion URL for apps running in a separate container or on another server.
+
+Run `make test-node-runtime` to exercise the unchanged HTTP fixture with and without a DSN.
 
 ### Deploy with separate customer workspaces
 
