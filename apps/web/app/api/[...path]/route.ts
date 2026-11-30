@@ -4,7 +4,7 @@ import { localPreviewToken } from "../../local-preview";
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, endpoint: string, body?: string) {
-  const previewToken = /^(traces|metrics|services\/graph)/.test(endpoint)
+  const previewToken = /^(traces|overview|metrics|services\/graph)/.test(endpoint)
     ? localPreviewToken(request.headers.get("host")) : "";
   const authorization = request.headers.get("authorization") || (previewToken ? `Bearer ${previewToken}` : "");
   const headers = new Headers({ authorization });
@@ -29,7 +29,7 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
 
 export async function GET(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
-  if (!/^(traces(\/[0-9a-f]{32})?|metrics|services\/graph|integrations\/ingestion-key|auth\/session)$/.test(endpoint)) {
+  if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/ingestion-key|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
   return proxy(request, endpoint);
