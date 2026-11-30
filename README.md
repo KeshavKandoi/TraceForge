@@ -1,0 +1,134 @@
+# TraceForge
+
+**See every dependency. Understand every delay.**
+
+TraceForge is an early single-workspace distributed tracing application for local self-hosting. It reads retained OpenTelemetry spans directly from ClickHouse and reads HTTP performance metrics from a separate Prometheus pipeline.
+
+```mermaid
+flowchart LR
+  App[Instrumented application] -->|OTLP or Zipkin| Collector
+  Collector -->|Batched span inserts| ClickHouse
+  Demo[Demo API and Celery] -->|Prometheus scrape| Prometheus
+  Collector -->|Prometheus scrape| Prometheus
+  ClickHouse --> API[FastAPI query service]
+  Prometheus --> API
+  API --> Web[Next.js dashboard]
+```
+
+## Try TraceForge
+
+The home page includes an interactive sample trace waterfall that visitors can explore directly in their browser. When hosting a public preview, share the homepage URL. Workspace access requires the instance's operator token.
+
+## Run your own instance
+
+For testing on your Mac without entering a token, run `make preview` and open http://localhost:3000/workspace. The preview lets the local browser read trace data through the server. Use it only on your own machine and keep it off public reverse proxies. Run `make demo` to return to the standard token-protected workspace.
+
+After downloading the source, open a terminal in the project directory. With Docker and Compose v2 running and Make and OpenSSL available, start the demo:
+
+```sh
+make demo
+```
+
+On first run, Make creates a private `.env` with random local credentials. It reuses your settings on subsequent runs. Open http://localhost:3000, click **Open workspace**, and enter the `TRACEFORGE_TOKEN` from `.env`.
+
+Generate a sample trace with `curl --fail -X POST http://localhost:8001/demo/queue`. Paste the returned trace ID into Trace Explorer. Batch exports and background tasks can take several seconds. Use `docker compose --profile demo logs collector api worker` to check startup or ingest errors.
+
+Run `make up` to connect your own application without the demo. The demo generates synthetic traffic when a scenario endpoint is called. Available scenarios are `fast`, `slow`, `database`, `queue`, `delayed`, `task-error`, `retry`, `error`, and `workflow`. The workflow uses synthetic model activity and never calls a provider. The worker delay histogram includes deliberate scheduling delay and uses wall-clock timestamps from the producer and worker.
+
+## Optional PostgreSQL connection
+
+Set `DATABASE_URL` in the root `.env` to your PostgreSQL connection string. For Neon, copy the full URL from **Connect**, including its TLS parameters. Compose passes the URL to FastAPI. The demo continues to use its own local PostgreSQL service.
+
+After starting the API, run `curl --fail http://localhost:8000/health/postgres` to check the connection. The endpoint runs a read-only query. Multi-user mode initializes its account and session tables in this database.
+
+## Instrument an application
+
+### Connect an application from another server
+
+The default deployment supports authenticated OTLP/HTTP ingestion into a shared workspace. Set `TRACEFORGE_INGESTION_KEY` in the host's backend environment to a separate secret generated with `openssl rand -hex 32`. Set `TRACEFORGE_INGESTION_ENDPOINT` to your public HTTPS URL ending in `/v1/traces`, then restart the API and web services. Share the key privately with app operators.
+
+Configure your TLS reverse proxy to forward only `POST /v1/traces` on the ingestion hostname to FastAPI on port 8000, preserving the Authorization header. Set a request-size limit of 4 MiB and rate limits appropriate for your traffic. Keep the Collector and ClickHouse internal. Serve the workspace over HTTPS behind access control for your team.
+
+For Node.js, open **Integrations**, unlock the workspace, and copy the `TRACEFORGE_DSN` connection line to your app server. Get the optional Node preload file at `/traceforge.cjs`, install `@opentelemetry/auto-instrumentations-node`, and preload the file with `node --require ./traceforge.cjs server.js` using your actual entry file. When testing with a local `.env`, add `--env-file=.env` on Node.js 22. The helper converts the connection URL into OpenTelemetry exporter settings. Other languages and existing SDK setups can use **Advanced OpenTelemetry configuration**.
+
+Make a request to your app and look for it in **Trace Explorer**. The gateway accepts uncompressed OTLP/HTTP protobuf batches up to 4 MiB. Keep the connection URL in server-side configuration. For separate customer workspaces, use the multi-user configuration below.
+
+### Deploy with separate customer workspaces
+
+1. Deploy Compose on a server and point the dashboard and ingestion hostnames to it. Keep the API, Collector, and databases on loopback or the internal Docker network.
+2. Set `TRACEFORGE_MULTI_USER=1`, `DATABASE_URL`, and `TRACEFORGE_INGESTION_ENDPOINT=https://ingest.example.com/v1/traces` in the deployment environment. Set `TRACEFORGE_INGESTION_KEY` to a random signing secret separate from `TRACEFORGE_TOKEN`. Keep the signing secret stable across restarts because changing it changes all workspace connection URLs.
+3. Install trusted HTTPS certificates and configure the reverse proxy. [Example Nginx configuration](infrastructure/nginx/traceforge.conf) exposes the dashboard and the authenticated ingest route, and applies rate limits.
+4. Run `make up`. Visit the HTTPS dashboard, create an account, and copy the workspace connection line from Integrations. Test with two accounts before inviting customers.
+
+Each account owns one isolated workspace. Users can create an account at `/signup` and sign in at `/login` using email and password. Signup signs users in immediately. In **Settings**, users can view their email and change their password by providing their current password. A password change revokes the account’s previous sessions and keeps the current browser signed in.
+
+To test the account pages on your Mac, enable multi-user mode with PostgreSQL and the signing secret, leave the public ingestion endpoint unset, and open http://localhost:3000/signup. Public account access uses HTTPS.
+
+Existing demo traces stay in the local workspace. The hosted workspace provides trace search, detail, and service maps. The demo Prometheus metrics are available in the local workspace. Password recovery, per-workspace quotas and key rotation, and production backups and monitoring remain deployment considerations.
+
+### Local development
+
+Local receivers listen on `127.0.0.1`. On the Compose network, use `collector` instead.
+
+| Protocol | Local endpoint |
+|---|---|
+| OTLP HTTP/protobuf | `http://localhost:4318/v1/traces` |
+| OTLP gRPC | `localhost:4317` |
+| Zipkin v2 | `http://localhost:9411/api/v2/spans` |
+
+For an existing FastAPI application, install the OpenTelemetry distro, FastAPI instrumentation and HTTP exporter, then launch the existing ASGI app through the instrumented entry point.
+
+```sh
+pip install opentelemetry-distro==0.55b1 opentelemetry-instrumentation-fastapi==0.55b1 opentelemetry-exporter-otlp-proto-http==1.34.1
+OTEL_SERVICE_NAME=my-api OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 \
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none \
+opentelemetry-instrument uvicorn my_app:app
+```
+
+Configure tracing separately in Celery producers and workers. Install `opentelemetry-instrumentation-celery==0.55b1`, initialize the tracer provider before calling `CeleryInstrumentor().instrument()` in the producer and in each worker process, and preserve task headers so the instrumentor can inject and extract W3C context. See `services/demo-app/demo/tasks.py` for a solo worker example. With prefork workers, initialize telemetry in `worker_process_init`.
+
+For a Node.js example, run `cd examples/nodejs && npm install && npm run trace`, then search the printed trace ID. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to point at a different HTTP receiver. Use the OpenTelemetry HTTP instrumentor or W3C trace-context injection and extraction for cross-process calls.
+
+The performance dashboard queries only Prometheus series supplied by the demo. Connect compatible application counters and histograms with matching names and histogram buckets to measure other services.
+
+## Sampling
+
+The default Collector pipeline exports spans that SDKs send. To sample at the SDK, set `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.10` in the application environment and restart each affected process. Use `always_on` or `always_off` for unconditional local decisions. Changing the variable in the dashboard host has no effect on applications.
+
+Generate and validate a tail policy, then deploy from the host:
+
+```sh
+pip install PyYAML==6.0.2
+python scripts/sampling.py --wait 10 --capacity 5000 --latency-ms 1000 --normal-percent 10 \
+  > infrastructure/collector/tail.local.yaml
+docker compose -f docker-compose.yml -f infrastructure/collector/tail.compose.yml \
+  run --rm --no-deps collector validate --config=/etc/otelcol/collector.yaml
+docker compose -f docker-compose.yml -f infrastructure/collector/tail.compose.yml \
+  up -d --no-deps --force-recreate collector
+```
+
+The error and slow-trace keep policies operate independently of the baseline probabilistic policy. Use `OTEL_TRACES_SAMPLER=parentbased_always_on` across the instrumented applications for tail sampling. A single Collector sees every span sent to it. For multiple tail-sampling instances, route by trace ID before evaluation. The decision window starts at the first span received. Late spans can miss evaluation, decision caches are bounded and in memory, and recreating the Collector can lose buffered traces. For rollback, recreate the Collector using only the base Compose file. Collector health can be checked through the status of its Prometheus scrape on Overview.
+
+## Deployment and data
+
+This Compose deployment uses loopback ports and a single operator bearer token. Keep it on a trusted workstation or behind an authenticated TLS boundary. OTLP and Zipkin listeners in this local profile rely on loopback binding and Docker network isolation. Do not publish them directly to an untrusted network. ClickHouse, Redis, Prometheus and PostgreSQL have no host port mappings. Rotate the reader password in ClickHouse when changing its value on an initialized volume.
+
+ClickHouse stores trace records and the exporter-generated lookup table. Retention defaults to seven days and is set at table creation. For an existing volume, alter the table TTLs explicitly. The Collector deletes selected sensitive span attributes before export. Application instrumentation must avoid collecting sensitive values in span names, events, links, attributes and status messages. PostgreSQL backs the demo SQL operation. Redis is its Celery broker.
+
+If telemetry export is interrupted, the demo SDK exports asynchronously with a bounded queue. Spans may be dropped when SDK or Collector buffers fill, after retries expire, or on process termination. Asynchronous demo operations require the broker and database to be available.
+
+## Validation
+
+```sh
+python -m pip install -r apps/api/requirements.txt pytest==8.4.0 PyYAML==6.0.2
+python -m pytest -q tests
+(cd apps/web && npm ci && npm run typecheck && npm run build)
+docker compose --env-file .env.example --profile demo config --quiet
+TRACEFORGE_TOKEN="$(docker compose exec -T api printenv TRACEFORGE_TOKEN)" python scripts/verify.py
+```
+
+The smoke script checks that a FastAPI request and an asynchronous Celery task can be queried through the API and that the returned worker spans link to an API span. Open a pull request with the tests you ran and any changes to deployment instructions.
+
+The current scope covers local foundations, a trace explorer and waterfall, retained dependency relationships, a Prometheus summary, demo scenarios, and manual Collector sampling configuration. Versioned policy management, account management, incident investigation, advanced graph and comparison interfaces, workload benchmarks, and browser end-to-end automation are future work.
+
+Licensed under Apache 2.0.
