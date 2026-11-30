@@ -109,3 +109,20 @@ OVERVIEW_QUERY = f"""
       GROUP BY TraceId
     )
 """
+
+
+LITE_METRICS_QUERY = f"""
+    SELECT count() AS requests, countIf({ERROR}) AS errors,
+      countIf(NOT ({ERROR})) AS successful_requests,
+      if(count() = 0, NULL, avg(Duration) / 1e9) AS average_seconds,
+      if(count() = 0, NULL, min(Duration) / 1e9) AS min_seconds,
+      if(count() = 0, NULL, max(Duration) / 1e9) AS max_seconds,
+      if(count() = 0, NULL, quantileTDigest(0.50)(Duration) / 1e9) AS p50_seconds,
+      if(count() = 0, NULL, quantileTDigest(0.90)(Duration) / 1e9) AS p90_seconds,
+      if(count() = 0, NULL, quantileTDigest(0.95)(Duration) / 1e9) AS p95_seconds,
+      if(count() = 0, NULL, quantileTDigest(0.99)(Duration) / 1e9) AS p99_seconds
+    FROM {TABLE}
+    WHERE {WORKSPACE_FILTER}
+      AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+      AND SpanKind = 'Server'
+"""
