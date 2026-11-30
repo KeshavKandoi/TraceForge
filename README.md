@@ -151,21 +151,18 @@ authenticated, uncompressed OTLP/HTTP protobuf traces directly at
 In Lite mode, ClickHouse provides trace search, span details, the service graph
 and retained server-span statistics through the workspace API.
 
-1. Create the ClickHouse database with a migration account. Apply
-   `infrastructure/clickhouse/migrations/001_lite_traces.sql` to that database.
-2. Give the reader SELECT on the Lite view and underlying table, and give
-   the ingestion user INSERT on the Lite table. Use separate credentials.
-3. Build the API from `apps/api/Dockerfile` with `apps/api` as its build
+1. Run the [ClickHouse setup command](#provision-clickhouse-for-lite-mode).
+2. Build the API from `apps/api/Dockerfile` with `apps/api` as its build
    context. Set `TRACEFORGE_MODE=lite`, the ClickHouse URL and credentials
    shown in `.env.example`, and the existing TraceForge token and ingestion
    signing key. For accounts, set `TRACEFORGE_MULTI_USER=1` and `DATABASE_URL`.
    Use the HTTPS endpoint supplied by ClickHouse Cloud.
-4. On Render, use a Docker Web Service with root directory `apps/api` and
+3. On Render, use a Docker Web Service with root directory `apps/api` and
    Dockerfile `./Dockerfile` relative to that directory. The image listens on
    the platform's `PORT`. Set the health check to `/health/ready` and point
    the frontend's `TRACEFORGE_API_URL` and `TRACEFORGE_INGESTION_ENDPOINT`
    at the corresponding API host and public `/v1/traces` URL.
-5. To roll back, set `TRACEFORGE_MODE=standard` and configure the Collector
+4. To roll back, set `TRACEFORGE_MODE=standard` and configure the Collector
    and Prometheus URLs again. Each mode reads its own trace table, so data
    stays in the table written by that mode.
 
@@ -185,3 +182,76 @@ Set `TRACEFORGE_SAMPLING_RATIO` between 0 and 1 to enable deterministic
 ingestion-side sampling. All batches use the same decision for a trace ID
 within a workspace while that ratio is fixed. SDK-side sampling happens before
 export, and the server cannot recover spans dropped by the SDK.
+
+### Provision ClickHouse for Lite mode
+
+Export the following variables in a one-off provisioning shell, or inject
+them through your secret manager.
+
+| Variable | Value |
+| --- | --- |
+| `CLICKHOUSE_URL` | ClickHouse HTTP interface. Use the HTTPS URL from Cloud's Connect panel (typically port 8443). For a local server, use `http://127.0.0.1:8123`. |
+| `CLICKHOUSE_ADMIN_USER` | Temporary SQL administrator that can create databases, tables, views and users, and grant privileges. |
+| `CLICKHOUSE_ADMIN_PASSWORD` | Temporary SQL administrator password. |
+| `CLICKHOUSE_READER_PASSWORD` | Password for `trace_reader`. |
+| `CLICKHOUSE_WRITER_PASSWORD` | Password for `trace_ingest`. |
+
+From the checkout, run the command with Python 3. The script reads the process
+environment. If you use a file such as `.env.clickhouse.setup`, export its
+settings in the provisioning shell before running the command.
+
+```sh
+python scripts/setup_clickhouse.py
+```
+
+The command creates `traceforge`, applies numbered migrations in numeric
+order and records each completed migration's filename and SHA-256 checksum
+in `traceforge.schema_migrations`. It verifies connectivity, the table and
+view, and runtime permissions. Provisioning gives the reader SELECT on
+the Lite table and view and the ingest user INSERT on the Lite table.
+
+Run one setup process per database at a time. Leave applied migration files
+unchanged and add a higher-numbered file for each change. ClickHouse applies
+DDL statement by statement. Write migrations that can resume after a
+partially applied file, and correct the underlying error before rerunning.
+Use normal SQL statements with semicolon delimiters. The runner does not
+support inline data blocks such as `INSERT … FORMAT` followed by rows.
+
+Existing SQL users retain their passwords and existing grants. On a reused
+instance, supply the current passwords or rotate them separately. If
+verification detects broader permissions, review the account and its roles
+before reuse. An existing Standard deployment may already grant its reader
+broader access. Use a dedicated instance when you need both permission models.
+For FastAPI, configure the URL and the two runtime passwords. Remove the
+administrator credentials from the provisioning shell after setup.
+
+To run the Docker-backed integration test on an empty ClickHouse instance:
+
+```sh
+TRACEFORGE_TEST_CLICKHOUSE=1 python -m pytest -q tests/test_setup_clickhouse.py
+```
+
+### ClickHouse backup and restore
+
+Back up the database before applying schema changes. The database backup
+should include the Lite trace table, read view and migration ledger. Keep
+runtime passwords in your secret manager and back up PostgreSQL separately
+for accounts and sessions.
+
+- **ClickHouse Cloud.** In the Cloud console, open the service's **Backups**
+  tab, select the recovery point, and restore it to a new service. Run the
+  provisioning command against the restored service with administrator
+  credentials and the desired runtime passwords. Verify a known trace and
+  the migration ledger before changing the API endpoint.
+  [ClickHouse Cloud backups](https://clickhouse.com/docs/products/cloud/guides/backups)
+- **Self-hosted ClickHouse.** Configure a backup disk named `backups` in the
+  server configuration and include it in the allowed backup disks. Run
+  `BACKUP DATABASE traceforge TO Disk('backups', 'traceforge-before-upgrade.zip')`
+  as a backup operator. Store an encrypted copy off the database host. Copy
+  the archive into the configured backup disk on a fresh recovery instance
+  and run
+  `RESTORE DATABASE traceforge FROM Disk('backups', 'traceforge-before-upgrade.zip')`.
+  Run provisioning on that instance to verify the restored ledger and
+  recreate runtime users and grants as needed. Check known traces before
+  switching the API to the recovery instance.
+  [ClickHouse BACKUP and RESTORE](https://clickhouse.com/docs/operations/backup)

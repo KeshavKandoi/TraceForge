@@ -13,3 +13,4 @@ node_modules/
 *.tsbuildinfo
 npm-debug.log*
 infrastructure/collector/tail.local.yaml
+/backups/clickhouse/
