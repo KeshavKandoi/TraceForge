@@ -17,20 +17,30 @@ from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 import accounts
+import native
 
-from queries import GRAPH_QUERY, OVERVIEW_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
+from queries import GRAPH_QUERY, LITE_METRICS_QUERY, OVERVIEW_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
 
 bearer = HTTPBearer(auto_error=False)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.mode = os.getenv("TRACEFORGE_MODE", "standard")
+    if app.state.mode not in {"standard", "lite"}:
+        raise RuntimeError("TRACEFORGE_MODE must be standard or lite")
+    if app.state.mode == "lite":
+        native.validate_config()
+        app.state.sampling_ratio = native.sampling_ratio()
+        app.state.ingestion_slots = asyncio.Semaphore(4)
     token = os.environ.get("TRACEFORGE_TOKEN", "")
     if len(token) < 32 or token.startswith("replace-with-"):
         raise RuntimeError("Set TRACEFORGE_TOKEN to a random secret of at least 32 characters")
     ingestion_key = os.getenv("TRACEFORGE_INGESTION_KEY", "")
     if ingestion_key and (len(ingestion_key) < 32 or ingestion_key == token):
         raise RuntimeError("Use a separate random TRACEFORGE_INGESTION_KEY of at least 32 characters")
+    if app.state.mode == "lite" and not ingestion_key:
+        raise RuntimeError("Set TRACEFORGE_INGESTION_KEY in Lite mode")
     app.state.multi_user = os.getenv("TRACEFORGE_MULTI_USER") == "1"
     if app.state.multi_user:
         if not os.getenv("DATABASE_URL"):
@@ -70,12 +80,19 @@ async def authorize(request: Request, credential: Annotated[HTTPAuthorizationCre
 
 
 async def clickhouse(request: Request, sql: str, **parameters):
+    lite = getattr(request.app.state, "mode", "standard") == "lite"
+    if lite:
+        # Query text is internal and all user inputs are ClickHouse parameters.
+        sql = sql.replace("otel_traces", "otel_traces_lite_read").replace(
+            "ResourceAttributes['traceforge.workspace_id']", "WorkspaceId"
+        )
     try:
         response = await request.app.state.client.post(
             os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
-            auth=("trace_reader", os.getenv("CLICKHOUSE_READER_PASSWORD", "")),
+            auth=(os.getenv("CLICKHOUSE_READER_USER", "trace_reader") if lite else "trace_reader",
+                  os.getenv("CLICKHOUSE_READER_PASSWORD", "")),
             params={
-                "database": "traceforge",
+                "database": os.getenv("CLICKHOUSE_DATABASE", "traceforge") if lite else "traceforge",
                 "max_execution_time": 5,
                 "max_rows_to_read": 5000000,
                 "max_memory_usage": 268435456,
@@ -121,24 +138,40 @@ async def integration_key(request: Request, response: Response):
     return {"key": key}
 
 
-@app.post("/v1/traces")
-async def ingest_traces(request: Request):
+async def ingestion_workspace(request: Request):
     key = request.app.state.ingestion_key
     multi_user = request.app.state.multi_user
     if not multi_user and not key:
         raise HTTPException(404, "Remote ingestion is disabled")
-    provided = request.headers.get("authorization", "")
-    if multi_user:
-        scheme, _, credential = provided.partition(" ")
-        if scheme.lower() != "bearer":
-            raise HTTPException(401, "Invalid ingestion key")
-        workspace = await accounts.workspace_for_ingestion(credential, key)
-    elif not secrets.compare_digest(provided.encode(), f"Bearer {key}".encode()):
+    scheme, _, credential = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
         raise HTTPException(401, "Invalid ingestion key")
+    if multi_user:
+        return await accounts.workspace_for_ingestion(credential, key)
+    if not secrets.compare_digest(credential.encode(), key.encode()):
+        raise HTTPException(401, "Invalid ingestion key")
+    return ""
+
+
+@app.post("/v1/traces")
+async def ingest_traces(request: Request):
+    lite = getattr(request.app.state, "mode", "standard") == "lite"
+    try:
+        workspace = await ingestion_workspace(request)
+    except HTTPException as error:
+        if lite and error.status_code in {401, 404, 503}:
+            return native.otlp_error(error.status_code, str(error.detail))
+        raise
     content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
     encoding = request.headers.get("content-encoding", "identity").lower()
     if content_type != "application/x-protobuf" or encoding != "identity":
-        raise HTTPException(415, "Use uncompressed OTLP/HTTP protobuf")
+        message = "Use uncompressed OTLP/HTTP protobuf"
+        if lite:
+            return native.otlp_error(415, message)
+        raise HTTPException(415, message)
+    if lite:
+        return await native.ingest(request, workspace)
+    multi_user = request.app.state.multi_user
     payload = bytearray()
     async for chunk in request.stream():
         if len(payload) + len(chunk) > 4 * 1024 * 1024:
@@ -178,6 +211,19 @@ async def health(request: Request):
     return {"status": "ready"}
 
 
+@app.get("/health/live")
+async def live():
+    return {"status": "live"}
+
+
+@app.get("/health/ready")
+async def ready(request: Request):
+    await health(request)
+    if request.app.state.multi_user:
+        await postgres_health()
+    return {"status": "ready"}
+
+
 @app.get("/health/postgres")
 async def postgres_health():
     database_url = os.getenv("DATABASE_URL")
@@ -214,7 +260,11 @@ async def overview(request: Request, minutes: Annotated[int, Query(ge=1, le=1008
     )
     for row in recent[:limit]:
         row["start_ns"] = str(row["start_ns"])
-    return {"summary": summary[0], "recent": recent[:limit]}
+    result = {"summary": summary[0], "recent": recent[:limit]}
+    if getattr(request.app.state, "mode", "standard") == "lite":
+        result["source"] = "retained_server_spans"
+        result["performance"] = await metrics(request, minutes)
+    return result
 
 
 @app.get("/api/v1/traces", response_model=TracePage, dependencies=[Depends(authorize)])
@@ -277,6 +327,21 @@ async def graph(request: Request, minutes: Annotated[int, Query(ge=1, le=10080)]
 
 @app.get("/api/v1/metrics", dependencies=[Depends(authorize)])
 async def metrics(request: Request, minutes: Annotated[int, Query(ge=5, le=1440)] = 15):
+    if getattr(request.app.state, "mode", "standard") == "lite":
+        rows = await clickhouse(
+            request, LITE_METRICS_QUERY, workspace=request.state.workspace, minutes=minutes,
+        )
+        values = rows[0]
+        count = int(values["requests"])
+        return {
+            **values,
+            "requests": count,
+            "errors": int(values["errors"]),
+            "successful_requests": int(values["successful_requests"]),
+            "throughput": count / (minutes * 60),
+            "error_rate": int(values["errors"]) / count if count else None,
+            "source": "retained_server_spans",
+        }
     if request.app.state.multi_user:
         raise HTTPException(404, "Workspace metrics are unavailable")
     window = f"{minutes}m"
