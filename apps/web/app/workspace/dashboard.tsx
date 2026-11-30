@@ -10,8 +10,8 @@ type Trace = { trace_id: string; start_ns: string; operation: string; services: 
 type Span = { span_id: string; parent_id: string; service: string; operation: string; start_ns: string; end_ns: string; duration_ms: number; failed: boolean; attributes?: Record<string, string> };
 type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string}[]; truncated: boolean };
-type Overview = { summary: { traces: number; failed_traces: number; services: number; p95_ms: number | null }; recent: Trace[] };
-type Metric = Record<string, number | null>;
+type Overview = { summary: { traces: number; failed_traces: number; services: number; p95_ms: number | null }; recent: Trace[]; source?: string; performance?: Metric };
+type Metric = Record<string, number | null> & { source?: string };
 const pages = [
   { name: "Overview", icon: Activity }, { name: "Trace Explorer", icon: Layers3 },
   { name: "Service Map", icon: Network }, { name: "Sampling Studio", icon: SlidersHorizontal }, { name: "Integrations", icon: CircleHelp },
@@ -213,11 +213,11 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           page === "Overview" && multiUser ? overview && <WorkspaceOverview data={overview} onTrace={openTrace}
             onConnect={() => navigate("Integrations")} onExplore={() => navigate("Trace Explorer")}/> : page === "Overview" ? <div className="metrics">
             {Object.entries({requests:"Requests",errors:"Server errors",throughput:"Requests / sec",average_seconds:"Average latency",
-              p50_seconds:"P50 latency",p95_seconds:"P95 latency",p99_seconds:"P99 latency",collector_up:"Collector scrape"}).map(([key,label]) => {
+              p50_seconds:"P50 latency",p95_seconds:"P95 latency",p99_seconds:"P99 latency",collector_up:"Collector scrape"}).filter(([key]) => key !== "collector_up" || !metrics.source).map(([key,label]) => {
               const value = metrics[key];
               const display = value == null ? "—" : key === "collector_up" ? (value ? "Up" : "Down") :
                 key.endsWith("_seconds") ? `${(value * 1000).toFixed(1)} ms` : value.toLocaleString(undefined, {maximumFractionDigits: 1});
-              return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>Prometheus</small></article>;
+              return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
           </div> : page === "Service Map" ? <div className="panel">
             <h2>Observed dependencies</h2>
@@ -312,6 +312,21 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
         <Icon size={18} aria-hidden="true"/><span>{label}</span><strong>{value}</strong>
       </article>)}
     </div>
+    {data.performance && <section className="panel">
+      <h2>Lite request performance</h2>
+      <p>Based on retained server spans in this workspace.</p>
+      <div className="metrics overview-metrics">
+        {[
+          ["Observed requests", Number(data.performance.requests).toLocaleString()],
+          ["Observed errors", Number(data.performance.errors).toLocaleString()],
+          ["Request rate", `${Number(data.performance.throughput).toFixed(2)}/s`],
+          ["P95 request latency", data.performance.p95_seconds == null
+            ? "—" : `${(data.performance.p95_seconds * 1000).toFixed(2)} ms`],
+        ].map(([label, value]) => <article className="panel metric" key={label}>
+          <span>{label}</span><strong>{value}</strong>
+        </article>)}
+      </div>
+    </section>}
     <section className="panel table">
       <div className="controls overview-heading"><h2>Recent traces</h2><button onClick={onExplore}>Open Trace Explorer</button></div>
       {recent.length ? <table>
