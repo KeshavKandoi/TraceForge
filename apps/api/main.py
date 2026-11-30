@@ -18,7 +18,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 
 import accounts
 
-from queries import GRAPH_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
+from queries import GRAPH_QUERY, OVERVIEW_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -201,6 +201,20 @@ def decode_cursor(value):
     if timestamp >= 2**63 or not TRACE_ID.fullmatch(trace_id):
         raise HTTPException(422, "Invalid cursor")
     return timestamp, trace_id
+
+
+@app.get("/api/v1/overview", dependencies=[Depends(authorize)])
+async def overview(request: Request, minutes: Annotated[int, Query(ge=1, le=10080)] = 60):
+    workspace = request.state.workspace
+    limit = 5
+    sql, parameters = trace_search(minutes, limit, None, None, None, None, 0, workspace=workspace)
+    summary, recent = await asyncio.gather(
+        clickhouse(request, OVERVIEW_QUERY, workspace=workspace, minutes=minutes),
+        clickhouse(request, sql, **parameters),
+    )
+    for row in recent[:limit]:
+        row["start_ns"] = str(row["start_ns"])
+    return {"summary": summary[0], "recent": recent[:limit]}
 
 
 @app.get("/api/v1/traces", response_model=TracePage, dependencies=[Depends(authorize)])
