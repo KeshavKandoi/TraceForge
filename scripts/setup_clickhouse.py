@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Provision TraceForge's Lite schema over the ClickHouse HTTP interface."""
+import argparse
 import base64
 import hashlib
 import json
 import os
 import re
 import sys
+import stat
+import tempfile
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-MIGRATIONS = Path(__file__).resolve().parents[1] / "infrastructure/clickhouse/migrations"
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "infrastructure/clickhouse/migrations"
 DATABASE = "traceforge"
 LEDGER = "traceforge.schema_migrations"
 TABLE = "traceforge.otel_traces_lite"
@@ -26,6 +30,12 @@ SQL_TOKEN = re.compile(
 
 class SetupError(Exception):
     pass
+
+
+class RequestError(SetupError):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.authentication_failed = code == "516"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -54,7 +64,7 @@ class ClickHouse:
             with error:
                 code = error.headers.get("X-ClickHouse-Exception-Code", "")
                 detail = f", ClickHouse code {code}" if re.fullmatch(r"[0-9]+", code) else ""
-                raise SetupError(f"{action} failed (HTTP {error.code}{detail})") from None
+                raise RequestError(f"{action} failed (HTTP {error.code}{detail})", code) from None
         except (URLError, TimeoutError, OSError, UnicodeError):
             raise SetupError(f"{action} failed (connection or response error)") from None
 
@@ -141,12 +151,19 @@ def apply_migrations(admin, migrations):
         print(f"Applied {filename}")
 
 
-def provision_user(admin, name, password, grants):
+def provision_user(admin, client, name, password, grants, *, sync_passwords):
     digest = hashlib.sha256(password.encode()).hexdigest()
-    admin.execute(
-        f"CREATE USER IF NOT EXISTS {name} IDENTIFIED WITH sha256_hash BY '{digest}'",
-        f"Create {name}",
-    )
+    authentication = f"IDENTIFIED WITH sha256_hash BY '{digest}'"
+    admin.execute(f"CREATE USER IF NOT EXISTS {name} {authentication}", f"Create {name}")
+    try:
+        client.execute("SELECT 1", f"Authenticate {name}")
+    except RequestError as error:
+        if not error.authentication_failed:
+            raise
+        if not sync_passwords:
+            raise SetupError(f"{name} credentials do not match .env. Use --sync-passwords to rotate them") from None
+        admin.execute(f"ALTER USER {name} {authentication}", f"Synchronize {name} password")
+        client.execute("SELECT 1", f"Authenticate {name} after synchronization")
     for privilege in grants:
         admin.execute(f"GRANT {privilege} TO {name}", f"Grant permissions to {name}")
 
@@ -175,43 +192,172 @@ def verify(admin, reader, writer):
                 raise SetupError(f"Unexpected permissions for {name} ({grant})")
 
 
-def configuration(env):
-    names = ("CLICKHOUSE_URL", "CLICKHOUSE_ADMIN_USER", "CLICKHOUSE_ADMIN_PASSWORD",
-             "CLICKHOUSE_READER_PASSWORD", "CLICKHOUSE_WRITER_PASSWORD")
-    missing = [name for name in names if not env.get(name) or env[name].startswith("replace-with-")]
-    if missing:
-        raise SetupError("Set " + ", ".join(missing))
-    url, admin, admin_password, reader_password, writer_password = (env[name] for name in names)
+BACKEND_KEYS = (
+    "TRACEFORGE_MODE", "TRACEFORGE_MULTI_USER", "TRACEFORGE_TOKEN", "TRACEFORGE_INGESTION_KEY",
+    "DATABASE_URL", "CLICKHOUSE_URL", "CLICKHOUSE_DATABASE", "CLICKHOUSE_READER_USER",
+    "CLICKHOUSE_READER_PASSWORD", "CLICKHOUSE_WRITER_USER", "CLICKHOUSE_WRITER_PASSWORD",
+    "TRACEFORGE_SAMPLING_RATIO",
+)
+FRONTEND_KEYS = ("TRACEFORGE_API_URL", "TRACEFORGE_INGESTION_ENDPOINT", "TRACEFORGE_MULTI_USER")
+ADMIN_KEYS = ("CLICKHOUSE_ADMIN_USER", "CLICKHOUSE_ADMIN_PASSWORD")
+PASSWORD_KEYS = ("CLICKHOUSE_ADMIN_PASSWORD", "CLICKHOUSE_READER_PASSWORD", "CLICKHOUSE_WRITER_PASSWORD")
+
+
+def load_env(path):
+    # Refuse symlinks and read only regular files. Restrict the actual file before reading.
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, encoding="utf-8-sig") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise SetupError("Root .env must be a regular file")
+        os.fchmod(stream.fileno(), 0o600)
+        lines = stream.readlines()
+    values, locations, duplicates = {}, {}, {}
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)", line)
+        if not match:
+            raise SetupError(f"Invalid .env assignment on line {number}")
+        key, raw = match.groups()
+        if key in locations:
+            duplicates.setdefault(key, [locations[key]]).append(number)
+        locations[key] = number
+        if raw.startswith('"'):
+            try:
+                value, end = json.JSONDecoder().raw_decode(raw)
+            except ValueError:
+                raise SetupError(f"Invalid double-quoted .env value on line {number}") from None
+            tail = raw[end:].strip()
+        elif raw.startswith("'"):
+            value, separator, tail = raw[1:].partition("'")
+            if not separator:
+                raise SetupError(f"Unterminated .env quote on line {number}")
+            tail = tail.strip()
+        else:
+            value = "" if raw.startswith("#") else re.split(r"\s+#", raw, maxsplit=1)[0].rstrip()
+            tail = ""
+        if (tail and not tail.startswith("#")) or any(ord(character) < 32 for character in value):
+            raise SetupError(f"Invalid .env value on line {number}")
+        values[key] = value
+    if duplicates:
+        details = ", ".join(f"{key} (lines {', '.join(map(str, numbers))})" for key, numbers in duplicates.items())
+        raise SetupError(f"Duplicate .env variables: {details}")
+    return values
+
+
+def checked_url(value, name, schemes, *, credentials=False, query=False):
     try:
-        parsed = urlsplit(url)
-        port = parsed.port
+        url = urlsplit(value)
+        port = url.port
+        if (url.scheme in schemes and url.hostname and port != 0 and not url.fragment
+                and (query or not url.query) and (credentials or url.username is None)
+                and not any(character.isspace() for character in value)):
+            return url
     except ValueError:
-        raise SetupError("Invalid CLICKHOUSE_URL") from None
-    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
-            or parsed.password is not None or parsed.query or parsed.fragment or port == 0
-            or any(character.isspace() for character in url)):
-        raise SetupError("Use a ClickHouse HTTP(S) URL without embedded credentials or options")
-    if admin in {"trace_reader", "trace_ingest"} or len({admin_password, reader_password, writer_password}) != 3:
+        pass
+    raise SetupError(f"Invalid {name}")
+
+
+def configuration(env):
+    required = (
+        *ADMIN_KEYS, "CLICKHOUSE_URL", *PASSWORD_KEYS[1:], "TRACEFORGE_TOKEN",
+        "TRACEFORGE_INGESTION_KEY", "TRACEFORGE_API_URL",
+    )
+    if env.get("TRACEFORGE_MULTI_USER", "0") == "1":
+        required += ("DATABASE_URL",)
+    missing = [key for key in required if not env.get(key) or env[key].startswith("replace-with-")]
+    if missing:
+        raise SetupError("Set these variables in root .env: " + ", ".join(missing))
+    for key in PASSWORD_KEYS:
+        password = env[key]
+        classes = sum(bool(re.search(pattern, password)) for pattern in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^\w\s]"))
+        if len(password) < 16 or classes < 3 or any(character.isspace() for character in password):
+            raise SetupError(f"{key} needs at least 16 characters and three of lowercase, uppercase, digits and symbols, with no whitespace")
+    admin = env["CLICKHOUSE_ADMIN_USER"]
+    if admin in {"trace_reader", "trace_ingest"} or ":" in admin or len({env[key] for key in PASSWORD_KEYS}) != 3:
         raise SetupError("Use separate administrator, reader and writer credentials")
-    return url, admin, admin_password, reader_password, writer_password
+    token, key = env["TRACEFORGE_TOKEN"], env["TRACEFORGE_INGESTION_KEY"]
+    if min(len(token), len(key)) < 32 or token == key or any(character.isspace() for character in token + key):
+        raise SetupError("Use distinct 32-character or longer values for TRACEFORGE_TOKEN and TRACEFORGE_INGESTION_KEY")
+    clickhouse = checked_url(env["CLICKHOUSE_URL"], "CLICKHOUSE_URL", {"http", "https"})
+    if clickhouse.scheme == "http" and clickhouse.hostname not in {"localhost", "127.0.0.1", "clickhouse"}:
+        raise SetupError("Use HTTPS for a remote CLICKHOUSE_URL")
+    api_url = env["TRACEFORGE_API_URL"].rstrip("/")
+    endpoint = env.get("TRACEFORGE_INGESTION_ENDPOINT") or f"{api_url}/v1/traces"
+    api = checked_url(api_url, "TRACEFORGE_API_URL", {"https"})
+    ingestion = checked_url(endpoint, "TRACEFORGE_INGESTION_ENDPOINT", {"https"})
+    if api.path not in {"", "/"} or ingestion.path != "/v1/traces":
+        raise SetupError("Set TRACEFORGE_API_URL to the backend origin and TRACEFORGE_INGESTION_ENDPOINT to its /v1/traces URL")
+    if env.get("TRACEFORGE_MULTI_USER", "0") not in {"0", "1"}:
+        raise SetupError("TRACEFORGE_MULTI_USER must be 0 or 1")
+    if env.get("TRACEFORGE_MULTI_USER") == "1":
+        database = checked_url(env["DATABASE_URL"], "DATABASE_URL", {"postgres", "postgresql"},
+                               credentials=True, query=True)
+        if database.path in {"", "/"}:
+            raise SetupError("DATABASE_URL must include the PostgreSQL database name")
+    defaults = {
+        "CLICKHOUSE_DATABASE": DATABASE,
+        "CLICKHOUSE_READER_USER": "trace_reader", "CLICKHOUSE_WRITER_USER": "trace_ingest",
+    }
+    for name, value in defaults.items():
+        if env.get(name, value) != value:
+            raise SetupError(f"Set {name}={value} for this deployment")
+    if env.get("TRACEFORGE_MODE", "standard") not in {"standard", "lite"}:
+        raise SetupError("TRACEFORGE_MODE must be standard or lite")
+    if env.get("TRACEFORGE_SAMPLING_RATIO"):
+        try:
+            if not 0 <= float(env["TRACEFORGE_SAMPLING_RATIO"]) <= 1:
+                raise ValueError
+        except ValueError:
+            raise SetupError("TRACEFORGE_SAMPLING_RATIO must be between 0 and 1") from None
+    return {**env, **defaults, "TRACEFORGE_MULTI_USER": env.get("TRACEFORGE_MULTI_USER", "0"),
+            "TRACEFORGE_MODE": "lite", "TRACEFORGE_API_URL": api_url,
+            "TRACEFORGE_INGESTION_ENDPOINT": endpoint}
+
+
+def write_render_env(root, config):
+    for filename, keys in ((".env.render.backend", BACKEND_KEYS), (".env.render.frontend", FRONTEND_KEYS)):
+        lines = [
+            f"{key}={json.dumps(config[key], ensure_ascii=False)}\n" for key in keys
+            if config.get(key) and (key != "DATABASE_URL" or config["TRACEFORGE_MULTI_USER"] == "1")
+        ]
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.writelines(lines)
+                stream.close()
+                os.replace(temporary, root / filename)
+            finally:
+                temporary.unlink(missing_ok=True)
 
 
 def main():
-    url, username, admin_password, reader_password, writer_password = configuration(os.environ)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sync-passwords", action="store_true",
+                        help="Rotate existing runtime passwords that differ from root .env")
+    arguments = parser.parse_args()
+    config = configuration(load_env(ROOT / ".env"))
     migrations = discover(MIGRATIONS)
-    admin = ClickHouse(url, username, admin_password)
+    url = config["CLICKHOUSE_URL"]
+    admin = ClickHouse(url, config["CLICKHOUSE_ADMIN_USER"], config["CLICKHOUSE_ADMIN_PASSWORD"])
+    reader = ClickHouse(url, "trace_reader", config["CLICKHOUSE_READER_PASSWORD"])
+    writer = ClickHouse(url, "trace_ingest", config["CLICKHOUSE_WRITER_PASSWORD"])
     admin.execute("SELECT 1", "Connect as administrator")
     apply_migrations(admin, migrations)
-    provision_user(admin, "trace_reader", reader_password, (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}"))
-    provision_user(admin, "trace_ingest", writer_password, (f"INSERT ON {TABLE}",))
-    verify(admin, ClickHouse(url, "trace_reader", reader_password), ClickHouse(url, "trace_ingest", writer_password))
-    print("ClickHouse database, migrations and runtime permissions verified")
+    provision_user(admin, reader, "trace_reader", config["CLICKHOUSE_READER_PASSWORD"],
+                   (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}"), sync_passwords=arguments.sync_passwords)
+    provision_user(admin, writer, "trace_ingest", config["CLICKHOUSE_WRITER_PASSWORD"],
+                   (f"INSERT ON {TABLE}",), sync_passwords=arguments.sync_passwords)
+    verify(admin, reader, writer)
+    write_render_env(ROOT, config)
+    print("ClickHouse verified. Generated .env.render.backend and .env.render.frontend.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except (SetupError, OSError, UnicodeError) as error:
-        message = str(error) if isinstance(error, SetupError) else "Could not read ClickHouse migration files"
+        message = str(error) if isinstance(error, SetupError) else "Could not read or write setup files"
         print(f"ClickHouse setup: {message}", file=sys.stderr)
         sys.exit(1)
