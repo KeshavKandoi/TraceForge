@@ -179,7 +179,7 @@ reads this file directly and reports duplicate keys with their line numbers.
 | --- | --- |
 | `CLICKHOUSE_URL` | ClickHouse HTTP interface. For Render use a reachable HTTPS endpoint, such as the URL from ClickHouse Cloud's Connect panel. |
 | `CLICKHOUSE_ADMIN_USER`, `CLICKHOUSE_ADMIN_PASSWORD` | SQL administrator allowed to create databases, tables, views and users, and grant permissions. |
-| `CLICKHOUSE_READER_PASSWORD`, `CLICKHOUSE_WRITER_PASSWORD` | Distinct passwords for `trace_reader` and `trace_ingest`. Each ClickHouse password must be at least 16 characters and use three of uppercase letters, lowercase letters, digits and symbols. |
+| `CLICKHOUSE_READER_PASSWORD`, `CLICKHOUSE_WRITER_PASSWORD` | Distinct passwords for `trace_reader` and `trace_ingest`. New or rotated runtime passwords must be at least 16 characters and use three of uppercase letters, lowercase letters, digits and symbols. |
 | `TRACEFORGE_TOKEN`, `TRACEFORGE_INGESTION_KEY` | Distinct random values of at least 32 characters. |
 | `TRACEFORGE_API_URL` | Public HTTPS origin of the Render backend, such as `https://your-backend.onrender.com`. The frontend ingestion URL defaults to this origin plus `/v1/traces`. |
 | `TRACEFORGE_MULTI_USER`, `DATABASE_URL` | Set multi-user mode to `1` and supply the PostgreSQL connection string to enable accounts. |
@@ -191,7 +191,8 @@ or credentials in the root `.env`.
 python3 scripts/setup_clickhouse.py --sync-passwords
 ```
 
-The command creates the Lite database objects and runtime users, applies
+The command checks the existing administrator password by connecting to ClickHouse.
+It creates the Lite database objects and runtime users, applies
 pending SQL migrations, and verifies the resulting permissions. It records
 migration checksums in `traceforge.schema_migrations`. Keep applied files
 unchanged, add higher-numbered migrations, and run one setup process at a
