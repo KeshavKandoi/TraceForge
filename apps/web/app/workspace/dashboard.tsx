@@ -7,9 +7,10 @@ import { FormEvent, useEffect, useState } from "react";
 import SettingsForm from "./settings-form";
 
 type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
-type Span = { span_id: string; parent_id: string; service: string; operation: string; start_ns: string; end_ns: string; duration_ms: number; failed: boolean };
+type Span = { span_id: string; parent_id: string; service: string; operation: string; start_ns: string; end_ns: string; duration_ms: number; failed: boolean; attributes?: Record<string, string> };
 type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string}[]; truncated: boolean };
+type Overview = { summary: { traces: number; failed_traces: number; services: number; p95_ms: number | null }; recent: Trace[] };
 type Metric = Record<string, number | null>;
 const pages = [
   { name: "Overview", icon: Activity }, { name: "Trace Explorer", icon: Layers3 },
@@ -36,6 +37,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<Trace[]>([]);
+  const [overview, setOverview] = useState<Overview>();
   const [metrics, setMetrics] = useState<Metric>({});
   const [graph, setGraph] = useState<Graph>();
   const [detail, setDetail] = useState<Detail>();
@@ -111,12 +113,12 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   }, []);
 
   useEffect(() => {
-    if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings" || (multiUser && page === "Overview")) return;
+    if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings") return;
     const controller = new AbortController();
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
     if (failures) path += "&error=true";
     if (cursor) path += `&cursor=${encodeURIComponent(cursor)}`;
-    if (page === "Overview") path = `metrics?minutes=${minutes}`;
+    if (page === "Overview") path = `${multiUser ? "overview" : "metrics"}?minutes=${minutes}`;
     if (page === "Service Map") path = `services/graph?minutes=${minutes}`;
     if (page === "Trace Explorer" && traceId) path = `traces/${traceId}`;
     setLoading(true);
@@ -127,9 +129,15 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         if (response.status === 401 && multiUser && !controller.signal.aborted) signInAgain();
         if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Request failed");
         if (controller.signal.aborted) return;
-        if (page === "Overview") setMetrics(result);
+        if (page === "Overview" && multiUser) setOverview(result);
+        else if (page === "Overview") setMetrics(result);
         else if (page === "Service Map") setGraph(result);
-        else if (traceId) setDetail(result);
+        else if (traceId) {
+          const trace: Detail = result;
+          setDetail(trace);
+          setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id)
+            ?? trace.spans.find(span => span.failed) ?? trace.spans[0]);
+        }
         else { setRows(result.items); setNext(result.next_cursor ?? ""); }
       })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason.message)); })
@@ -176,19 +184,19 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         {signedIn && <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>}
       </header>
       <section className="content">
-        <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? "See every dependency. Understand every delay." :
+        <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
           page === "Service Map" ? "Cross-service parent and child spans in retained traces." :
           page === "Sampling Studio" ? "Estimate trace retention and prepare SDK configuration." :
           page === "Settings" ? "Manage your account and password." : "Connect an OpenTelemetry application to your Collector."}</p></div>
-          {canView && !["Integrations", "Sampling Studio", "Settings"].includes(page) && !(multiUser && page === "Overview") && <div className="controls"><select aria-label="Time range" value={minutes}
+          {canView && !["Integrations", "Sampling Studio", "Settings"].includes(page) && <div className="controls"><select aria-label="Time range" value={minutes}
             onChange={event => { setMinutes(event.target.value); setCursor(""); }}>
             <option value="15">Last 15 minutes</option><option value="60">Last hour</option>
             <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
           </select><button onClick={() => setRevision(value => value + 1)}>Refresh</button></div>}
         </div>
         {palette && <form className="panel search" onSubmit={submit}>
-          <input autoFocus aria-label="Search traces" placeholder="Trace ID or operation" value={search} onChange={event => setSearch(event.target.value)}/>
+          <input autoFocus aria-label="Search traces" placeholder="Search traces" value={search} onChange={event => setSearch(event.target.value)}/>
           <button>Search traces</button>
           {pages.map(({name}) => <button key={name} type="button" onClick={() => navigate(name)}>{name}</button>)}
         </form>}
@@ -202,10 +210,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           <button className="accent">Unlock workspace</button>
         </form> : loading ? <div className="panel skeleton" role="status">Loading telemetry…</div> :
           error ? <div className="panel" role="alert"><p>{error}</p><button onClick={() => setRevision(value => value + 1)}>Retry</button></div> :
-          page === "Overview" && multiUser ? <div className="panel">
-            <h2>Your trace workspace</h2><p>Connect your application or investigate traces already sent to this workspace.</p>
-            <div className="controls"><button onClick={() => navigate("Integrations")}>Connect an app</button><button onClick={() => navigate("Trace Explorer")}>Open Trace Explorer</button></div>
-          </div> : page === "Overview" ? <div className="metrics">
+          page === "Overview" && multiUser ? overview && <WorkspaceOverview data={overview} onTrace={openTrace}
+            onConnect={() => navigate("Integrations")} onExplore={() => navigate("Trace Explorer")}/> : page === "Overview" ? <div className="metrics">
             {Object.entries({requests:"Requests",errors:"Server errors",throughput:"Requests / sec",average_seconds:"Average latency",
               p50_seconds:"P50 latency",p95_seconds:"P95 latency",p99_seconds:"P99 latency",collector_up:"Collector scrape"}).map(([key,label]) => {
               const value = metrics[key];
@@ -220,19 +226,17 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
               <ChevronRight size={16}/>{edge.target}<small>{edge.retained_calls} retained calls</small></div>)}
             {graph?.truncated && <p>Showing the first 500 services and dependencies.</p>}
           </div> : traceId ? detail && <div>
-            <div className="controls trace-header"><button onClick={() => openTrace("")}>All traces</button><code>{traceId}</code>
-              <button onClick={() => void navigator.clipboard.writeText(location.href)}>Copy trace URL</button></div>
-            {detail.truncated && <p>Showing up to 5,000 stored spans.</p>}
+            <TraceHeader key={detail.trace_id} detail={detail} onBack={() => openTrace("")}/>
+            {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
             <Waterfall detail={detail} selected={selected} onSelect={setSelected}/>
-            {selected && <section className="panel"><h2>Span inspector</h2><pre>{JSON.stringify(selected, null, 2)}</pre></section>}
+            {selected && <StepDetails key={selected.span_id} span={selected}/>}
           </div> : <>
-            <form className="controls filters" onSubmit={submit}><input aria-label="Trace ID or operation" placeholder="Trace ID or operation"
+            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search traces"
               value={search} onChange={event => setSearch(event.target.value)}/><button>Search</button>
               <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursor(""); }}/> Errors only</label></form>
             <div className="panel table">
-              <table><thead><tr><th>Operation</th><th>Services</th><th>Start</th><th>Duration</th><th>Spans</th><th>Status</th></tr></thead>
-                <tbody>{rows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button>
-                  <small><code>{row.trace_id}</code></small></td><td>{row.services.join(", ")}</td>
+              <table><thead><tr><th>Operation</th><th>Services</th><th>Start</th><th>Duration</th><th>Steps</th><th>Status</th></tr></thead>
+                <tbody>{rows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.services.join(", ")}</td>
                   <td>{new Date(Number(BigInt(row.start_ns) / 1000000n)).toLocaleTimeString()}</td><td>{row.duration_ms.toFixed(2)} ms</td>
                   <td>{row.span_count}</td><td className={row.failed ? "failed" : ""}>{row.failed ? "Error" : "No error recorded"}</td></tr>)}</tbody></table>
               {!rows.length && <p>No retained traces match these filters.</p>}
@@ -243,6 +247,84 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       </section>
     </main>
   </div>;
+}
+
+function TraceHeader({ detail, onBack }: { detail: Detail; onBack: () => void }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const root = detail.spans.find(span => !span.parent_id) ?? detail.spans[0];
+
+  async function copy(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus(`${label} copied`);
+    } catch {
+      setCopyStatus("Clipboard unavailable");
+    }
+  }
+
+  return <section className="panel trace-summary">
+    <div className="controls trace-header">
+      <button onClick={onBack}>All traces</button>
+      <button onClick={() => void copy(location.href, "Trace link")}>Copy trace link</button>
+      <small role="status">{copyStatus}</small>
+    </div>
+    <h2>{root?.operation ?? "Trace details"}</h2>
+    <p>{detail.spans.length.toLocaleString()} recorded {detail.spans.length === 1 ? "step" : "steps"}</p>
+    <details>
+      <summary>Trace reference</summary>
+      <div className="controls trace-reference"><code>{detail.trace_id}</code>
+        <button onClick={() => void copy(detail.trace_id, "Trace ID")}>Copy trace ID</button>
+      </div>
+    </details>
+  </section>;
+}
+
+function StepDetails({ span }: { span: Span }) {
+  const failure = span.attributes?.["delivery.failure_reason"];
+  const failureLabel = failure?.replaceAll("_", " ").replace(/^./, character => character.toUpperCase());
+
+  return <section className="panel step-detail">
+    <h2>{span.operation}</h2>
+    <dl>
+      <div><dt>Service</dt><dd>{span.service}</dd></div>
+      <div><dt>Duration</dt><dd>{span.duration_ms.toFixed(2)} ms</dd></div>
+      <div><dt>Status</dt><dd className={span.failed ? "failed" : undefined}>{span.failed ? "Failed" : "No error recorded"}</dd></div>
+    </dl>
+    {span.failed && failureLabel && <p className="failed"><strong>Failure reason</strong> · {failureLabel}</p>}
+    <details><summary>Technical details</summary><pre>{JSON.stringify(span, null, 2)}</pre></details>
+  </section>;
+}
+
+function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
+  data: Overview; onTrace: (id: string) => void; onConnect: () => void; onExplore: () => void;
+}) {
+  const { summary, recent } = data;
+  const cards = [
+    { label: "Traces", value: Number(summary.traces).toLocaleString(), icon: Layers3 },
+    { label: "Failed traces", value: Number(summary.failed_traces).toLocaleString(), icon: Activity },
+    { label: "Services", value: Number(summary.services).toLocaleString(), icon: Network },
+    { label: "P95 trace duration", value: summary.p95_ms == null ? "—" : `${summary.p95_ms.toFixed(2)} ms`, icon: Activity },
+  ];
+
+  return <>
+    <div className="metrics overview-metrics">
+      {cards.map(({ label, value, icon: Icon }) => <article className="panel metric" key={label}>
+        <Icon size={18} aria-hidden="true"/><span>{label}</span><strong>{value}</strong>
+      </article>)}
+    </div>
+    <section className="panel table">
+      <div className="controls overview-heading"><h2>Recent traces</h2><button onClick={onExplore}>Open Trace Explorer</button></div>
+      {recent.length ? <table>
+        <thead><tr><th>Operation</th><th>Services</th><th>Duration</th><th>Status</th></tr></thead>
+        <tbody>{recent.map(trace => <tr key={trace.trace_id}>
+          <td><button onClick={() => onTrace(trace.trace_id)}>{trace.operation}</button></td>
+          <td>{trace.services.join(", ")}</td><td>{trace.duration_ms.toFixed(2)} ms</td>
+          <td className={trace.failed ? "failed" : undefined}>{trace.failed ? "Error" : "No error recorded"}</td>
+        </tr>)}</tbody>
+      </table> : <><p>No traces in this time range. Try a wider range or send a request to your app.</p>
+        <button className="accent" onClick={onConnect}>Connect an app</button></>}
+    </section>
+  </>;
 }
 
 function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore }: {
@@ -347,7 +429,7 @@ function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: 
   const extent = Math.max(0.01, ...detail.spans.map(span => relative(span.end_ns)));
   const scale = scaleLinear().domain([0, extent]).range([0, 100]);
   return <section className="panel waterfall">
-    <div className="controls"><h2>Span waterfall</h2><label>Zoom <input type="range" min="1" max="8" value={zoom}
+    <div className="controls"><h2>Trace timeline</h2><label>Zoom <input type="range" min="1" max="8" value={zoom}
       onChange={event => setZoom(Number(event.target.value))}/></label></div>
     <div className="timeline-scroll">
       <div style={{width: `${zoom * 100}%`}}>
@@ -355,14 +437,14 @@ function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: 
           <small key={fraction}>{(extent * fraction).toFixed(1)} ms</small>)}</div></div>
         {rows.filter(row => !row.hidden).map(({span,depth}) => <div className="span-row" key={span.span_id}>
           <div className="span-label" style={{paddingLeft: Math.min(depth, 12) * 12}}>
-            {children.has(span.span_id) && <button aria-label={collapsed.has(span.span_id) ? "Expand children" : "Collapse children"}
+            {children.has(span.span_id) && <button aria-label={collapsed.has(span.span_id) ? "Expand nested steps" : "Collapse nested steps"}
               aria-expanded={!collapsed.has(span.span_id)} onClick={() => {
                 const newCollapsed = new Set(collapsed);
                 if (newCollapsed.has(span.span_id)) newCollapsed.delete(span.span_id); else newCollapsed.add(span.span_id);
                 setCollapsed(newCollapsed);
               }}>{collapsed.has(span.span_id) ? "+" : "−"}</button>}
             <button aria-pressed={selected?.span_id === span.span_id} onClick={() => onSelect(span)} title={span.operation}>
-              {span.operation}<small>{span.service}{span.parent_id && !spans.has(span.parent_id) ? " · Missing parent" : ""}</small></button>
+              {span.operation}<small>{span.service}{span.parent_id && !spans.has(span.parent_id) ? " · Previous step unavailable" : ""}</small></button>
           </div>
           <div className="track"><div className={span.failed ? "bar danger" : "bar"} title={`${span.duration_ms.toFixed(2)} ms`}
             style={{left: `${scale(relative(span.start_ns))}%`, width: `${scale(span.duration_ms)}%`}}/></div>
