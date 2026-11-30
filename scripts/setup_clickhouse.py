@@ -151,10 +151,13 @@ def apply_migrations(admin, migrations):
         print(f"Applied {filename}")
 
 
-def provision_user(admin, client, name, password, grants, *, sync_passwords):
-    digest = hashlib.sha256(password.encode()).hexdigest()
-    authentication = f"IDENTIFIED WITH sha256_hash BY '{digest}'"
-    admin.execute(f"CREATE USER IF NOT EXISTS {name} {authentication}", f"Create {name}")
+def password_action(admin, client, name, *, sync_passwords):
+    exists = admin.execute(
+        "SELECT count() FROM system.users WHERE name = {name:String}",
+        f"Check whether {name} exists", param_name=name,
+    ).strip()
+    if exists == "0":
+        return "CREATE"
     try:
         client.execute("SELECT 1", f"Authenticate {name}")
     except RequestError as error:
@@ -162,8 +165,23 @@ def provision_user(admin, client, name, password, grants, *, sync_passwords):
             raise
         if not sync_passwords:
             raise SetupError(f"{name} credentials do not match .env. Use --sync-passwords to rotate them") from None
-        admin.execute(f"ALTER USER {name} {authentication}", f"Synchronize {name} password")
-        client.execute("SELECT 1", f"Authenticate {name} after synchronization")
+        return "ALTER"
+    return None
+
+
+def validate_runtime_password(key, password):
+    classes = sum(bool(re.search(pattern, password)) for pattern in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^\w\s]"))
+    if (password.startswith("replace-with-") or len(password) < 16 or classes < 3
+            or any(character.isspace() for character in password)):
+        raise SetupError(f"{key} needs at least 16 characters and three of lowercase, uppercase, digits and symbols, with no whitespace")
+
+
+def provision_user(admin, client, name, password, grants, action):
+    if action:
+        digest = hashlib.sha256(password.encode()).hexdigest()
+        admin.execute(f"{action} USER {name} IDENTIFIED WITH sha256_hash BY '{digest}'",
+                      f"Set {name} password")
+        client.execute("SELECT 1", f"Authenticate {name} after provisioning")
     for privilege in grants:
         admin.execute(f"GRANT {privilege} TO {name}", f"Grant permissions to {name}")
 
@@ -200,7 +218,7 @@ BACKEND_KEYS = (
 )
 FRONTEND_KEYS = ("TRACEFORGE_API_URL", "TRACEFORGE_INGESTION_ENDPOINT", "TRACEFORGE_MULTI_USER")
 ADMIN_KEYS = ("CLICKHOUSE_ADMIN_USER", "CLICKHOUSE_ADMIN_PASSWORD")
-PASSWORD_KEYS = ("CLICKHOUSE_ADMIN_PASSWORD", "CLICKHOUSE_READER_PASSWORD", "CLICKHOUSE_WRITER_PASSWORD")
+PASSWORD_KEYS = ("CLICKHOUSE_READER_PASSWORD", "CLICKHOUSE_WRITER_PASSWORD")
 
 
 def load_env(path):
@@ -261,21 +279,22 @@ def checked_url(value, name, schemes, *, credentials=False, query=False):
 
 def configuration(env):
     required = (
-        *ADMIN_KEYS, "CLICKHOUSE_URL", *PASSWORD_KEYS[1:], "TRACEFORGE_TOKEN",
+        *ADMIN_KEYS, "CLICKHOUSE_URL", *PASSWORD_KEYS, "TRACEFORGE_TOKEN",
         "TRACEFORGE_INGESTION_KEY", "TRACEFORGE_API_URL",
     )
     if env.get("TRACEFORGE_MULTI_USER", "0") == "1":
         required += ("DATABASE_URL",)
-    missing = [key for key in required if not env.get(key) or env[key].startswith("replace-with-")]
+    credential_keys = {"CLICKHOUSE_ADMIN_PASSWORD", *PASSWORD_KEYS}
+    missing = [
+        key for key in required
+        if not env.get(key) or (key not in credential_keys and env[key].startswith("replace-with-"))
+    ]
     if missing:
         raise SetupError("Set these variables in root .env: " + ", ".join(missing))
-    for key in PASSWORD_KEYS:
-        password = env[key]
-        classes = sum(bool(re.search(pattern, password)) for pattern in (r"[a-z]", r"[A-Z]", r"[0-9]", r"[^\w\s]"))
-        if len(password) < 16 or classes < 3 or any(character.isspace() for character in password):
-            raise SetupError(f"{key} needs at least 16 characters and three of lowercase, uppercase, digits and symbols, with no whitespace")
     admin = env["CLICKHOUSE_ADMIN_USER"]
-    if admin in {"trace_reader", "trace_ingest"} or ":" in admin or len({env[key] for key in PASSWORD_KEYS}) != 3:
+    if admin in {"trace_reader", "trace_ingest"} or ":" in admin or len({
+        env["CLICKHOUSE_ADMIN_PASSWORD"], *(env[key] for key in PASSWORD_KEYS)
+    }) != 3:
         raise SetupError("Use separate administrator, reader and writer credentials")
     token, key = env["TRACEFORGE_TOKEN"], env["TRACEFORGE_INGESTION_KEY"]
     if min(len(token), len(key)) < 32 or token == key or any(character.isspace() for character in token + key):
@@ -344,11 +363,19 @@ def main():
     reader = ClickHouse(url, "trace_reader", config["CLICKHOUSE_READER_PASSWORD"])
     writer = ClickHouse(url, "trace_ingest", config["CLICKHOUSE_WRITER_PASSWORD"])
     admin.execute("SELECT 1", "Connect as administrator")
+    runtime_users = (
+        (reader, "trace_reader", "CLICKHOUSE_READER_PASSWORD", (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}")),
+        (writer, "trace_ingest", "CLICKHOUSE_WRITER_PASSWORD", (f"INSERT ON {TABLE}",)),
+    )
+    actions = []
+    for client, name, key, grants in runtime_users:
+        action = password_action(admin, client, name, sync_passwords=arguments.sync_passwords)
+        if action:
+            validate_runtime_password(key, config[key])
+        actions.append((client, name, config[key], grants, action))
     apply_migrations(admin, migrations)
-    provision_user(admin, reader, "trace_reader", config["CLICKHOUSE_READER_PASSWORD"],
-                   (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}"), sync_passwords=arguments.sync_passwords)
-    provision_user(admin, writer, "trace_ingest", config["CLICKHOUSE_WRITER_PASSWORD"],
-                   (f"INSERT ON {TABLE}",), sync_passwords=arguments.sync_passwords)
+    for client, name, password, grants, action in actions:
+        provision_user(admin, client, name, password, grants, action)
     verify(admin, reader, writer)
     write_render_env(ROOT, config)
     print("ClickHouse verified. Generated .env.render.backend and .env.render.frontend.")
