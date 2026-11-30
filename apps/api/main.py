@@ -1,0 +1,295 @@
+import asyncio
+import math
+import os
+import secrets
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
+
+import httpx
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+from google.protobuf.message import DecodeError
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+import accounts
+
+from queries import GRAPH_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
+
+bearer = HTTPBearer(auto_error=False)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    token = os.environ.get("TRACEFORGE_TOKEN", "")
+    if len(token) < 32 or token.startswith("replace-with-"):
+        raise RuntimeError("Set TRACEFORGE_TOKEN to a random secret of at least 32 characters")
+    ingestion_key = os.getenv("TRACEFORGE_INGESTION_KEY", "")
+    if ingestion_key and (len(ingestion_key) < 32 or ingestion_key == token):
+        raise RuntimeError("Use a separate random TRACEFORGE_INGESTION_KEY of at least 32 characters")
+    app.state.multi_user = os.getenv("TRACEFORGE_MULTI_USER") == "1"
+    if app.state.multi_user:
+        if not os.getenv("DATABASE_URL"):
+            raise RuntimeError("Set DATABASE_URL for account storage")
+        if not ingestion_key:
+            raise RuntimeError("Set TRACEFORGE_INGESTION_KEY to sign workspace credentials")
+        await accounts.initialize()
+    app.state.token = token
+    app.state.ingestion_key = ingestion_key
+    async with httpx.AsyncClient(timeout=8, limits=httpx.Limits(max_connections=20)) as client:
+        app.state.client = client
+        yield
+
+
+app = FastAPI(title="TraceForge", version="0.1.0", lifespan=lifespan)
+app.include_router(accounts.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/v1/auth/password":
+        return JSONResponse({"detail": "Enter your current password and a new password of at least 12 characters."}, status_code=422)
+    if request.url.path.startswith("/api/v1/auth/"):
+        return JSONResponse({"detail": "Enter a valid email and a password of at least 12 characters."}, status_code=422)
+    return await request_validation_exception_handler(request, error)
+
+
+async def authorize(request: Request, credential: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    if request.app.state.multi_user:
+        request.state.workspace = await accounts.workspace_for_session(request)
+        return
+    request.state.workspace = ""
+    if credential is None or not secrets.compare_digest(
+        credential.credentials.encode(), request.app.state.token.encode()
+    ):
+        raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Bearer"})
+
+
+async def clickhouse(request: Request, sql: str, **parameters):
+    try:
+        response = await request.app.state.client.post(
+            os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
+            auth=("trace_reader", os.getenv("CLICKHOUSE_READER_PASSWORD", "")),
+            params={
+                "database": "traceforge",
+                "max_execution_time": 5,
+                "max_rows_to_read": 5000000,
+                "max_memory_usage": 268435456,
+                "readonly": 1,
+                **{f"param_{name}": value for name, value in parameters.items()},
+            },
+            content=f"{sql} FORMAT JSON",
+        )
+        response.raise_for_status()
+        return response.json()["data"]
+    except (httpx.HTTPError, ValueError, KeyError):
+        raise HTTPException(503, "Trace storage temporarily unavailable") from None
+
+
+class TraceRow(BaseModel):
+    trace_id: str
+    start_ns: str
+    operation: str
+    services: list[str]
+    duration_ms: float
+    span_count: int
+    failed: bool
+
+
+class TracePage(BaseModel):
+    items: list[TraceRow]
+    next_cursor: str | None
+
+
+class TraceDetail(BaseModel):
+    trace_id: str
+    spans: list[dict[str, Any]]
+    truncated: bool
+
+
+@app.get("/api/v1/integrations/ingestion-key", dependencies=[Depends(authorize)])
+async def integration_key(request: Request, response: Response):
+    key = (accounts.workspace_key(request.state.workspace, request.app.state.ingestion_key)
+           if request.app.state.multi_user else request.app.state.ingestion_key)
+    if not key:
+        raise HTTPException(404, "Remote ingestion is disabled")
+    response.headers["Cache-Control"] = "no-store"
+    return {"key": key}
+
+
+@app.post("/v1/traces")
+async def ingest_traces(request: Request):
+    key = request.app.state.ingestion_key
+    multi_user = request.app.state.multi_user
+    if not multi_user and not key:
+        raise HTTPException(404, "Remote ingestion is disabled")
+    provided = request.headers.get("authorization", "")
+    if multi_user:
+        scheme, _, credential = provided.partition(" ")
+        if scheme.lower() != "bearer":
+            raise HTTPException(401, "Invalid ingestion key")
+        workspace = await accounts.workspace_for_ingestion(credential, key)
+    elif not secrets.compare_digest(provided.encode(), f"Bearer {key}".encode()):
+        raise HTTPException(401, "Invalid ingestion key")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    encoding = request.headers.get("content-encoding", "identity").lower()
+    if content_type != "application/x-protobuf" or encoding != "identity":
+        raise HTTPException(415, "Use uncompressed OTLP/HTTP protobuf")
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > 4 * 1024 * 1024:
+            raise HTTPException(413, "Trace batch exceeds 4 MiB")
+        payload.extend(chunk)
+    if multi_user:
+        batch = ExportTraceServiceRequest()
+        try:
+            batch.ParseFromString(bytes(payload))
+        except DecodeError:
+            raise HTTPException(400, "Invalid OTLP trace batch") from None
+        for item in batch.resource_spans:
+            attributes = item.resource.attributes
+            for index in reversed(range(len(attributes))):
+                if attributes[index].key == "traceforge.workspace_id":
+                    del attributes[index]
+            attributes.add(key="traceforge.workspace_id").value.string_value = workspace
+        payload = batch.SerializeToString()
+    try:
+        upstream = await request.app.state.client.post(
+            os.getenv("TRACEFORGE_COLLECTOR_URL", "http://localhost:4318") + "/v1/traces",
+            content=bytes(payload),
+            headers={"content-type": content_type},
+        )
+    except httpx.HTTPError:
+        raise HTTPException(503, "Trace ingestion temporarily unavailable") from None
+    if upstream.status_code == 400:
+        raise HTTPException(400, "Invalid OTLP trace batch")
+    if upstream.status_code != 200:
+        raise HTTPException(503, "Trace ingestion temporarily unavailable")
+    return Response(content=upstream.content, media_type="application/x-protobuf")
+
+
+@app.get("/health")
+async def health(request: Request):
+    await clickhouse(request, "SELECT 1 FROM otel_traces LIMIT 1")
+    return {"status": "ready"}
+
+
+@app.get("/health/postgres")
+async def postgres_health():
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise HTTPException(503, "PostgreSQL is not configured")
+    try:
+        async with await psycopg.AsyncConnection.connect(database_url, connect_timeout=5) as connection:
+            await connection.execute("SELECT 1")
+    except psycopg.Error:
+        raise HTTPException(503, "PostgreSQL temporarily unavailable") from None
+    return {"status": "ready"}
+
+
+def decode_cursor(value):
+    if value is None:
+        return None
+    start, separator, trace_id = value.partition(".")
+    if not separator or not start.isascii() or not start.isdigit() or len(start) > 19:
+        raise HTTPException(422, "Invalid cursor")
+    timestamp = int(start)
+    if timestamp >= 2**63 or not TRACE_ID.fullmatch(trace_id):
+        raise HTTPException(422, "Invalid cursor")
+    return timestamp, trace_id
+
+
+@app.get("/api/v1/traces", response_model=TracePage, dependencies=[Depends(authorize)])
+async def traces(
+    request: Request,
+    minutes: Annotated[int, Query(ge=1, le=10080)] = 60,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    service: Annotated[str | None, Query(max_length=128)] = None,
+    operation: Annotated[str | None, Query(max_length=256)] = None,
+    error: bool | None = None,
+    cursor: Annotated[str | None, Query(max_length=52)] = None,
+    minimum_ms: Annotated[float, Query(ge=0, le=31536000000)] = 0,
+    route: Annotated[str | None, Query(max_length=512)] = None,
+    method: Annotated[str | None, Query(pattern=r"^[A-Za-z]+$", max_length=32)] = None,
+    attribute_key: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    attribute_value: Annotated[str | None, Query(max_length=512)] = None,
+):
+    if (attribute_key is None) != (attribute_value is None):
+        raise HTTPException(422, "Provide both attribute_key and attribute_value")
+    sql, params = trace_search(
+        minutes, limit, service, operation, error, decode_cursor(cursor), minimum_ms,
+        route=route, method=method.upper() if method else None,
+        attribute_key=attribute_key, attribute_value=attribute_value, workspace=request.state.workspace,
+    )
+    rows = await clickhouse(request, sql, **params)
+    page = rows[:limit]
+    for row in page:
+        row["start_ns"] = str(row["start_ns"])
+    last = page[-1] if len(rows) > limit else None
+    return {"items": page, "next_cursor": f"{last['start_ns']}.{last['trace_id']}" if last else None}
+
+
+@app.get("/api/v1/traces/{trace_id}", response_model=TraceDetail, dependencies=[Depends(authorize)])
+async def trace(request: Request, trace_id: str):
+    if not TRACE_ID.fullmatch(trace_id):
+        raise HTTPException(422, "Invalid trace ID")
+    rows = await clickhouse(request, SPAN_QUERY, trace_id=trace_id, workspace=request.state.workspace)
+    if not rows:
+        raise HTTPException(404, "Trace not found")
+    seen = set()
+    spans = []
+    for row in rows[:5000]:
+        if row["span_id"] not in seen:
+            seen.add(row["span_id"])
+            spans.append(row)
+    return {"trace_id": trace_id, "spans": spans, "truncated": len(rows) > 5000}
+
+
+@app.get("/api/v1/services/graph", dependencies=[Depends(authorize)])
+async def graph(request: Request, minutes: Annotated[int, Query(ge=1, le=10080)] = 60):
+    edges = await clickhouse(request, GRAPH_QUERY, minutes=minutes, workspace=request.state.workspace)
+    nodes = await clickhouse(
+        request,
+        "SELECT DISTINCT ServiceName AS service FROM otel_traces "
+        f"WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}}) ORDER BY service LIMIT 501",
+        minutes=minutes, workspace=request.state.workspace,
+    )
+    return {"nodes": nodes[:500], "edges": edges[:500], "truncated": max(len(nodes), len(edges)) > 500}
+
+
+@app.get("/api/v1/metrics", dependencies=[Depends(authorize)])
+async def metrics(request: Request, minutes: Annotated[int, Query(ge=5, le=1440)] = 15):
+    if request.app.state.multi_user:
+        raise HTTPException(404, "Workspace metrics are unavailable")
+    window = f"{minutes}m"
+    histogram = f"sum by (le)(rate(traceforge_http_duration_seconds_bucket[{window}]))"
+    expressions = {
+        "requests": f"sum(increase(traceforge_http_requests_total[{window}]))",
+        "errors": f"sum(increase(traceforge_http_requests_total{{status=~\"5..\"}}[{window}]))",
+        "throughput": f"sum(rate(traceforge_http_requests_total[{window}]))",
+        "average_seconds": (
+            f"sum(rate(traceforge_http_duration_seconds_sum[{window}])) / "
+            f"sum(rate(traceforge_http_duration_seconds_count[{window}]))"
+        ),
+        "p50_seconds": f"histogram_quantile(0.5, {histogram})",
+        "p95_seconds": f"histogram_quantile(0.95, {histogram})",
+        "p99_seconds": f"histogram_quantile(0.99, {histogram})",
+        "collector_up": 'up{job="collector"}',
+    }
+    async def value(expression):
+        try:
+            url = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
+            response = await request.app.state.client.get(f"{url}/api/v1/query", params={"query": expression})
+            response.raise_for_status()
+            rows = response.json()["data"]["result"]
+            number = float(rows[0]["value"][1]) if rows else None
+            return number if number is not None and math.isfinite(number) else None
+        except (httpx.HTTPError, KeyError, ValueError, IndexError):
+            raise HTTPException(503, "Metrics temporarily unavailable") from None
+
+    values = await asyncio.gather(*(value(expression) for expression in expressions.values()))
+    return dict(zip(expressions, values))
