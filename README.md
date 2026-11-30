@@ -142,3 +142,46 @@ The smoke script checks that a FastAPI request and an asynchronous Celery task c
 The current scope covers local foundations, a trace explorer and waterfall, retained dependency relationships, a Prometheus summary, demo scenarios, and manual Collector sampling configuration. Versioned policy management, account management, incident investigation, advanced graph and comparison interfaces, workload benchmarks, and browser end-to-end automation are future work.
 
 Licensed under Apache 2.0.
+
+### Lite trace ingestion
+
+The API defaults to `TRACEFORGE_MODE=standard`. The Lite API can receive
+authenticated, uncompressed OTLP/HTTP protobuf traces directly at
+`POST /v1/traces`. The existing TraceForge DSN format works with either mode.
+In Lite mode, ClickHouse provides trace search, span details, the service graph
+and retained server-span statistics through the workspace API.
+
+1. Create the ClickHouse database with a migration account. Apply
+   `infrastructure/clickhouse/migrations/001_lite_traces.sql` to that database.
+2. Give the reader SELECT on the Lite view and underlying table, and give
+   the ingestion user INSERT on the Lite table. Use separate credentials.
+3. Build the API from `apps/api/Dockerfile` with `apps/api` as its build
+   context. Set `TRACEFORGE_MODE=lite`, the ClickHouse URL and credentials
+   shown in `.env.example`, and the existing TraceForge token and ingestion
+   signing key. For accounts, set `TRACEFORGE_MULTI_USER=1` and `DATABASE_URL`.
+   Use the HTTPS endpoint supplied by ClickHouse Cloud.
+4. On Render, use a Docker Web Service with root directory `apps/api` and
+   Dockerfile `./Dockerfile` relative to that directory. The image listens on
+   the platform's `PORT`. Set the health check to `/health/ready` and point
+   the frontend's `TRACEFORGE_API_URL` and `TRACEFORGE_INGESTION_ENDPOINT`
+   at the corresponding API host and public `/v1/traces` URL.
+5. To roll back, set `TRACEFORGE_MODE=standard` and configure the Collector
+   and Prometheus URLs again. Each mode reads its own trace table, so data
+   stays in the table written by that mode.
+
+Lite acknowledges after ClickHouse confirms a synchronous insert. Retries can
+write duplicate physical rows. The read view uses `FINAL` to collapse rows by
+workspace, trace and span ID before analytics. Lite uses seven-day trace
+retention. It limits uploads to 4 MiB, 500 spans and four concurrent uploads
+per API process. Sensitive attribute keys and URL credentials, queries and
+fragments are removed where recognized. Arbitrary telemetry text can still
+contain sensitive data, so filter it before export.
+
+Lite currently reports statistics from retained server spans. Those counts
+can differ from total traffic when the SDK samples the traces. Standard mode
+continues to provide the Collector sampling pipeline and Prometheus.
+
+Set `TRACEFORGE_SAMPLING_RATIO` between 0 and 1 to enable deterministic
+ingestion-side sampling. All batches use the same decision for a trace ID
+within a workspace while that ratio is fixed. SDK-side sampling happens before
+export, and the server cannot recover spans dropped by the SDK.
