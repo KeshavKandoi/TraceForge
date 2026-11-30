@@ -151,20 +151,6 @@ authenticated, uncompressed OTLP/HTTP protobuf traces directly at
 In Lite mode, ClickHouse provides trace search, span details, the service graph
 and retained server-span statistics through the workspace API.
 
-1. Run the [ClickHouse setup command](#provision-clickhouse-for-lite-mode).
-2. Build the API from `apps/api/Dockerfile` with `apps/api` as its build
-   context. Set `TRACEFORGE_MODE=lite`, the ClickHouse URL and credentials
-   shown in `.env.example`, and the existing TraceForge token and ingestion
-   signing key. For accounts, set `TRACEFORGE_MULTI_USER=1` and `DATABASE_URL`.
-   Use the HTTPS endpoint supplied by ClickHouse Cloud.
-3. On Render, use a Docker Web Service with root directory `apps/api` and
-   Dockerfile `./Dockerfile` relative to that directory. The image listens on
-   the platform's `PORT`. Set the health check to `/health/ready` and point
-   the frontend's `TRACEFORGE_API_URL` and `TRACEFORGE_INGESTION_ENDPOINT`
-   at the corresponding API host and public `/v1/traces` URL.
-4. To roll back, set `TRACEFORGE_MODE=standard` and configure the Collector
-   and Prometheus URLs again. Each mode reads its own trace table, so data
-   stays in the table written by that mode.
 
 Lite acknowledges after ClickHouse confirms a synchronous insert. Retries can
 write duplicate physical rows. The read view uses `FINAL` to collapse rows by
@@ -185,50 +171,65 @@ export, and the server cannot recover spans dropped by the SDK.
 
 ### Provision ClickHouse for Lite mode
 
-Export the following variables in a one-off provisioning shell, or inject
-them through your secret manager.
+Edit only the root `.env` in VS Code. Use `.env.example` as the field
+reference. Put each variable on one line and define it once. The setup command
+reads this file directly and reports duplicate keys with their line numbers.
 
 | Variable | Value |
 | --- | --- |
-| `CLICKHOUSE_URL` | ClickHouse HTTP interface. Use the HTTPS URL from Cloud's Connect panel (typically port 8443). For a local server, use `http://127.0.0.1:8123`. |
-| `CLICKHOUSE_ADMIN_USER` | Temporary SQL administrator that can create databases, tables, views and users, and grant privileges. |
-| `CLICKHOUSE_ADMIN_PASSWORD` | Temporary SQL administrator password. |
-| `CLICKHOUSE_READER_PASSWORD` | Password for `trace_reader`. |
-| `CLICKHOUSE_WRITER_PASSWORD` | Password for `trace_ingest`. |
+| `CLICKHOUSE_URL` | ClickHouse HTTP interface. For Render use a reachable HTTPS endpoint, such as the URL from ClickHouse Cloud's Connect panel. |
+| `CLICKHOUSE_ADMIN_USER`, `CLICKHOUSE_ADMIN_PASSWORD` | SQL administrator allowed to create databases, tables, views and users, and grant permissions. |
+| `CLICKHOUSE_READER_PASSWORD`, `CLICKHOUSE_WRITER_PASSWORD` | Distinct passwords for `trace_reader` and `trace_ingest`. Each ClickHouse password must be at least 16 characters and use three of uppercase letters, lowercase letters, digits and symbols. |
+| `TRACEFORGE_TOKEN`, `TRACEFORGE_INGESTION_KEY` | Distinct random values of at least 32 characters. |
+| `TRACEFORGE_API_URL` | Public HTTPS origin of the Render backend, such as `https://your-backend.onrender.com`. The frontend ingestion URL defaults to this origin plus `/v1/traces`. |
+| `TRACEFORGE_MULTI_USER`, `DATABASE_URL` | Set multi-user mode to `1` and supply the PostgreSQL connection string to enable accounts. |
 
-From the checkout, run the command with Python 3. The script reads the process
-environment. If you use a file such as `.env.clickhouse.setup`, export its
-settings in the provisioning shell before running the command.
+Run this once for a new ClickHouse instance, and again after changing its URL
+or credentials in the root `.env`.
 
 ```sh
-python scripts/setup_clickhouse.py
+python3 scripts/setup_clickhouse.py --sync-passwords
 ```
 
-The command creates `traceforge`, applies numbered migrations in numeric
-order and records each completed migration's filename and SHA-256 checksum
-in `traceforge.schema_migrations`. It verifies connectivity, the table and
-view, and runtime permissions. Provisioning gives the reader SELECT on
-the Lite table and view and the ingest user INSERT on the Lite table.
+The command creates the Lite database objects and runtime users, applies
+pending SQL migrations, and verifies the resulting permissions. It records
+migration checksums in `traceforge.schema_migrations`. Keep applied files
+unchanged, add higher-numbered migrations, and run one setup process at a
+time. Write each migration so it can be retried after a partial application.
 
-Run one setup process per database at a time. Leave applied migration files
-unchanged and add a higher-numbered file for each change. ClickHouse applies
-DDL statement by statement. Write migrations that can resume after a
-partially applied file, and correct the underlying error before rerunning.
-Use normal SQL statements with semicolon delimiters. The runner does not
-support inline data blocks such as `INSERT … FORMAT` followed by rows.
+With `--sync-passwords`, the command updates a runtime password when its
+credentials fail authentication. Without the flag it reports the mismatch.
+Schedule any password rotation together with the backend redeploy since the
+old runtime credentials stop working. The command preserves existing data.
+If moving to a new instance and you need the old trace history, restore a
+backup before running setup.
 
-Existing SQL users retain their passwords and existing grants. On a reused
-instance, supply the current passwords or rotate them separately. If
-verification detects broader permissions, review the account and its roles
-before reuse. An existing Standard deployment may already grant its reader
-broader access. Use a dedicated instance when you need both permission models.
-For FastAPI, configure the URL and the two runtime passwords. Remove the
-administrator credentials from the provisioning shell after setup.
+### Run locally or deploy Lite to Render
 
-To run the Docker-backed integration test on an empty ClickHouse instance:
+- **Local Standard.** Run `make up`. Docker Compose loads the root `.env`
+  and starts the bundled Collector, Prometheus and ClickHouse.
+- **Local Lite.** Run setup, then `make lite`. This starts the API and web
+  containers using the root `.env` and the configured ClickHouse instance.
+  Use a ClickHouse URL reachable from the API container. Stop Standard
+  first if it is using ports 3000 and 8000.
+- **Render Lite.** After successful verification, import `.env.render.backend`
+  into the backend service and `.env.render.frontend` into the frontend
+  service using **Environment → Add variable → Import from .env**. Use Docker
+  Web Services with roots `apps/api` and `apps/web` and their existing
+  Dockerfiles. Set the backend health check to `/health/ready`. Redeploy
+  both services after importing their files.
+  [Render environment variables](https://render.com/docs/configure-environment-variables)
+
+The generated files are for Lite deployment. Standard remains available for
+the Collector and Prometheus workflow. All three local environment files are
+Git-ignored and restricted to the owner. Only the backend export contains
+runtime database credentials. Administrator credentials stay in the root
+file. Importing and redeploying are manual.
+
+To run the full test suite with disposable ClickHouse:
 
 ```sh
-TRACEFORGE_TEST_CLICKHOUSE=1 python -m pytest -q tests/test_setup_clickhouse.py
+TRACEFORGE_TEST_CLICKHOUSE=1 python3 -m pytest -q tests
 ```
 
 ### ClickHouse backup and restore
