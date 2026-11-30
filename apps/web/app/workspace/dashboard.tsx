@@ -293,6 +293,7 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
   return <article className="panel guide">
     <h2>Connect an app</h2>
     <p>Copy the connection line into your app’s server environment, then redeploy. Your app needs to already support <code>TRACEFORGE_DSN</code>.</p>
+    {endpoint.startsWith("http:") && <p>This connection URL is for backends running directly on this Mac.</p>}
     {!endpoint ? <p role="status">This instance needs a public HTTPS ingestion endpoint before it can issue a connection URL.</p> :
       !authenticated ? <button className="accent" type="button" onClick={onUnlock}>Unlock workspace to get the URL</button> :
       <div className="controls">
