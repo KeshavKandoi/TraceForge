@@ -1,0 +1,4 @@
+services:
+  web:
+    environment:
+      TRACEFORGE_LOCAL_PREVIEW_TOKEN: ${TRACEFORGE_TOKEN:?Set TRACEFORGE_TOKEN}

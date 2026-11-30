@@ -1,0 +1,115 @@
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3.6.56
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./infrastructure/clickhouse/reader.sh:/docker-entrypoint-initdb.d/reader.sh:ro
+    healthcheck:
+      test: >-
+        clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "SELECT 1"
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    environment:
+      CLICKHOUSE_DB: traceforge
+      CLICKHOUSE_USER: trace_writer
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD}
+  postgres:
+    image: postgres:17.5-alpine
+    environment:
+      POSTGRES_DB: traceforge
+      POSTGRES_USER: traceforge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "traceforge"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  redis:
+    image: redis:7.4.5-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.128.0
+    environment:
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
+      TRACE_RETENTION: ${TRACE_RETENTION:-168h}
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes:
+      - ./infrastructure/collector/collector.yaml:/etc/otelcol/collector.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:9411:9411"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+  api:
+    build: ./apps/api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      TRACEFORGE_MULTI_USER: ${TRACEFORGE_MULTI_USER:-0}
+      TRACEFORGE_INGESTION_KEY: ${TRACEFORGE_INGESTION_KEY:-}
+      TRACEFORGE_COLLECTOR_URL: http://collector:4318
+      TRACEFORGE_TOKEN: ${TRACEFORGE_TOKEN:?Set TRACEFORGE_TOKEN}
+      CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      PROMETHEUS_URL: http://prometheus:9090
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      collector:
+        condition: service_started
+  web:
+    build: ./apps/web
+    environment:
+      TRACEFORGE_API_URL: http://api:8000
+      TRACEFORGE_MULTI_USER: ${TRACEFORGE_MULTI_USER:-0}
+      TRACEFORGE_INGESTION_ENDPOINT: ${TRACEFORGE_INGESTION_ENDPOINT:-}
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api:
+        condition: service_started
+  demo:
+    profiles: ["demo"]
+    build: ./services/demo-app
+    environment: &demo-env
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+      OTEL_SERVICE_NAME: demo-api
+      OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_always_on}
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-}
+      REDIS_URL: redis://redis:6379/0
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on: &demo-deps
+      collector:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+  worker:
+    profiles: ["demo"]
+    build: ./services/demo-app
+    command: ["celery", "-A", "demo.tasks", "worker", "--pool=solo", "--loglevel=INFO"]
+    environment:
+      <<: *demo-env
+      OTEL_SERVICE_NAME: demo-worker
+    depends_on: *demo-deps
+volumes:
+  clickhouse:
+  postgres:
+  prometheus:
