@@ -94,3 +94,18 @@ GRAPH_QUERY = f"""
     ORDER BY retained_calls DESC, source, target
     LIMIT 501
 """
+
+
+OVERVIEW_QUERY = f"""
+    SELECT count() AS traces, countIf(failed) AS failed_traces,
+      uniqExactArray(services) AS services,
+      if(count() = 0, NULL, quantileTDigest(0.95)(duration_ms)) AS p95_ms
+    FROM (
+      SELECT max({ERROR}) AS failed, groupUniqArray(ServiceName) AS services,
+        (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms
+      FROM {TABLE}
+      WHERE {WORKSPACE_FILTER} AND TraceId != ''
+        AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+      GROUP BY TraceId
+    )
+"""
