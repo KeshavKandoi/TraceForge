@@ -6,7 +6,8 @@ if (value) {
   try {
     endpoint = new URL(value);
     key = decodeURIComponent(endpoint.hash.slice(1));
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
+    const local = endpoint.origin === "http://127.0.0.1:8000";
+    if ((!local && endpoint.protocol !== "https:") || endpoint.username || endpoint.password ||
         endpoint.pathname !== "/v1/traces" || endpoint.search || key.length < 32) {
       throw new Error();
     }
