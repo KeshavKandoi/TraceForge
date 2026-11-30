@@ -1,0 +1,12 @@
+{
+  "name": "traceforge-node-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {"trace": "node send-trace.mjs"},
+  "dependencies": {
+    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/sdk-trace-node": "2.0.1",
+    "@opentelemetry/exporter-trace-otlp-http": "0.201.1",
+    "@opentelemetry/resources": "2.0.1"
+  }
+}

@@ -1,0 +1,4 @@
+services:
+  collector:
+    volumes:
+      - ./infrastructure/collector/tail.local.yaml:/etc/otelcol/collector.yaml:ro
