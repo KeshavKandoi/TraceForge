@@ -1,0 +1,71 @@
+import { NextRequest } from "next/server";
+import { localPreviewToken } from "../../local-preview";
+
+type Context = { params: Promise<{ path: string[] }> };
+
+async function proxy(request: NextRequest, endpoint: string, body?: string) {
+  const previewToken = /^(traces|metrics|services\/graph)/.test(endpoint)
+    ? localPreviewToken(request.headers.get("host")) : "";
+  const authorization = request.headers.get("authorization") || (previewToken ? `Bearer ${previewToken}` : "");
+  const headers = new Headers({ authorization });
+  const session = request.cookies.get("__Host-traceforge-session")?.value;
+  if (session && /^[A-Za-z0-9_-]{43}$/.test(session)) {
+    headers.set("Cookie", `__Host-traceforge-session=${session}`);
+  }
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  try {
+    const upstream = await fetch(
+      `${process.env.TRACEFORGE_API_URL ?? "http://127.0.0.1:8000"}/api/v1/${endpoint}${request.nextUrl.search}`,
+      { method: request.method, headers, body, cache: "no-store", signal: AbortSignal.timeout(12000) },
+    );
+    const outgoing = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
+    const cookie = upstream.headers.get("set-cookie");
+    if (cookie) outgoing.set("Set-Cookie", cookie);
+    return new Response(upstream.body, { status: upstream.status, headers: outgoing });
+  } catch {
+    return Response.json({ detail: "TraceForge API unavailable" }, { status: 503 });
+  }
+}
+
+export async function GET(request: NextRequest, context: Context) {
+  const endpoint = (await context.params).path.join("/");
+  if (!/^(traces(\/[0-9a-f]{32})?|metrics|services\/graph|integrations\/ingestion-key|auth\/session)$/.test(endpoint)) {
+    return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
+  }
+  return proxy(request, endpoint);
+}
+
+export async function POST(request: NextRequest, context: Context) {
+  const endpoint = (await context.params).path.join("/");
+  if (!/^auth\/(signup|login|logout|password)$/.test(endpoint) || process.env.TRACEFORGE_MULTI_USER !== "1") {
+    return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
+  }
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  const localAccountTest = !process.env.TRACEFORGE_INGESTION_ENDPOINT &&
+    /^localhost(?::[0-9]+)?$/.test(host ?? "") && origin === `http://${host}`;
+  if (origin !== `https://${host}` && !localAccountTest) {
+    return Response.json({ detail: "Invalid request origin" }, { status: 403 });
+  }
+  if (request.headers.get("content-type")?.split(";", 1)[0] !== "application/json") {
+    return Response.json({ detail: "Expected JSON" }, { status: 415 });
+  }
+  const decoder = new TextDecoder();
+  let size = 0;
+  let body = "";
+  const reader = request.body?.getReader();
+  if (reader) {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 4096) {
+        await reader.cancel();
+        return Response.json({ detail: "Request too large" }, { status: 413 });
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    body += decoder.decode();
+  }
+  return proxy(request, endpoint, body);
+}
