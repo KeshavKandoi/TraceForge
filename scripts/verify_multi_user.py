@@ -69,6 +69,11 @@ def verify_workspace(client, origin, shared_id, other_id, prefix):
     assert {(edge["source"], edge["target"]) for edge in graph["edges"]} == {
         (f"{prefix}-api", f"{prefix}-worker"),
     }
+    overview = json.loads(request(client, origin, "/api/overview?minutes=15"))
+    assert 1 <= int(overview["summary"]["traces"]) <= 2
+    assert int(overview["summary"]["services"]) == 2
+    assert shared_id in {trace["trace_id"] for trace in overview["recent"]}
+    assert all(all(service.startswith(prefix) for service in trace["services"]) for trace in overview["recent"])
     request(client, origin, "/api/metrics", 404)
 
 
