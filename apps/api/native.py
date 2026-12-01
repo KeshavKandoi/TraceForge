@@ -6,6 +6,9 @@ import logging
 import os
 import random
 import re
+import time
+import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
@@ -153,11 +156,20 @@ def format_span(span, scope, resource):
     }
 
 
-def decode_traces(payload, workspace, ratio=1):
+@dataclass(frozen=True)
+class Batch:
+    payload: bytes
+    decoded: int
+    sampled_out: int
+    retained: int
+    duplicates: int
+
+
+def normalize_traces(payload, workspace, ratio=1):
     batch = ExportTraceServiceRequest.FromString(payload)
     rows = {}
     total_bytes = 0
-    count = 0
+    count = sampled_out = duplicates = 0
     for group in batch.resource_spans:
         resource = attributes(group.resource.attributes)
         resource[WORKSPACE] = workspace
@@ -168,29 +180,54 @@ def decode_traces(payload, workspace, ratio=1):
                     raise ValueError("Too many spans")
                 row = format_span(span, scope.scope, resource)
                 if not keep_trace(workspace, span.trace_id, ratio):
+                    sampled_out += 1
                     continue
                 encoded = json.dumps(row, separators=(",", ":")).encode() + b"\n"
                 identity = (row["TraceId"], row["SpanId"])
+                duplicates += int(identity in rows)
                 total_bytes += len(encoded) - len(rows.get(identity, b""))
                 if total_bytes > 2 * MAX_BYTES:
                     raise ValueError("Normalized batch exceeds limit")
                 rows[identity] = encoded
-    return b"".join(rows.values())
+    return Batch(b"".join(rows.values()), count, sampled_out, len(rows), duplicates)
 
 
-async def write_batch(client, payload):
+def decode_traces(payload, workspace, ratio=1):
+    return normalize_traces(payload, workspace, ratio).payload
+
+
+async def writer_ready(client):
+    try:
+        response = await writer_query(client, "CHECK GRANT INSERT ON otel_traces_lite")
+        return response.is_success and response.text.strip() == "1"
+    except httpx.HTTPError:
+        return False
+
+
+async def writer_query(client, query, **options):
+    return await client.post(
+        os.environ["CLICKHOUSE_URL"],
+        auth=(os.getenv("CLICKHOUSE_WRITER_USER", "trace_ingest"), os.environ["CLICKHOUSE_WRITER_PASSWORD"]),
+        params={"database": os.getenv("CLICKHOUSE_DATABASE", "traceforge"), "query": query,
+                "wait_end_of_query": 1, **options.pop("parameters", {})},
+        **options,
+    )
+
+
+async def write_batch(client, payload, stats):
     for attempt in range(3):
+        stats["insert_attempts"] = attempt + 1
+        stats["clickhouse_status"] = stats["clickhouse_exception_code"] = None
         try:
-            response = await client.post(
-                os.environ["CLICKHOUSE_URL"],
-                auth=(os.getenv("CLICKHOUSE_WRITER_USER", "trace_ingest"),
-                      os.environ["CLICKHOUSE_WRITER_PASSWORD"]),
-                params={"database": os.getenv("CLICKHOUSE_DATABASE", "traceforge"),
-                        "query": "INSERT INTO otel_traces_lite FORMAT JSONEachRow",
-                        "async_insert": 0, "wait_end_of_query": 1},
-                content=payload,
+            response = await writer_query(
+                client, "INSERT INTO otel_traces_lite FORMAT JSONEachRow",
+                parameters={"async_insert": 0}, content=payload,
             )
             exception_code = response.headers.get("x-clickhouse-exception-code", "0")
+            stats["clickhouse_status"] = response.status_code
+            stats["clickhouse_exception_code"] = (
+                int(exception_code) if re.fullmatch(r"[0-9]{1,6}", exception_code) else None
+            )
             if response.is_success and exception_code == "0":
                 return True
             failure = f"HTTP {response.status_code}"
@@ -205,11 +242,12 @@ async def write_batch(client, payload):
             failure = "transport error"
         if attempt < 2:
             await asyncio.sleep(0.15 * 2**attempt + random.uniform(0, 0.1))
-    logger.warning("ClickHouse trace insert failed after %d attempt(s): %s", attempt + 1, failure)
+    stats["storage_failure"] = failure
     return False
 
 
 async def ingest(request, workspace):
+    stats = request.state.ingestion_stats
     slots = request.app.state.ingestion_slots
     if slots.locked():
         return otlp_error(429, "Ingestion capacity reached")
@@ -218,17 +256,63 @@ async def ingest(request, workspace):
         try:
             async with asyncio.timeout(10):
                 async for chunk in request.stream():
-                    if len(payload) + len(chunk) > MAX_BYTES:
+                    stats["payload_bytes"] += len(chunk)
+                    if stats["payload_bytes"] > MAX_BYTES:
                         return otlp_error(413, "Trace batch exceeds 4 MiB")
                     payload.extend(chunk)
         except TimeoutError:
             return otlp_error(503, "Trace upload timed out")
         try:
-            rows = await asyncio.to_thread(
-                decode_traces, bytes(payload), workspace, request.app.state.sampling_ratio
+            batch = await asyncio.to_thread(
+                normalize_traces, bytes(payload), workspace, stats["sampling_ratio"]
             )
         except (DecodeError, ValueError, OverflowError):
+            stats["outcome"] = "invalid_payload"
             return otlp_error(400, "Invalid OTLP trace batch")
-        if rows and not await write_batch(request.app.state.client, rows):
-            return otlp_error(503, "Trace storage temporarily unavailable")
-        return protobuf_response(ExportTraceServiceResponse())
+        stats.update(decoded=batch.decoded, sampled_out=batch.sampled_out,
+                     retained=batch.retained, deduplicated=batch.duplicates)
+        if batch.retained:
+            stats["attempted_rows"] = batch.retained
+            if not await write_batch(request.app.state.client, batch.payload, stats):
+                stats.update(outcome="storage_failed", rejected=batch.retained)
+                return otlp_error(503, "Trace storage temporarily unavailable")
+            stats.update(outcome="stored", storage_acknowledged=True)
+        else:
+            stats["outcome"] = "sampled_out" if batch.decoded else "empty"
+        response = protobuf_response(ExportTraceServiceResponse())
+        response.headers["X-TraceForge-Decoded-Spans"] = str(batch.decoded)
+        response.headers["X-TraceForge-Stored-Spans"] = str(batch.retained)
+        return response
+
+
+def begin_ingestion(request):
+    request.state.ingestion_stats = {
+        "request_id": uuid.uuid4().hex, "payload_bytes": 0, "decoded": 0,
+        "sampling_ratio": request.app.state.sampling_ratio,
+        "sampled_out": 0, "retained": 0, "deduplicated": 0, "attempted_rows": 0,
+        "insert_attempts": 0, "storage_acknowledged": False, "rejected": 0,
+        "clickhouse_status": None, "clickhouse_exception_code": None,
+    }
+    return time.monotonic()
+
+
+def finish_ingestion(request, started, response=None):
+    stats = request.state.ingestion_stats
+    status = response.status_code if response is not None else 500
+    if response is not None:
+        response.headers["X-TraceForge-Request-ID"] = stats["request_id"]
+        response.headers["X-TraceForge-Ingestion-Mode"] = "lite"
+    stats.update(http_status=status, duration_ms=round((time.monotonic() - started) * 1000, 1))
+    stats.setdefault("outcome", "rejected")
+    state = request.app.state
+    if stats["storage_acknowledged"]:
+        state.last_ingestion_ack = time.time()
+    if status >= 500:
+        state.last_ingestion_failure = time.time()
+    log_enabled = os.getenv("TRACEFORGE_INGESTION_DIAGNOSTICS") == "1" or status >= 500
+    now = time.monotonic()
+    throttle = "last_ingestion_error_log" if status >= 500 else "last_ingestion_log"
+    if log_enabled and now - getattr(state, throttle, -1) >= 1:
+        setattr(state, throttle, now)
+        logger.log(logging.WARNING if status >= 500 else logging.INFO,
+                   "traceforge.ingestion %s", json.dumps(stats, separators=(",", ":")))

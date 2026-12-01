@@ -48,6 +48,8 @@ async def lifespan(app: FastAPI):
         if not ingestion_key:
             raise RuntimeError("Set TRACEFORGE_INGESTION_KEY to sign workspace credentials")
         await accounts.initialize()
+    app.state.last_ingestion_ack = None
+    app.state.last_ingestion_failure = None
     app.state.token = token
     app.state.ingestion_key = ingestion_key
     async with httpx.AsyncClient(timeout=8, limits=httpx.Limits(max_connections=20)) as client:
@@ -156,6 +158,20 @@ async def ingestion_workspace(request: Request):
 @app.post("/v1/traces")
 async def ingest_traces(request: Request):
     lite = getattr(request.app.state, "mode", "standard") == "lite"
+    if not lite:
+        response = await receive_traces(request, lite)
+        response.headers["X-TraceForge-Ingestion-Mode"] = "standard"
+        return response
+    started = native.begin_ingestion(request)
+    response = None
+    try:
+        response = await receive_traces(request, lite)
+        return response
+    finally:
+        native.finish_ingestion(request, started, response)
+
+
+async def receive_traces(request: Request, lite: bool):
     try:
         workspace = await ingestion_workspace(request)
     except HTTPException as error:
@@ -222,6 +238,22 @@ async def ready(request: Request):
     if request.app.state.multi_user:
         await postgres_health()
     return {"status": "ready"}
+
+
+@app.get("/health/ingestion")
+async def ingestion_health(request: Request):
+    state = request.app.state
+    if state.mode == "standard":
+        return {"mode": "standard", "status": "collector_managed"}
+    await ready(request)
+    writer = bool(state.ingestion_key) and await native.writer_ready(state.client)
+    return JSONResponse({
+        "mode": "lite",
+        "status": "ready" if writer else "unavailable",
+        "writer": writer,
+        "last_storage_ack": getattr(state, "last_ingestion_ack", None),
+        "last_storage_failure": getattr(state, "last_ingestion_failure", None),
+    }, status_code=200 if writer else 503)
 
 
 @app.get("/health/postgres")

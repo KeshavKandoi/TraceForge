@@ -36,6 +36,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [palette, setPalette] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [writerUnavailable, setWriterUnavailable] = useState(false);
   const [rows, setRows] = useState<Trace[]>([]);
   const [overview, setOverview] = useState<Overview>();
   const [metrics, setMetrics] = useState<Metric>({});
@@ -123,6 +124,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     if (page === "Trace Explorer" && traceId) path = `traces/${traceId}`;
     setLoading(true);
     setError("");
+    setWriterUnavailable(false);
     fetch(`/api/${path}`, { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal: controller.signal })
       .then(async response => {
         const result = await response.json();
@@ -138,7 +140,17 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id)
             ?? trace.spans.find(span => span.failed) ?? trace.spans[0]);
         }
-        else { setRows(result.items); setNext(result.next_cursor ?? ""); }
+        else {
+          setRows(result.items);
+          setNext(result.next_cursor ?? "");
+          if (!result.items.length && !cursor && !query && !failures) {
+            void fetch("/api/ingestion/status", { signal: controller.signal, cache: "no-store" })
+              .then(response => response.json())
+              .then(status => {
+                if (!controller.signal.aborted) setWriterUnavailable(status.writerUnavailable === true);
+              }).catch(() => {});
+          }
+        }
       })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason.message)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -239,7 +251,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 <tbody>{rows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.services.join(", ")}</td>
                   <td>{new Date(Number(BigInt(row.start_ns) / 1000000n)).toLocaleTimeString()}</td><td>{row.duration_ms.toFixed(2)} ms</td>
                   <td>{row.span_count}</td><td className={row.failed ? "failed" : ""}>{row.failed ? "Error" : "No error recorded"}</td></tr>)}</tbody></table>
-              {!rows.length && <p>No retained traces match these filters.</p>}
+              {!rows.length && (writerUnavailable
+                ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
+                : <p>No retained traces match these filters.</p>)}
             </div>
             <div className="controls pagination">{cursor && <button onClick={() => setCursor("")}>First page</button>}
               {next && <button onClick={() => setCursor(next)}>Next page</button>}</div>
