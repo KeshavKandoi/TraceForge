@@ -14,3 +14,6 @@ node_modules/
 npm-debug.log*
 infrastructure/collector/tail.local.yaml
 /backups/clickhouse/
+/runtimes/python/build/
+/runtimes/python/dist/
+/runtimes/python/src/*.egg-info/
