@@ -147,7 +147,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .integration-guide details { margin: 0; }
 
 /* Workspace surfaces and layout */
-:root[data-theme="dark"] {
+:root[data-theme="dark"]:has(.shell) {
   color-scheme: dark;
   --bg: #14161b;
   --surface: #1c1f26;
@@ -176,7 +176,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .shell .panel { border-radius: 12px; box-shadow: none; }
 .shell pre, .shell th { background: var(--code-surface); }
 .shell .track { background: var(--code-surface); }
-:root[data-theme="dark"] .accent { color: #191424; }
+:root[data-theme="dark"] .shell .accent { color: #191424; }
 .shell nav button, .shell .settings-link { transition: background-color .15s, color .15s; }
 .shell nav svg { flex-shrink: 0; }
 .integration-option:hover, .integration-option:has(:checked) { background: var(--tint); }
@@ -216,7 +216,6 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 }
 
 .account-page { position: relative; }
-.account-page > .theme-toggle { position: absolute; top: 16px; right: 16px; }
 .trend-bars { display: flex; align-items: stretch; gap: 4px; height: 118px; border-bottom: 1px solid var(--line); }
 .trend-bars button { flex: 1; min-width: 0; max-width: 56px; border: 0; padding: 3px; align-items: flex-end; background: transparent; }
 .trend-bars button > span { background: var(--accent); width: 100%; border-radius: 4px 4px 0 0; }
@@ -249,4 +248,12 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 @media (max-width: 780px) {
   .account-page.account-split { grid-template-columns: minmax(0, 440px); }
   .account-preview { display: none; }
+}
+
+.account-page.account-split {
+  --text: #141443;
+  --accent: #4b45ea;
+  --accent-hover: #3833c9;
+  --code-surface: #f1f2fb;
+  background: #f5f5f8;
 }

@@ -4,7 +4,6 @@ import { Activity, ArrowDown, ArrowDownRight, ArrowRight, Braces, Database, Laye
 import Link from "next/link";
 import { useState } from "react";
 import "./landing.css";
-import ThemeToggle from "./theme-toggle";
 import TraceRoutes from "./trace-routes";
 
 const spans = [
@@ -50,7 +49,6 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
       <Link className="marketing-brand" href="/"><span><Workflow size={22} /></span>TraceForge</Link>
       <div className="marketing-nav-links"><a href="#platform">Platform</a><a href="#integrations">Integrations</a></div>
       <div className="marketing-account-links">
-        <ThemeToggle/>
         {needsAccount ? <>
           <Link className="marketing-button nav-cta" href="/login">Log in</Link>
           <Link className="marketing-button primary-cta" href="/signup">Sign up <ArrowRight size={16} /></Link>
@@ -59,6 +57,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
     </nav>
     <main>
       <section className="marketing-hero" aria-labelledby="hero-title">
+        <TraceRoutes backdrop/>
         <div className="marketing-hero-inner">
           <div className="hero-copy">
             <p className="marketing-kicker"><span /> Distributed tracing</p>

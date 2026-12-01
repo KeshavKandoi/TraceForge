@@ -1,6 +1,5 @@
 "use client";
 
-import ThemeToggle from "./theme-toggle";
 import TraceRoutes from "./trace-routes";
 
 import Link from "next/link";
@@ -39,7 +38,7 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
   }
 
   const alternate = signup ? "/login" : "/signup";
-  return <main className="account-page account-split"><ThemeToggle/>
+  return <main className="account-page account-split">
     <div className="account-form-column">
     <Link className="account-brand" href="/"><Workflow size={22} /> TraceForge</Link>
     <form className="panel login" onSubmit={submit}>
