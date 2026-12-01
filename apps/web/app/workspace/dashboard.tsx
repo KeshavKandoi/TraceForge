@@ -1,16 +1,19 @@
 "use client";
 
-import { Activity, ArrowRight, ChevronRight, CircleHelp, Code2, Copy, GitBranch, Layers3, Network, Search, Settings, SlidersHorizontal, Terminal, Workflow } from "lucide-react";
+import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { scaleLinear } from "d3-scale";
 import { FormEvent, useEffect, useState } from "react";
 import SettingsForm from "./settings-form";
+import ThemeToggle from "../theme-toggle";
+import IntegrationGuide from "./integration-guide";
 
 type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
 type Span = { span_id: string; parent_id: string; service: string; operation: string; start_ns: string; end_ns: string; duration_ms: number; failed: boolean; attributes?: Record<string, string> };
 type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
-type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string}[]; truncated: boolean };
-type Overview = { summary: { traces: number; failed_traces: number; services: number; p95_ms: number | null }; recent: Trace[]; source?: string; performance?: Metric };
+type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
+type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
+type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
 type Metric = Record<string, number | null> & { source?: string };
 const pages = [
   { name: "Overview", icon: Activity }, { name: "Trace Explorer", icon: Layers3 },
@@ -20,6 +23,11 @@ const pages = [
 export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, initialPage = "Overview" }: {
   ingestionEndpoint: string; localPreview: boolean; multiUser: boolean; initialPage?: string;
 }) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [serviceFilter, setServiceFilter] = useState("");
+  const [durationFilter, setDurationFilter] = useState("");
+  const [appliedFilters, setAppliedFilters] = useState({service: "", duration: ""});
+  const [traceSort, setTraceSort] = useState<{ column: "start" | "duration"; ascending: boolean }>({ column: "start", ascending: false });
   const [token, setToken] = useState("");
   const [signedIn, setSignedIn] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(multiUser);
@@ -44,7 +52,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [detail, setDetail] = useState<Detail>();
   const [selected, setSelected] = useState<Span>();
   const [traceId, setTraceId] = useState("");
-  const [cursor, setCursor] = useState("");
+  const [cursorHistory, setCursorHistory] = useState([""]);
+  const cursor = cursorHistory.at(-1) ?? "";
   const [next, setNext] = useState("");
   const [failures, setFailures] = useState(false);
 
@@ -117,6 +126,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings") return;
     const controller = new AbortController();
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
+    if (appliedFilters.service) path += `&service=${encodeURIComponent(appliedFilters.service)}`;
+    if (appliedFilters.duration) path += `&minimum_ms=${encodeURIComponent(appliedFilters.duration)}`;
     if (failures) path += "&error=true";
     if (cursor) path += `&cursor=${encodeURIComponent(cursor)}`;
     if (page === "Overview") path = `${multiUser ? "overview" : "metrics"}?minutes=${minutes}`;
@@ -143,7 +154,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         else {
           setRows(result.items);
           setNext(result.next_cursor ?? "");
-          if (!result.items.length && !cursor && !query && !failures) {
+          if (!result.items.length && !cursor && !query && !failures && !appliedFilters.service && !appliedFilters.duration) {
             void fetch("/api/ingestion/status", { signal: controller.signal, cache: "no-store" })
               .then(response => response.json())
               .then(status => {
@@ -155,7 +166,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason.message)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures]);
+  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters]);
 
   function openTrace(id: string) {
     setPage("Trace Explorer");
@@ -175,34 +186,49 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     event.preventDefault();
     setPalette(false);
     if (/^[0-9a-f]{32}$/.test(search.trim())) openTrace(search.trim());
-    else { navigate("Trace Explorer"); setQuery(search.trim()); setCursor(""); }
+    else { navigate("Trace Explorer"); setQuery(search.trim()); setAppliedFilters({service: serviceFilter.trim(), duration: durationFilter}); setCursorHistory([""]); }
   }
 
-  return <div className="shell">
+  const sortedRows = traceSort.column === "start" ? (traceSort.ascending ? [...rows].reverse() : rows) :
+    [...rows].sort((a, b) => (a.duration_ms - b.duration_ms) * (traceSort.ascending ? 1 : -1));
+  const changeTraceSort = (column: "start" | "duration") => {
+    setTraceSort(previous => ({ column, ascending: previous.column === column && !previous.ascending }));
+  };
+
+  return <div className="shell" data-collapsed={sidebarCollapsed}>
     <aside>
       <Link className="brand" href="/"><Workflow size={22}/><strong>TraceForge</strong></Link>
       <div className="workspace"><GitBranch size={16}/> {localPreview ? "Local preview" : "Workspace"}</div>
       <nav aria-label="Workspace">
         {pages.map(({ name, icon: Icon }) => <button key={name} aria-current={name === page ? "page" : undefined}
-          onClick={() => navigate(name)}><Icon size={17}/>{name}</button>)}
-      {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/> Settings</Link>}
+          aria-label={name} title={name} onClick={() => navigate(name)}><Icon size={17}/><span>{name}</span></button>)}
+      {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/><span>Settings</span></Link>}
       </nav>
       <Link className="workspace-home" href="/">Back to homepage</Link>
     </aside>
     <main>
-      <header><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
+      <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
+        aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}><PanelLeft size={17}/></button><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
         <button onClick={() => setPalette(!palette)}><Search size={15}/> Search <kbd>⌘ K</kbd></button>
+        <ThemeToggle/>
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
-        {signedIn && <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>}
+        {signedIn && <details className="workspace-account">
+          <summary>Account</summary>
+          <div className="workspace-account-menu">
+            <small>{email}</small>
+            <Link href="/workspace/settings">Settings</Link>
+            <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>
+          </div>
+        </details>}
       </header>
       <section className="content">
         <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
           page === "Service Map" ? "Cross-service parent and child spans in retained traces." :
           page === "Sampling Studio" ? "Estimate trace retention and prepare SDK configuration." :
-          page === "Settings" ? "Manage your account and password." : "Connect an OpenTelemetry application to your Collector."}</p></div>
+          page === "Settings" ? "Manage your account and password." : "Install instrumentation and check trace delivery."}</p></div>
           {canView && !["Integrations", "Sampling Studio", "Settings"].includes(page) && <div className="controls"><select aria-label="Time range" value={minutes}
-            onChange={event => { setMinutes(event.target.value); setCursor(""); }}>
+            onChange={event => { setMinutes(event.target.value); setCursorHistory([""]); }}>
             <option value="15">Last 15 minutes</option><option value="60">Last hour</option>
             <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
           </select><button onClick={() => setRevision(value => value + 1)}>Refresh</button></div>}
@@ -231,36 +257,81 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 key.endsWith("_seconds") ? `${(value * 1000).toFixed(1)} ms` : value.toLocaleString(undefined, {maximumFractionDigits: 1});
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
-          </div> : page === "Service Map" ? <div className="panel">
-            <h2>Observed dependencies</h2>
-            {graph?.nodes.length ? <p>{graph.nodes.map(node => node.service).join(" · ")}</p> : <p>No services in the selected window.</p>}
-            {graph?.edges.map(edge => <div className="edge" key={JSON.stringify([edge.source,edge.target])}>{edge.source}
-              <ChevronRight size={16}/>{edge.target}<small>{edge.retained_calls} retained calls</small></div>)}
-            {graph?.truncated && <p>Showing the first 500 services and dependencies.</p>}
-          </div> : traceId ? detail && <div>
+          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail && <div>
             <TraceHeader key={detail.trace_id} detail={detail} onBack={() => openTrace("")}/>
             {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
             <Waterfall detail={detail} selected={selected} onSelect={setSelected}/>
             {selected && <StepDetails key={selected.span_id} span={selected}/>}
           </div> : <>
             <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search traces"
-              value={search} onChange={event => setSearch(event.target.value)}/><button>Search</button>
-              <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursor(""); }}/> Errors only</label></form>
+              value={search} onChange={event => setSearch(event.target.value)}/>
+              <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
+              <input aria-label="Minimum duration in milliseconds" placeholder="Min duration (ms)" type="number" min="0" max="31536000000" step="any" value={durationFilter} onChange={event => setDurationFilter(event.target.value)}/>
+              <button>Apply filters</button>
+              <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label></form>
             <div className="panel table">
-              <table><thead><tr><th>Operation</th><th>Services</th><th>Start</th><th>Duration</th><th>Steps</th><th>Status</th></tr></thead>
-                <tbody>{rows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.services.join(", ")}</td>
-                  <td>{new Date(Number(BigInt(row.start_ns) / 1000000n)).toLocaleTimeString()}</td><td>{row.duration_ms.toFixed(2)} ms</td>
+              <table><thead><tr><th>Operation</th><th>Services</th>
+                {(["start", "duration"] as const).map(column => <th key={column} aria-sort={traceSort.column === column ?
+                  (traceSort.ascending ? "ascending" : "descending") : "none"}>
+                  <button title="Sort the current page" onClick={() => changeTraceSort(column)}>
+                    {column === "start" ? "Start" : "Duration"} {traceSort.column === column && (traceSort.ascending ? "↑" : "↓")}
+                  </button>
+                </th>)}
+                <th>Spans</th><th>Status</th></tr></thead>
+                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.services.join(", ")}</td>
+                  <td><TraceTime nanos={row.start_ns}/></td><td>{row.duration_ms.toFixed(2)} ms</td>
                   <td>{row.span_count}</td><td className={row.failed ? "failed" : ""}>{row.failed ? "Error" : "No error recorded"}</td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
                 ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
                 : <p>No retained traces match these filters.</p>)}
             </div>
-            <div className="controls pagination">{cursor && <button onClick={() => setCursor("")}>First page</button>}
-              {next && <button onClick={() => setCursor(next)}>Next page</button>}</div>
+            <div className="controls pagination">{cursor && <button onClick={() => setCursorHistory(history => history.slice(0, -1))}>Previous page</button>}
+              {(cursor || next) && <small>Page {cursorHistory.length}</small>}
+              {next && <button onClick={() => setCursorHistory(history => [...history, next])}>Next page</button>}</div>
           </>}
       </section>
     </main>
   </div>;
+}
+
+function TraceTime({ nanos }: { nanos: string }) {
+  const started = new Date(Number(BigInt(nanos) / 1000000n));
+  const minutes = Math.round((started.getTime() - Date.now()) / 60000);
+  const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" })
+    .format(Math.abs(minutes) < 60 ? minutes : Math.round(minutes / 60), Math.abs(minutes) < 60 ? "minute" : "hour");
+  return <time dateTime={started.toISOString()} title={started.toLocaleString()}>{relative}</time>;
+}
+
+function ServiceDependencies({ graph }: { graph?: Graph }) {
+  const [selected, setSelected] = useState("");
+  const [zoom, setZoom] = useState(100);
+  const service = graph?.nodes.find(node => node.service === selected)?.service ?? graph?.nodes[0]?.service;
+  const edges = graph?.edges.filter(edge => edge.source === service || edge.target === service) ?? [];
+
+  return <section className="panel dependencies">
+    <h2>Observed dependencies</h2>
+    {service ? <>
+      <div className="controls">
+        <label>Service <select value={service} onChange={event => setSelected(event.target.value)}>
+          {graph?.nodes.map(node => <option key={node.service}>{node.service}</option>)}
+        </select></label>
+        {edges.length > 0 && <label>Zoom <input type="range" min="100" max="200" value={zoom}
+          onChange={event => setZoom(Number(event.target.value))}/></label>}
+      </div>
+      <p>Showing direct dependencies from retained parent and child spans.</p>
+      {edges.length ? <div className="dependency-scroll" tabIndex={0} aria-label="Dependency diagram">
+        <ul style={{ minWidth: `${zoom}%` }}>{edges.map(edge => <li key={JSON.stringify([edge.source, edge.target])}>
+          <button type="button" aria-pressed={service === edge.source} onClick={() => setSelected(edge.source)}>{edge.source}</button>
+          <span className="dependency-edge"><span>{Number(edge.retained_calls).toLocaleString()} retained calls
+            {edge.failed_calls != null && <small>{(100 * Number(edge.failed_calls) / Number(edge.retained_calls)).toFixed(1)}% failed</small>}
+            {edge.p95_ms != null && <small>P95 {edge.p95_ms.toFixed(2)} ms</small>}
+          </span><ArrowRight size={18} aria-label="calls"/></span>
+          <button type="button" aria-pressed={service === edge.target} onClick={() => setSelected(edge.target)}>{edge.target}</button>
+        </li>)}</ul>
+      </div> : <p>No cross-service calls were observed for {service} in this window.</p>}
+      {graph?.truncated && <p>Showing up to 500 services and dependencies.</p>}
+    </> : <p>No services were observed in the selected window.</p>}
+  </section>;
 }
 
 function TraceHeader({ detail, onBack }: { detail: Detail; onBack: () => void }) {
@@ -294,6 +365,7 @@ function TraceHeader({ detail, onBack }: { detail: Detail; onBack: () => void })
 }
 
 function StepDetails({ span }: { span: Span }) {
+  const [copied, setCopied] = useState(false);
   const failure = span.attributes?.["delivery.failure_reason"];
   const failureLabel = failure?.replaceAll("_", " ").replace(/^./, character => character.toUpperCase());
 
@@ -305,7 +377,54 @@ function StepDetails({ span }: { span: Span }) {
       <div><dt>Status</dt><dd className={span.failed ? "failed" : undefined}>{span.failed ? "Failed" : "No error recorded"}</dd></div>
     </dl>
     {span.failed && failureLabel && <p className="failed"><strong>Failure reason</strong> · {failureLabel}</p>}
-    <details><summary>Technical details</summary><pre>{JSON.stringify(span, null, 2)}</pre></details>
+    <details><summary>Span attributes and identifiers</summary>
+      <div className="controls trace-reference"><code>{span.span_id}</code>
+        <button onClick={async () => {
+          try { await navigator.clipboard.writeText(span.span_id); setCopied(true); }
+          catch { setCopied(false); }
+        }}>{copied ? "Span ID copied" : "Copy span ID"}</button>
+      </div>
+      <pre>{JSON.stringify(span, null, 2)}</pre>
+    </details>
+  </section>;
+}
+
+function ActivityTrend({ buckets, width }: { buckets: TrendBucket[]; width: number }) {
+  const [metric, setMetric] = useState<"traces" | "failed_traces" | "p95_ms">("traces");
+  const [focused, setFocused] = useState<number>();
+  const peak = Math.max(0, ...buckets.map(bucket => Number(bucket[metric])));
+  const scaleMax = peak || 1;
+  const first = Number(buckets[0]?.bucket_ms ?? 0);
+  const last = Number(buckets.at(-1)?.bucket_ms ?? first);
+  const active = buckets.find(bucket => Number(bucket.bucket_ms) === focused);
+  const count = Math.round((last - first) / width) + 1;
+  const times = count > 0 && count <= 30 ? Array.from({ length: count }, (_, index) => first + index * width) :
+    buckets.map(bucket => Number(bucket.bucket_ms));
+  const formatTime = (timestamp: number | string) => new Date(Number(timestamp)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return <section className="panel">
+    <div className="controls overview-heading"><h2>Retained trace activity</h2>
+      <select aria-label="Trend metric" value={metric} onChange={event => {
+        const value = event.target.value;
+        if (value === "traces" || value === "failed_traces" || value === "p95_ms") setMetric(value);
+      }}>
+        <option value="traces">Traces</option><option value="failed_traces">Failed traces</option><option value="p95_ms">P95 duration (ms)</option>
+      </select>
+    </div>
+    {buckets.length ? <>
+      <p>{width / 60000}-minute buckets · peak {peak.toLocaleString(undefined, { maximumFractionDigits: 2 })}{metric === "p95_ms" ? " ms" : ""}</p>
+      <div className="trend-bars" aria-label="Trend by time bucket">
+        {times.map(time => {
+          const bucket = buckets.find(item => Number(item.bucket_ms) === time);
+          const value = bucket ? Number(bucket[metric]) : 0;
+          const label = `${formatTime(time)} · ${bucket ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + (metric === "p95_ms" ? " ms" : "") : "No retained traces"}`;
+          return <button key={time} type="button" title={label} aria-label={label} aria-pressed={focused === time} onClick={() => setFocused(time)}>
+            <span style={{ height: `${Math.max(1, value / scaleMax * 100)}%` }}/>
+          </button>;
+        })}
+      </div>
+      <div className="trend-axis"><small>{formatTime(first)}</small><small>{formatTime(last)}</small></div>
+      <p role="status">{active ? `${formatTime(active.bucket_ms)} · ${Number(active.traces)} traces · ${Number(active.failed_traces)} failed · P95 ${active.p95_ms.toFixed(2)} ms` : "Select a time bucket to inspect it."}</p>
+    </> : <p>No retained traces in this time range.</p>}
   </section>;
 }
 
@@ -314,10 +433,14 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
 }) {
   const { summary, recent } = data;
   const cards = [
-    { label: "Traces", value: Number(summary.traces).toLocaleString(), icon: Layers3 },
+    { label: "Retained traces", value: Number(summary.traces).toLocaleString(), icon: Layers3 },
     { label: "Failed traces", value: Number(summary.failed_traces).toLocaleString(), icon: Activity },
-    { label: "Services", value: Number(summary.services).toLocaleString(), icon: Network },
-    { label: "P95 trace duration", value: summary.p95_ms == null ? "—" : `${summary.p95_ms.toFixed(2)} ms`, icon: Activity },
+    { label: "Observed services", value: Number(summary.services).toLocaleString(), icon: Network },
+    { label: "Trace error rate", value: Number(summary.traces) ? `${(100 * Number(summary.failed_traces) / Number(summary.traces)).toFixed(1)}%` : "—", icon: Activity },
+    ...(["P50", "P95", "P99"] as const).map(percentile => {
+      const value = summary[`${percentile.toLowerCase() as "p50" | "p95" | "p99"}_ms`];
+      return { label: `${percentile} trace duration`, value: value == null ? "—" : `${value.toFixed(2)} ms`, icon: Activity };
+    }),
   ];
 
   return <>
@@ -334,13 +457,52 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
           ["Observed requests", Number(data.performance.requests).toLocaleString()],
           ["Observed errors", Number(data.performance.errors).toLocaleString()],
           ["Request rate", `${Number(data.performance.throughput).toFixed(2)}/s`],
-          ["P95 request latency", data.performance.p95_seconds == null
-            ? "—" : `${(data.performance.p95_seconds * 1000).toFixed(2)} ms`],
+          ...(["P50", "P95", "P99"] as const).map(percentile => {
+            const value = data.performance?.[`${percentile.toLowerCase()}_seconds`];
+            return [`${percentile} request latency`, value == null ? "—" : `${(value * 1000).toFixed(2)} ms`];
+          }),
         ].map(([label, value]) => <article className="panel metric" key={label}>
           <span>{label}</span><strong>{value}</strong>
         </article>)}
       </div>
     </section>}
+    {data.trend && data.bucket_ms && <ActivityTrend buckets={data.trend} width={data.bucket_ms}/>}
+    {recent.length > 0 && <section className="panel">
+      <h2>Recent trace durations</h2>
+      <p>Duration in milliseconds for the latest retained traces.</p>
+      <div className="overview-duration-chart">
+        {recent.map(trace => <button key={trace.trace_id} type="button" onClick={() => onTrace(trace.trace_id)}
+          title={`${trace.operation} · ${trace.duration_ms.toFixed(2)} ms`}>
+          <span>{trace.operation}</span>
+          <span className="duration-track"><span className={trace.failed ? "duration-fill failed-fill" : "duration-fill"}
+            style={{ width: `${trace.duration_ms / Math.max(0.01, ...recent.map(item => item.duration_ms)) * 100}%` }}/></span>
+          <span>{trace.duration_ms.toFixed(2)} ms</span>
+        </button>)}
+      </div>
+    </section>}
+    <div className="overview-breakdowns">
+      {data.services && <section className="panel table">
+        <h2>Service performance</h2>
+        {data.services.length ? <table>
+          <thead><tr><th>Service</th><th>Retained spans</th><th>Failed</th><th>P95</th></tr></thead>
+          <tbody>{data.services.map(service => <tr key={service.name}>
+            <td>{service.name}</td><td>{Number(service.spans).toLocaleString()}</td>
+            <td>{(100 * Number(service.failed_spans) / Number(service.spans)).toFixed(1)}%</td>
+            <td>{service.p95_ms.toFixed(2)} ms</td>
+          </tr>)}</tbody>
+        </table> : <p>No service spans in this window.</p>}
+      </section>}
+      {data.slow_operations && <section className="panel table">
+        <h2>Slowest operations by P95</h2>
+        {data.slow_operations.length ? <table>
+          <thead><tr><th>Operation</th><th>Retained spans</th><th>P95</th></tr></thead>
+          <tbody>{data.slow_operations.map(operation => <tr key={JSON.stringify([operation.service, operation.name])}>
+            <td>{operation.name}<small className="operation-service">{operation.service}</small></td>
+            <td>{Number(operation.spans).toLocaleString()}</td><td>{operation.p95_ms.toFixed(2)} ms</td>
+          </tr>)}</tbody>
+        </table> : <p>No operations in this window.</p>}
+      </section>}
+    </div>
     <section className="panel table">
       <div className="controls overview-heading"><h2>Recent traces</h2><button onClick={onExplore}>Open Trace Explorer</button></div>
       {recent.length ? <table>
@@ -354,183 +516,6 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
         <button className="accent" onClick={onConnect}>Connect an app</button></>}
     </section>
   </>;
-}
-
-function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore }: {
-  endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onExplore: () => void;
-}) {
-  const [credential, setCredential] = useState("");
-  const [language, setLanguage] = useState<"node" | "python" | "otel">("node");
-  const [status, setStatus] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
-
-  async function refreshDelivery(signal?: AbortSignal) {
-    try {
-      const response = await fetch("/api/integrations/status", {
-        headers: token ? { authorization: `Bearer ${token}` } : undefined,
-        cache: "no-store", signal,
-      });
-      if (!response.ok) throw new Error();
-      setDelivery(await response.json());
-    } catch {
-      if (!signal?.aborted) setDelivery(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!authenticated) return;
-    const controller = new AbortController();
-    void refreshDelivery(controller.signal);
-    return () => controller.abort();
-  }, [authenticated, token]);
-
-  const runtimeSettings = ["OTEL_SERVICE_NAME=my-app", "TRACEFORGE_LOG_EXPORTS=1",
-    ...(language === "node" ? ['NODE_OPTIONS="--require=@traceforge-cloud/node"'] : []),
-  ];
-  const otelSettings = (key: string) => [
-    "OTEL_SERVICE_NAME=my-app",
-    "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf",
-    `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`,
-    `OTEL_EXPORTER_OTLP_TRACES_HEADERS=authorization=Bearer%20${key}`,
-    "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=none",
-    "OTEL_METRICS_EXPORTER=none",
-    "OTEL_LOGS_EXPORTER=none",
-  ].join("\n");
-  const dsn = credential && `TRACEFORGE_DSN='${endpoint.replaceAll("'", "%27")}#${encodeURIComponent(credential).replaceAll("'", "%27")}'`;
-  const environment = language === "otel" ? otelSettings(encodeURIComponent(credential)) : [dsn, ...runtimeSettings].join("\n");
-
-  async function loadDsn() {
-    setLoading(true);
-    setStatus("");
-    try {
-      const response = await fetch("/api/integrations/ingestion-key", {
-        headers: token ? { authorization: `Bearer ${token}` } : undefined, cache: "no-store",
-      });
-      if (!response.ok) {
-        setStatus(response.status === 401 ? "Unlock the workspace with a valid token." : "Ingestion credentials are unavailable.");
-        return;
-      }
-      const { key } = await response.json();
-      setCredential(key);
-    } catch {
-      setStatus("Could not load the connection URL.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function copyDsn() {
-    try {
-      await navigator.clipboard.writeText(environment);
-      setStatus("Copied");
-    } catch {
-      setStatus("Clipboard unavailable. Try copying the connection URL from the masked field and adding the other settings manually.");
-    }
-  }
-
-  const options = [
-    { id: "node", name: "Node.js", detail: "Node.js 22", icon: Code2 },
-    { id: "python", name: "Python", detail: "Python 3.10+", icon: Terminal },
-    { id: "otel", name: "OpenTelemetry", detail: "Existing instrumentation", icon: Activity },
-  ] as const;
-  const install = language === "node" ? "npm install @traceforge-cloud/node" :
-    language === "python" ? "pip install traceforge-observability" : "";
-  const connected = Boolean(delivery?.connected);
-  const deliveryLabel = delivery === undefined ? "Checking delivery" : delivery === null ? "Status unavailable" :
-    connected ? "Traces received" : "Waiting for traces";
-
-  return <article className="panel guide integration-guide">
-    <div className="integration-heading">
-      <div>
-        <h2>Connect an app</h2>
-        <p>Choose your runtime to send traces to this workspace.</p>
-      </div>
-      {authenticated && <div className="integration-delivery">
-        <span className={connected ? "integration-indicator connected" : "integration-indicator"} role="status">{deliveryLabel}</span>
-        <button type="button" onClick={() => void refreshDelivery()}>Refresh</button>
-        {delivery?.latest_span_start_ms && <small>
-          Latest span started {new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}
-        </small>}
-      </div>}
-    </div>
-
-    <fieldset className="integration-options">
-      <legend>Application runtime</legend>
-      {options.map(({ id, name, detail, icon: Icon }) => <label key={id} className="integration-option">
-        <input type="radio" name="integration-runtime" value={id} checked={language === id} onChange={() => {
-          setLanguage(id);
-          setStatus("");
-        }}/>
-        <Icon size={18} aria-hidden="true"/>
-        <span><strong>{name}</strong><small>{detail}</small></span>
-      </label>)}
-    </fieldset>
-
-    {install && <section className="integration-step">
-      <h3>Install the package</h3>
-      <div className="integration-command">
-        <pre><code>{install}</code></pre>
-        <button type="button" onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(install);
-            setStatus("Install command copied.");
-          } catch {
-            setStatus("Clipboard unavailable. Select and copy the install command above.");
-          }
-        }}><Copy size={15} aria-hidden="true"/> Copy command</button>
-      </div>
-    </section>}
-
-    <section className="integration-step">
-      <h3>Set your environment variables</h3>
-      <p>Paste these into your app’s server environment and replace <code>my-app</code> with your service name.</p>
-      <pre><code>{language === "otel" ? otelSettings("YOUR_WORKSPACE_KEY")
-        : ["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</code></pre>
-      {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
-      {!endpoint ? <p role="status">Remote apps need a public HTTPS ingestion endpoint.</p> :
-        !authenticated ? <button type="button" className="accent" onClick={onUnlock}>Unlock workspace to get settings</button> :
-        <div className="controls">
-          {credential ? <>
-            <button type="button" className="accent" onClick={() => void copyDsn()}>
-              <Copy size={16} aria-hidden="true"/> Copy environment variables
-            </button>
-            <input aria-label="Workspace connection secret" readOnly value={language === "otel" ? credential : dsn}
-              type="password" onFocus={event => event.target.select()}/>
-          </> : <button type="button" className="accent" disabled={loading} onClick={() => void loadDsn()}>
-            {loading ? "Loading…" : "Get workspace settings"}
-          </button>}
-        </div>}
-    </section>
-
-    <section className="integration-step">
-      <h3>Start your app</h3>
-      {language === "node" && <>
-        <p>Use your usual start command if your host injects the environment. For a local <code>.env</code>, replace <code>server.js</code> with your entry file.</p>
-        <pre><code>node --env-file=.env server.js</code></pre>
-        <p>Append the TraceForge preload to any existing <code>NODE_OPTIONS</code>.</p>
-      </>}
-      {language === "python" && <>
-        <p>Run the command for your app from the directory containing your local <code>.env</code>.</p>
-        <pre><code>{"traceforge-run uvicorn main:app\ntraceforge-run python app.py"}</code></pre>
-      </>}
-      {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
-    </section>
-
-    <div className="integration-footer">
-      <p>Send a request to your app, then check the trace in Trace Explorer.</p>
-      <button type="button" onClick={onExplore}>Open Trace Explorer <ArrowRight size={16} aria-hidden="true"/></button>
-    </div>
-    <p className="integration-feedback" role="status">{status}</p>
-    <details><summary>Troubleshoot missing traces</summary>
-      <p>Check your app logs for runtime startup, invalid credentials, or an export failure. Refresh delivery status after sending a request.</p>
-    </details>
-    <details><summary>Local development endpoints</summary>
-      <pre>{`OTLP/HTTP  http://localhost:4318/v1/traces
-OTLP/gRPC  localhost:4317
-Zipkin     http://localhost:9411/api/v2/spans`}</pre>
-    </details>
-  </article>;
 }
 
 function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: Span; onSelect: (span: Span) => void }) {
@@ -564,6 +549,8 @@ function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: 
   const relative = (value: string) => Number(BigInt(value) - origin) / 1e6;
   const extent = Math.max(0.01, ...detail.spans.map(span => relative(span.end_ns)));
   const scale = scaleLinear().domain([0, extent]).range([0, 100]);
+  const services = [...new Set(detail.spans.map(span => span.service))];
+  const serviceColors = ["#7656d6", "#238b91", "#3975ba", "#9b6a2c", "#527a48"];
   return <section className="panel waterfall">
     <div className="controls"><h2>Trace timeline</h2><label>Zoom <input type="range" min="1" max="8" value={zoom}
       onChange={event => setZoom(Number(event.target.value))}/></label></div>
@@ -583,7 +570,7 @@ function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: 
               {span.operation}<small>{span.service}{span.parent_id && !spans.has(span.parent_id) ? " · Previous step unavailable" : ""}</small></button>
           </div>
           <div className="track"><div className={span.failed ? "bar danger" : "bar"} title={`${span.duration_ms.toFixed(2)} ms`}
-            style={{left: `${scale(relative(span.start_ns))}%`, width: `${scale(span.duration_ms)}%`}}/></div>
+            style={{left: `${scale(relative(span.start_ns))}%`, width: `${scale(span.duration_ms)}%`, backgroundColor: span.failed ? undefined : serviceColors[services.indexOf(span.service) % serviceColors.length]}}/></div>
         </div>)}
       </div>
     </div>
@@ -611,7 +598,8 @@ function SamplingLab() {
   return <>
     <section className="panel">
       <h2>Sampling simulation</h2>
-      <p>Estimates use a one-hour window, equal trace sizes, and independent slow and error rates.</p>
+      <p>Head sampling decides at trace start using the configured ratio. Tail sampling waits for spans and can retain failed or slow traces before sampling the remainder.</p>
+      <p>This estimate uses one hour of traffic, equal trace sizes, and independent slow and error rates. The controls model a policy without applying it.</p>
       <div className="sampling-controls">
         {[
           { label: "Requests per hour", min: 0, max: 100000000, value: volume, set: setVolume },
@@ -632,7 +620,7 @@ function SamplingLab() {
         <td>{count(volume * (1 - fraction))}</td><td>{storage(volume * fraction * size)}</td>
         <td>{((1 - fraction) * 100).toFixed(1)}%</td></tr>)}</tbody></table></div>
     <section className="panel"><h2>Tail buffer estimate</h2><p>{count(volume / 3600 * wait)} traces in the decision window, about {storage(volume / 3600 * wait * size)} of trace payload. Database compression, Collector object overhead, and burst traffic can change actual usage.</p></section>
-    <section className="panel"><h2>SDK configuration</h2><p>Set these variables in the application environment and restart the application. Deployment is manual.</p>
+    <section className="panel"><h2>SDK configuration</h2><p>Use these variables with an OpenTelemetry SDK that supports environment-based sampling. Restart the application to apply the ratio.</p>
       <pre>{`OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=${head / 100}`}</pre></section>
   </>;
