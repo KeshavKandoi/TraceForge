@@ -17,6 +17,17 @@ jobs:
       - run: cmp runtimes/node/preload.cjs apps/web/public/traceforge.cjs
       - run: npm ci --omit=dev --ignore-scripts
         working-directory: runtimes/node
+      - name: Install instrumentation distribution artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/traceforge-node"
+          npm pack ./runtimes/node --pack-destination "$RUNNER_TEMP/traceforge-node"
+          npm install --ignore-scripts --prefix "$RUNNER_TEMP/traceforge-node" "$RUNNER_TEMP"/traceforge-node/*.tgz
+          python -m pip install build
+          python -m build --wheel runtimes/python --outdir "$RUNNER_TEMP/traceforge-dist"
+          python -m venv "$RUNNER_TEMP/traceforge-python"
+          "$RUNNER_TEMP/traceforge-python/bin/pip" install "$RUNNER_TEMP"/traceforge-dist/*.whl fastapi flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1'
+          echo "TRACEFORGE_TEST_NODE_PROJECT=$RUNNER_TEMP/traceforge-node" >> "$GITHUB_ENV"
+          echo "TRACEFORGE_TEST_PYTHON_BIN=$RUNNER_TEMP/traceforge-python/bin" >> "$GITHUB_ENV"
       - run: python -m pytest -q tests
         env:
           TRACEFORGE_TEST_CLICKHOUSE: "1"
