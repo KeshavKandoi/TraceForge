@@ -172,7 +172,7 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
 def verify_delivery(api, admin, origin, cert, key, accepted):
     endpoint = origin + "/v1/traces"
     project = os.getenv("TRACEFORGE_TEST_NODE_PROJECT")
-    preload = "@keshavkandoi/traceforge-node" if project else str(ROOT / "runtimes/node/preload.cjs")
+    preload = "@traceforge-cloud/node" if project else str(ROOT / "runtimes/node/preload.cjs")
 
     def run_node(credential, *, esm=False, **overrides):
         environment = {k: v for k, v in os.environ.items()
@@ -285,7 +285,7 @@ def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
             f'http.createServer((req, res) => res.end("ok")).listen({port}, "127.0.0.1");'
         )
         node_env = {
-            **env, "NODE_OPTIONS": "--require=@keshavkandoi/traceforge-node",
+            **env, "NODE_OPTIONS": "--require=@traceforge-cloud/node",
             "NODE_EXTRA_CA_CERTS": str(cert), "OTEL_SERVICE_NAME": "node-cross-language-fixture",
             "TRACEFORGE_LOG_EXPORTS": "1", "TRACEFORGE_DSN": f"{origin}/v1/traces#{key}",
         }
