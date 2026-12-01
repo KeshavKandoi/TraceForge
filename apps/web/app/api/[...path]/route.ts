@@ -54,9 +54,8 @@ export async function POST(request: NextRequest, context: Context) {
   }
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
-  const localAccountTest = !process.env.TRACEFORGE_INGESTION_ENDPOINT &&
-    /^localhost(?::[0-9]+)?$/.test(host ?? "") && origin === `http://${host}`;
-  if (origin !== `https://${host}` && !localAccountTest) {
+  const localAccountRequest = /^localhost(?::[0-9]+)?$/.test(host ?? "") && origin === `http://${host}`;
+  if (origin !== `https://${host}` && !localAccountRequest) {
     return Response.json({ detail: "Invalid request origin" }, { status: 403 });
   }
   if (request.headers.get("content-type")?.split(";", 1)[0] !== "application/json") {

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { scaleLinear } from "d3-scale";
 import { FormEvent, useEffect, useState } from "react";
 import SettingsForm from "./settings-form";
-import ThemeToggle from "../theme-toggle";
 import IntegrationGuide from "./integration-guide";
 
 type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
@@ -210,7 +209,6 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
         aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}><PanelLeft size={17}/></button><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
         <button onClick={() => setPalette(!palette)}><Search size={15}/> Search <kbd>⌘ K</kbd></button>
-        <ThemeToggle/>
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
         {signedIn && <details className="workspace-account">
           <summary>Account</summary>

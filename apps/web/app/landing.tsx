@@ -232,7 +232,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
   const needsAccount = accountMode && !signedIn;
   const workspaceLabel = signedIn ? "Dashboard" : "Open workspace";
   const primaryHref = needsAccount ? "/signup" : "/workspace";
-  const primaryLabel = needsAccount ? "See it in action" : workspaceLabel;
+  const primaryLabel = needsAccount ? "Create an account" : workspaceLabel;
   const [activeTabId, setActiveTabId] = useState(runtimeTabs[0].id);
   const activeTab = runtimeTabs.find((t) => t.id === activeTabId) ?? runtimeTabs[0];
 
@@ -263,10 +263,10 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
           <div className="marketing-account-links">
             {needsAccount ? (
               <>
-                <Link className="marketing-button nav-cta" href="/login">
+                <Link className="marketing-button nav-cta" href="/login?next=%2Fworkspace">
                   Log in
                 </Link>
-                <Link className="marketing-button primary-cta" href="/signup">
+                <Link className="marketing-button primary-cta" href="/signup?next=%2Fworkspace">
                   Sign up
                 </Link>
               </>

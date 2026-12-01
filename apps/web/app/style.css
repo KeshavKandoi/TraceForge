@@ -150,18 +150,14 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .integration-guide details { margin: 0; }
 
 /* Workspace surfaces and layout */
-:root[data-theme="dark"]:has(.shell) {
-  color-scheme: dark;
-  --bg: #14161b;
-  --surface: #1c1f26;
-  --line: #383d49;
-  --text: #f0f1f5;
-  --muted: #b2bac9;
-  --accent: #c4b2ff;
-  --accent-hover: #d7cbff;
-  --tint: #302842;
-  --error: #ff9aa9;
-  --code-surface: #242831;
+.shell {
+  color-scheme: light;
+  --bg: #fff;
+  --surface: #fff;
+  --line: #e5e5e5;
+  --text: #151515;
+  --muted: #454545;
+  --code-surface: #f7f7f7;
 }
 .shell { grid-template-columns: 218px minmax(0, 1fr); }
 .shell aside { gap: 18px; }
@@ -179,13 +175,11 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .shell .panel { border-radius: 12px; box-shadow: none; }
 .shell pre, .shell th { background: var(--code-surface); }
 .shell .track { background: var(--code-surface); }
-:root[data-theme="dark"] .shell .accent { color: #191424; }
 .shell nav button, .shell .settings-link { transition: background-color .15s, color .15s; }
 .shell nav svg { flex-shrink: 0; }
 .integration-option:hover, .integration-option:has(:checked) { background: var(--tint); }
 .integration-guide .integration-indicator[role="status"] { background: var(--code-surface); }
 .integration-guide .integration-indicator.connected { background: #e7f6ee; color: #196344; }
-:root[data-theme="dark"] .integration-guide .integration-indicator.connected { background: #173a2f; color: #9ce0c2; }
 .integration-url { flex: 1 1 260px; min-width: 0; }
 .integration-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-block: 14px; }
 .integration-config label { display: grid; gap: 6px; font-size: .875rem; }
