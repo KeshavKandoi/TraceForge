@@ -132,6 +132,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 api.cookies.clear()
                 assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
                 assert api.get("/api/v1/traces").json()["items"] == []
+                assert api.get("/api/v1/overview").json()["trend"] == []
+                assert api.get("/api/v1/overview").json()["services"] == []
                 assert api.get("/api/v1/integrations/status").json()["connected"] is False
                 assert all(api.get(f"/api/v1/traces/{trace_id}").status_code == 404 for trace_id in trace_ids)
                 assert api.get("/api/v1/integrations/ingestion-key").json()["key"] != workspace_key
@@ -230,6 +232,12 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
     overview = api.get("/api/v1/overview")
     assert overview.status_code == 200
     assert int(overview.json()["summary"]["traces"]) == 2
+    assert sum(int(bucket["traces"]) for bucket in overview.json()["trend"]) == 2
+    assert sum(int(bucket["failed_traces"]) for bucket in overview.json()["trend"]) == 1
+    assert overview.json()["summary"]["p99_ms"] >= 0
+    assert overview.json()["services"][0]["name"] == "node-delivery-fixture"
+    assert overview.json()["slow_operations"][0]["name"] == "HTTP GET"
+    assert api.get("/api/v1/services/graph").json()["edges"] == []
     return payload, expected
 
 
@@ -332,6 +340,11 @@ def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
         assert len(detail) == 2
         by_service = {span["service"]: span for span in detail}
         assert by_service["node-cross-language-fixture"]["parent_id"] == by_service["python-delivery-fixture"]["span_id"]
+        graph = api.get("/api/v1/services/graph").json()
+        edge = next(edge for edge in graph["edges"] if edge["source"] == "python-delivery-fixture")
+        assert edge["target"] == "node-cross-language-fixture"
+        assert int(edge["retained_calls"]) == 1 and int(edge["failed_calls"]) == 0
+        assert edge["p95_ms"] >= 0
     python_ids = {item["trace_id"] for item in traces if item["services"] == ["python-delivery-fixture"]}
     assert len(python_ids) >= 2
     stored = admin.execute(
