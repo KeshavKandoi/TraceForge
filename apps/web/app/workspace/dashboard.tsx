@@ -399,7 +399,7 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
 
   const runtimeSettings = ["OTEL_SERVICE_NAME=my-app", "TRACEFORGE_LOG_EXPORTS=1",
     ...(language === "node" && (release || nodeSetup === "plain")
-      ? [`NODE_OPTIONS="--require=${release ? "@keshavkandoi/traceforge-node" : "./.traceforge/preload.cjs"}"`] : []),
+      ? [`NODE_OPTIONS="--require=${release ? "@traceforge-cloud/node" : "./.traceforge/preload.cjs"}"`] : []),
   ];
   const otelSettings = (key: string) => [
     "OTEL_SERVICE_NAME=my-app",
@@ -480,7 +480,7 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
     </label>}
     {!available && <p>The Python package has not been published. Use Existing OpenTelemetry if your app already exports traces.</p>}
     {available && <>
-      {release && <pre>{language === "python" ? "pip install traceforge-observability" : "npm install @keshavkandoi/traceforge-node"}</pre>}
+      {release && <pre>{language === "python" ? "pip install traceforge-observability" : "npm install @traceforge-cloud/node"}</pre>}
       {plainNode && <details><summary>Install the Node.js runtime</summary>
         <p>Run this in the app’s startup directory or during your hosting build.</p>
         {downloadOrigin && <pre>{install}</pre>}

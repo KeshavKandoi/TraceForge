@@ -351,7 +351,7 @@ python3 -m twine check --strict /tmp/traceforge-python-dist/*
 
 Install the tarball or wheel into the application environment. Copy the
 workspace's `TRACEFORGE_DSN` and set `OTEL_SERVICE_NAME` there. The Node
-startup command uses `NODE_OPTIONS="--require=@keshavkandoi/traceforge-node"`
+startup command uses `NODE_OPTIONS="--require=@traceforge-cloud/node"`
 with the application's existing command. Python uses
 `traceforge-run uvicorn main:app` or `traceforge-run python app.py`.
 
