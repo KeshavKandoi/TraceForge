@@ -361,21 +361,9 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
 }) {
   const [credential, setCredential] = useState("");
   const [language, setLanguage] = useState<"node" | "python" | "otel">("node");
-  const [nodeSetup, setNodeSetup] = useState<"plain" | "preinstalled">("plain");
-  const [downloadOrigin, setDownloadOrigin] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
-  // Enable each entry only after installation from its public registry is verified.
-  const published: { node: string | null; python: string | null } = {
-    node: null,
-    python: null,
-  };
-  const release = language === "otel" ? null : published[language];
-  const available = language !== "python" || Boolean(release);
-  const plainNode = language === "node" && nodeSetup === "plain" && !release;
-
-  useEffect(() => { setDownloadOrigin(window.location.origin); }, []);
 
   async function refreshDelivery(signal?: AbortSignal) {
     try {
@@ -398,8 +386,7 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
   }, [authenticated, token]);
 
   const runtimeSettings = ["OTEL_SERVICE_NAME=my-app", "TRACEFORGE_LOG_EXPORTS=1",
-    ...(language === "node" && (release || nodeSetup === "plain")
-      ? [`NODE_OPTIONS="--require=${release ? "@traceforge-cloud/node" : "./.traceforge/preload.cjs"}"`] : []),
+    ...(language === "node" ? ['NODE_OPTIONS="--require=@traceforge-cloud/node"'] : []),
   ];
   const otelSettings = (key: string) => [
     "OTEL_SERVICE_NAME=my-app",
@@ -412,11 +399,6 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
   ].join("\n");
   const dsn = credential && `TRACEFORGE_DSN='${endpoint.replaceAll("'", "%27")}#${encodeURIComponent(credential).replaceAll("'", "%27")}'`;
   const environment = language === "otel" ? otelSettings(encodeURIComponent(credential)) : [dsn, ...runtimeSettings].join("\n");
-  const install = [
-    "mkdir -p .traceforge",
-    "npm install --prefix .traceforge --no-save --no-package-lock --ignore-scripts @opentelemetry/api@1.10.0 @opentelemetry/instrumentation-http@0.301.2 @opentelemetry/otlp-transformer@0.301.2 @opentelemetry/resources@3.1.1 @opentelemetry/sdk-node@0.301.2 @opentelemetry/sdk-trace@3.1.1 @opentelemetry/instrumentation-express@0.73.0 @opentelemetry/instrumentation-pg@0.78.0",
-    `curl -fsSL '${downloadOrigin}/traceforge.cjs' -o .traceforge/preload.cjs`,
-  ].join(" &&\n");
 
   async function loadDsn() {
     setLoading(true);
@@ -469,42 +451,27 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
           ? `Traces received in this workspace. Latest span started ${new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}.`
           : "No retained traces in this workspace yet."}
     </p>}
-    {language === "node" && !release && <label>Node.js setup{" "}
-      <select value={nodeSetup} onChange={event => {
-        setNodeSetup(event.target.value === "preinstalled" ? "preinstalled" : "plain");
-        setStatus("");
-      }}>
-        <option value="plain">Existing Node.js 22 app</option>
-        <option value="preinstalled">TraceForge runtime already installed</option>
-      </select>
-    </label>}
-    {!available && <p>The Python package has not been published. Use Existing OpenTelemetry if your app already exports traces.</p>}
-    {available && <>
-      {release && <pre>{language === "python" ? "pip install traceforge-observability" : "npm install @traceforge-cloud/node"}</pre>}
-      {plainNode && <details><summary>Install the Node.js runtime</summary>
-        <p>Run this in the app’s startup directory or during your hosting build.</p>
-        {downloadOrigin && <pre>{install}</pre>}
-      </details>}
-      <p>Copy these settings into your app’s server environment. Set <code>my-app</code> to the name you want in Trace Explorer.</p>
-      <pre>{language === "otel" ? otelSettings("YOUR_WORKSPACE_KEY")
-        : ["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</pre>
-      {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
-      {!endpoint ? <p role="status">A public HTTPS ingestion endpoint is required to connect remote apps.</p> :
-        !authenticated ? <button className="accent" type="button" onClick={onUnlock}>Unlock workspace to get settings</button> :
-        <div className="controls">
-          {credential ? <>
-            <input aria-label="Workspace connection secret" readOnly value={language === "otel" ? credential : dsn}
-              type="password" onFocus={event => event.target.select()}/>
-            <button className="accent" type="button" onClick={() => void copyDsn()}>Copy environment variables</button>
-          </> : <button className="accent" type="button" disabled={loading} onClick={() => void loadDsn()}>
-            {loading ? "Loading…" : "Get workspace settings"}
-          </button>}
-        </div>}
-      {language === "node" && <p>Keep your usual start command when your host injects the environment before Node starts. For a local file, run <code>node --env-file=.env server.js</code> with your actual entry file. Append the preload to any existing <code>NODE_OPTIONS</code>.</p>}
-      {language === "python" && <pre>traceforge-run uvicorn main:app</pre>}
-      {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
-      <p>Send an HTTP request after startup, then refresh delivery status. If traces are missing, check for a runtime startup message, invalid credentials, or an export failure in app logs.</p>
-    </>}
+    {language === "node" && <pre>npm install @traceforge-cloud/node</pre>}
+    {language === "python" && <pre>pip install traceforge-observability</pre>}
+    <p>Copy these settings into your app’s server environment. Set <code>my-app</code> to the name you want in Trace Explorer.</p>
+    <pre>{language === "otel" ? otelSettings("YOUR_WORKSPACE_KEY")
+      : ["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</pre>
+    {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
+    {!endpoint ? <p role="status">A public HTTPS ingestion endpoint is required to connect remote apps.</p> :
+      !authenticated ? <button className="accent" type="button" onClick={onUnlock}>Unlock workspace to get settings</button> :
+      <div className="controls">
+        {credential ? <>
+          <input aria-label="Workspace connection secret" readOnly value={language === "otel" ? credential : dsn}
+            type="password" onFocus={event => event.target.select()}/>
+          <button className="accent" type="button" onClick={() => void copyDsn()}>Copy environment variables</button>
+        </> : <button className="accent" type="button" disabled={loading} onClick={() => void loadDsn()}>
+          {loading ? "Loading…" : "Get workspace settings"}
+        </button>}
+      </div>}
+    {language === "node" && <p>Keep your usual start command when your host injects the environment before Node starts. For a local file, run <code>node --env-file=.env server.js</code> with your actual entry file. Append the preload to any existing <code>NODE_OPTIONS</code>.</p>}
+    {language === "python" && <p>Start your app with <code>traceforge-run uvicorn main:app</code> or <code>traceforge-run python app.py</code>. Run it from the directory containing your local <code>.env</code>.</p>}
+    {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
+    <p>Send an HTTP request after startup, then refresh delivery status. If traces are missing, check for a runtime startup message, invalid credentials, or an export failure in app logs.</p>
     <p role="status">{status}</p>
     <button type="button" onClick={onExplore}>Open Trace Explorer</button>
     <details><summary>Local development endpoints</summary>

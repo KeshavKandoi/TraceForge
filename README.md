@@ -338,10 +338,12 @@ for accounts and sessions.
 
 ### Instrumentation packages
 
-The Node.js and Python packages are built from `runtimes/node` and
-`runtimes/python`. Until a public release is verified, use the existing
-OpenTelemetry option in **Workspace → Integrations**, or test the packages
-from local artifacts. The Node.js setup also offers the existing preload.
+Open **Workspace → Integrations** and select your application type. For Node.js,
+run `npm install @traceforge-cloud/node`. For Python, run
+`pip install traceforge-observability`. If your app already exports OpenTelemetry
+traces, select **Existing OpenTelemetry** and copy its environment settings.
+
+To build the packages locally:
 
 ```sh
 npm pack ./runtimes/node --pack-destination /tmp
@@ -349,8 +351,7 @@ python3 -m build runtimes/python --outdir /tmp/traceforge-python-dist
 python3 -m twine check --strict /tmp/traceforge-python-dist/*
 ```
 
-Install the tarball or wheel into the application environment. Copy the
-workspace's `TRACEFORGE_DSN` and set `OTEL_SERVICE_NAME` there. The Node
+Copy the workspace's `TRACEFORGE_DSN` and set `OTEL_SERVICE_NAME` there. The Node
 startup command uses `NODE_OPTIONS="--require=@traceforge-cloud/node"`
 with the application's existing command. Python uses
 `traceforge-run uvicorn main:app` or `traceforge-run python app.py`.
