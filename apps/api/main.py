@@ -68,6 +68,10 @@ app.include_router(accounts.router)
 async def validation_error(request: Request, error: RequestValidationError):
     if request.url.path == "/api/v1/auth/password":
         return JSONResponse({"detail": "Enter your current password and a new password of at least 12 characters."}, status_code=422)
+    if request.url.path == "/api/v1/auth/signup" and any(
+        item["loc"] == ("body", "username") for item in error.errors()
+    ):
+        return JSONResponse({"detail": "Use 2–40 characters for your username. Start with a letter or number."}, status_code=422)
     if request.url.path.startswith("/api/v1/auth/"):
         return JSONResponse({"detail": "Enter a valid email and a password of at least 12 characters."}, status_code=422)
     return await request_validation_exception_handler(request, error)

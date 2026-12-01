@@ -3,7 +3,7 @@
 import TraceRoutes from "./trace-routes";
 
 import Link from "next/link";
-import { Mail, Workflow } from "lucide-react";
+import { Mail, UserRound, Workflow } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import PasswordInput from "./password-input";
@@ -22,7 +22,8 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
       const response = await fetch(`/api/auth/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: values.get("email"), password: values.get("password") }),
+        body: JSON.stringify({ email: values.get("email"), password: values.get("password"),
+          ...(signup ? { username: String(values.get("username") ?? "").trim() } : {}) }),
       });
       if (response.ok) {
         location.assign(nextPath);
@@ -43,6 +44,13 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
     <Link className="account-brand" href="/"><Workflow size={22} /> TraceForge</Link>
     <form className="panel login" onSubmit={submit}>
       <h1>{signup ? "Create your account" : "Sign in"}</h1>
+      {signup && <>
+        <label htmlFor="account-username">Username</label>
+        <div className="account-field">
+          <UserRound className="account-field-icon" size={17} aria-hidden="true" />
+          <input id="account-username" name="username" autoComplete="nickname" minLength={2} maxLength={40} required />
+        </div>
+      </>}
       <label htmlFor="account-email">Email</label>
       <div className="account-field">
         <Mail className="account-field-icon" size={17} aria-hidden="true" />

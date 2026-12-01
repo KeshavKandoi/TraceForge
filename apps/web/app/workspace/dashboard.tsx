@@ -31,6 +31,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [signedIn, setSignedIn] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(multiUser);
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState<string | null>(null);
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const canView = multiUser ? signedIn : localPreview || Boolean(token);
@@ -75,6 +76,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         const account = await response.json();
         if (!controller.signal.aborted) {
           setEmail(account.email);
+          setUsername(account.username ?? null);
           setSignedIn(true);
         }
       } catch {
@@ -194,6 +196,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     setTraceSort(previous => ({ column, ascending: previous.column === column && !previous.ascending }));
   };
 
+  const parts = (username || email.split("@")[0]).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const initials = (parts.length > 1 ? parts.slice(0, 2).map(part => Array.from(part)[0]).join("")
+    : Array.from(parts[0] ?? "TF").slice(0, 2).join("")).toUpperCase();
+
   return <div className="shell" data-collapsed={sidebarCollapsed}>
     <aside>
       <Link className="brand" href="/"><Workflow size={22}/><strong>TraceForge</strong></Link>
@@ -203,7 +209,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           aria-label={name} title={name} onClick={() => navigate(name)}><Icon size={17}/><span>{name}</span></button>)}
       {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/><span>Settings</span></Link>}
       </nav>
-      <Link className="workspace-home" href="/">Back to homepage</Link>
+      {signedIn ? <Link className="workspace-avatar" href="/workspace/settings" aria-label="Account settings" title={username || email}>
+        {initials}
+      </Link> : <Link className="workspace-home" href="/">Back to homepage</Link>}
     </aside>
     <main>
       <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
@@ -239,7 +247,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         {authError && <p role="alert">{authError}</p>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email}/> : page === "Sampling Studio" ? <SamplingLab/> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username} signingOut={authBusy} onSignOut={() => void signOut()}/> : page === "Sampling Studio" ? <SamplingLab/> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>

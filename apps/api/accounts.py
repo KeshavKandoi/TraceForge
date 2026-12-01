@@ -8,7 +8,8 @@ from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated
 
 router = APIRouter(prefix="/api/v1/auth")
 COOKIE = "__Host-traceforge-session"
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS traceforge_accounts (
     password_hash text NOT NULL,
     workspace_id text UNIQUE NOT NULL
 );
+ALTER TABLE traceforge_accounts ADD COLUMN IF NOT EXISTS username text;
 CREATE TABLE IF NOT EXISTS traceforge_sessions (
     digest text PRIMARY KEY,
     workspace_id text NOT NULL REFERENCES traceforge_accounts(workspace_id) ON DELETE CASCADE,
@@ -51,6 +53,10 @@ async def initialize():
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str = Field(min_length=12, max_length=128)
+
+
+class SignupCredentials(Credentials):
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40, pattern=r"^[\p{L}\p{N}][\p{L}\p{N} ._-]*$")] | None = None
 
 
 class PasswordChange(BaseModel):
@@ -83,7 +89,7 @@ async def account_for_session(request):
         raise HTTPException(401, "Sign in to your workspace")
     async with database() as conn:
         result = await conn.execute(
-            "SELECT account.workspace_id, account.email FROM traceforge_sessions AS session "
+            "SELECT account.workspace_id, account.email, account.username FROM traceforge_sessions AS session "
             "JOIN traceforge_accounts AS account USING (workspace_id) "
             "WHERE session.digest = %s AND session.expires_at > now()",
             (session_digest(value),),
@@ -95,7 +101,7 @@ async def account_for_session(request):
 
 
 async def workspace_for_session(request):
-    workspace, _ = await account_for_session(request)
+    workspace, _, _ = await account_for_session(request)
     return workspace
 
 
@@ -111,14 +117,14 @@ async def start_session(conn, workspace, response):
 
 
 @router.post("/signup", status_code=201)
-async def signup(data: Credentials, request: Request, response: Response):
+async def signup(data: SignupCredentials, request: Request, response: Response):
     enabled(request)
     digest = await hash_password(data.password, secrets.token_bytes(16))
     workspace = secrets.token_hex(16)
     async with database() as conn:
         result = await conn.execute(
-            "INSERT INTO traceforge_accounts VALUES (%s, %s, %s) ON CONFLICT (email) DO NOTHING",
-            (data.email.lower(), digest, workspace),
+            "INSERT INTO traceforge_accounts (email, password_hash, workspace_id, username) VALUES (%s, %s, %s, %s) ON CONFLICT (email) DO NOTHING",
+            (data.email.lower(), digest, workspace, data.username),
         )
         if result.rowcount != 1:
             raise HTTPException(409, "Could not create an account with that email")
@@ -152,9 +158,9 @@ async def login(data: Credentials, request: Request, response: Response):
 @router.get("/session")
 async def session(request: Request, response: Response):
     enabled(request)
-    _, email = await account_for_session(request)
+    _, email, username = await account_for_session(request)
     response.headers["Cache-Control"] = "no-store"
-    return {"signed_in": True, "email": email}
+    return {"signed_in": True, "email": email, "username": username}
 
 
 @router.post("/password")

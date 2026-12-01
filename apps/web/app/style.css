@@ -257,3 +257,20 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
   --code-surface: #f0f2fb;
   background: radial-gradient(ellipse at 75% 20%, #eceeff 0%, #f6f7fb 58%);
 }
+
+.shell .workspace-avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: auto 0 0 8px;
+  border-radius: 50%;
+  background: #eb8dbc;
+  color: #401b35;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 650;
+}
+.workspace-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.shell[data-collapsed="true"] .workspace-avatar { margin-inline: auto; }
+.account-profile dd + dt { margin-top: 12px; }

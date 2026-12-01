@@ -1,10 +1,11 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import PasswordInput from "../password-input";
 
-export default function SettingsForm({ email }: { email: string }) {
+export default function SettingsForm({ email, username, signingOut, onSignOut }: { email: string; username: string | null; signingOut: boolean; onSignOut: () => void }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +42,7 @@ export default function SettingsForm({ email }: { email: string }) {
   }
 
   return <>
-    <section className="panel account-profile"><h2>Account</h2><dl><dt>Email</dt><dd>{email}</dd></dl></section>
+    <section className="panel account-profile"><h2>Account</h2><dl><dt>Username</dt><dd>{username ?? "Not set"}</dd><dt>Email</dt><dd>{email}</dd></dl></section>
     <form className="panel login" onSubmit={changePassword}>
       <h2>Change password</h2>
       <label htmlFor="current-password">Current password</label>
@@ -55,5 +56,9 @@ export default function SettingsForm({ email }: { email: string }) {
       {message && <p role="status">{message}</p>}
       <button className="accent" disabled={busy}>Change password</button>
     </form>
+    <section className="panel">
+      <h2>Session</h2>
+      <button type="button" disabled={signingOut} onClick={onSignOut}><LogOut size={16} aria-hidden="true"/> Sign out</button>
+    </section>
   </>;
 }
