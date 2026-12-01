@@ -53,6 +53,25 @@ For an app running on the TraceForge Node.js runtime, open **Integrations**, cop
 
 Make a request to your app and look for it in **Trace Explorer**. The gateway accepts uncompressed OTLP/HTTP protobuf batches up to 4 MiB. Keep the connection URL in server-side configuration. For separate customer workspaces, use the multi-user configuration below.
 
+### Connect an existing Node.js app
+
+In **Integrations**, select **Existing Node.js 22 app**. Run the installation
+command from the app's startup directory, or add it to the hosting build step.
+It installs TraceForge in `.traceforge/` alongside the app. Keep that directory
+available at runtime.
+
+Copy the environment settings from Integrations. They include `TRACEFORGE_DSN`,
+`NODE_OPTIONS` to load the runtime, `OTEL_SERVICE_NAME`, and test export logging.
+If your app already uses `NODE_OPTIONS`, append the preload option to the existing
+value. For a local dotenv file, use `node --env-file=.env server.js` with your
+actual entry file in place of `server.js`. A hosted app can keep its regular
+start command when the host injects the environment before Node starts.
+
+After restarting, look for `[TraceForge] HTTP tracing enabled`. Send a request
+to an HTTP endpoint and check for a storage acknowledgement and a trace under
+your service name. If you already use the pre-instrumented image, select
+**TraceForge runtime already installed** to omit the local preload path.
+
 ### Offer the pre-instrumented Node.js runtime
 
 The deployment operator runs `make node-runtime` to build `traceforge-node:22`. Use that image as the application's Node.js 22 base image and keep its existing application installation and start command. For a remote deployment, publish the base image to a registry your host can pull from. Keep the runtime's `NODE_OPTIONS` preload in effect and supply the DSN through the deployment environment before Node starts.

@@ -360,6 +360,18 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
   endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onExplore: () => void;
 }) {
   const [dsn, setDsn] = useState("");
+  const [nodeSetup, setNodeSetup] = useState<"plain" | "preinstalled">("plain");
+  const [downloadOrigin, setDownloadOrigin] = useState("");
+  useEffect(() => { setDownloadOrigin(window.location.origin); }, []);
+  const runtimeSettings = ["OTEL_SERVICE_NAME=my-app", "TRACEFORGE_LOG_EXPORTS=1",
+    ...(nodeSetup === "plain" ? ['NODE_OPTIONS="--require=./.traceforge/preload.cjs"'] : []),
+  ];
+  const environment = dsn && [dsn, ...runtimeSettings].join("\n");
+  const install = [
+    "mkdir -p .traceforge",
+    "npm install --prefix .traceforge --no-save --no-package-lock --ignore-scripts @opentelemetry/api@1.10.0 @opentelemetry/instrumentation-http@0.301.2 @opentelemetry/otlp-transformer@0.301.2 @opentelemetry/resources@3.1.1 @opentelemetry/sdk-node@0.301.2 @opentelemetry/sdk-trace@3.1.1",
+    `curl -fsSL '${downloadOrigin}/traceforge.cjs' -o .traceforge/preload.cjs`,
+  ].join(" &&\n");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   const settings = [
@@ -394,24 +406,40 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
 
   async function copyDsn() {
     try {
-      await navigator.clipboard.writeText(dsn);
+      await navigator.clipboard.writeText(environment);
       setStatus("Copied");
     } catch {
-      setStatus("Clipboard unavailable. Select the masked connection line and use your keyboard to copy.");
+      setStatus("Clipboard unavailable. Try copying the connection URL from the masked field and adding the other settings manually.");
     }
   }
 
   return <article className="panel guide">
     <h2>Connect an app</h2>
-    <p>For apps on the TraceForge Node.js runtime, copy this line into your app’s server environment, then redeploy.</p>
-    {endpoint.startsWith("http:") && <p>This connection URL is for backends running directly on this Mac.</p>}
+    <label>Node.js setup{" "}
+      <select value={nodeSetup} onChange={event => {
+        setNodeSetup(event.target.value === "preinstalled" ? "preinstalled" : "plain");
+        setStatus("");
+      }}>
+        <option value="plain">Existing Node.js 22 app</option>
+        <option value="preinstalled">TraceForge runtime already installed</option>
+      </select>
+    </label>
+    {nodeSetup === "plain" && <>
+      <p>Run this once in the directory where you start your app. On a hosting platform, run it during the build so the runtime is available when Node starts.</p>
+      {downloadOrigin && <pre>{install}</pre>}
+    </>}
+    <p>Copy the settings into your app’s server environment. Replace <code>my-app</code> with the service name you want to see in Trace Explorer.</p>
+    <pre>{["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</pre>
+    {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
     {!endpoint ? <p role="status">This instance needs a public HTTPS ingestion endpoint before it can issue a connection URL.</p> :
       !authenticated ? <button className="accent" type="button" onClick={onUnlock}>Unlock workspace to get the URL</button> :
       <div className="controls">
         {dsn ? <><input aria-label="TraceForge connection line" readOnly value={dsn} type="password" onFocus={event => event.target.select()}/>
-          <button className="accent" type="button" onClick={() => void copyDsn()}>Copy connection line</button></> :
+          <button className="accent" type="button" onClick={() => void copyDsn()}>Copy environment settings</button></> :
           <button className="accent" type="button" disabled={loading} onClick={() => void loadDsn()}>{loading ? "Loading…" : "Get connection URL"}</button>}
       </div>}
+    {nodeSetup === "plain" && <p>If you already use <code>NODE_OPTIONS</code>, append the preload option to it. If your host sets environment variables before launch, keep your usual start command. For a local <code>.env</code>, start Node with <code>node --env-file=.env server.js</code> and use your actual entry file in place of <code>server.js</code>.</p>}
+    <p>Restart the app and look for <code>[TraceForge] HTTP tracing enabled</code>. Send an HTTP request, check for a storage acknowledgement, then open Trace Explorer.</p>
     <p role="status">{status}</p>
     <button type="button" onClick={onExplore}>Open Trace Explorer</button>
     <details><summary>Advanced OpenTelemetry configuration</summary>
