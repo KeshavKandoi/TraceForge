@@ -1,11 +1,26 @@
+// Canonical runtime. Keep apps/web/public/traceforge.cjs byte-identical.
 const dsn = process.env.TRACEFORGE_DSN;
-if (dsn) startTracing(dsn);
+if (dsn) {
+  try {
+    startTracing(dsn);
+    console.info("[TraceForge] HTTP tracing enabled");
+  } catch (failure) {
+    const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
+    console.warn(`[TraceForge] HTTP tracing disabled: ${reason}`);
+  }
+} else if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+  console.info("[TraceForge] HTTP tracing disabled: TRACEFORGE_DSN is unset");
+}
+
+function ConfigurationError(message) {
+  this.message = message;
+}
 
 function startTracing(value) {
   const { endpoint, key } = connection(value);
   const { readFileSync } = require("node:fs");
   const { basename } = require("node:path");
-  const { OTLPTraceExporter } = require("@opentelemetry/exporter-trace-otlp-proto");
+  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
   const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
   const { resourceFromAttributes } = require("@opentelemetry/resources");
   const { NodeSDK } = require("@opentelemetry/sdk-node");
@@ -23,16 +38,11 @@ function startTracing(value) {
   const exportTimeout = timeoutSetting("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", 60_000);
   const batchTimeout = timeoutSetting("OTEL_BSP_EXPORT_TIMEOUT", exportTimeout + 5_000);
   if (batchTimeout <= exportTimeout) {
-    throw new Error("OTEL_BSP_EXPORT_TIMEOUT must exceed OTEL_EXPORTER_OTLP_TRACES_TIMEOUT.");
+    throw new ConfigurationError("OTEL_BSP_EXPORT_TIMEOUT must exceed OTEL_EXPORTER_OTLP_TRACES_TIMEOUT.");
   }
   const logSuccess = process.env.TRACEFORGE_LOG_EXPORTS === "1";
 
-  const exporter = new OTLPTraceExporter({
-    url: endpoint.href,
-    headers: { Authorization: `Bearer ${key}` },
-    compression: "none",
-    timeoutMillis: exportTimeout,
-  });
+  const pending = new Set();
   const safeExporter = {
     export(spans, callback) {
       const sanitized = spans.map(span => {
@@ -61,25 +71,30 @@ function startTracing(value) {
         };
       });
       const started = performance.now();
-      try {
-        exporter.export(sanitized, result => {
-          const summary = `${spans.length} span(s) in ${Math.round(performance.now() - started)} ms`;
-          if (result.code === 0) {
-            if (logSuccess) console.info(`[TraceForge] OTLP export acknowledged: ${summary}`);
-            callback(result);
-            return;
+      const operation = Promise.resolve().then(() => {
+        const payload = ProtobufTraceSerializer.serializeRequest(sanitized);
+        if (!payload?.length) throw new Error("empty serialized protobuf batch");
+        return deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer);
+      }).then(
+        receipt => {
+          if (receipt === "zero spans retained") {
+            console.warn(`[TraceForge] OTLP batch decoded but retained no spans: ${spans.length} span(s)`);
           }
-          const reason = exportFailure(result.error);
-          console.warn(`[TraceForge] OTLP export failed: ${reason}; ${summary}`);
-          // Do not pass response bodies or transport objects to SDK diagnostics.
-          callback({ code: result.code, error: new Error(reason) });
-        });
-      } catch {
-        console.warn(`[TraceForge] OTLP export failed: serialization or exporter error; ${spans.length} span(s)`);
-        callback({ code: 1, error: new Error("TraceForge could not submit the OTLP batch") });
-      }
+          if (logSuccess) {
+            const elapsed = Math.round(performance.now() - started);
+            console.info(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
+          }
+          callback({ code: 0 });
+        },
+        failure => {
+          const reason = failure instanceof ExportFailure ? failure.message : "network or serialization error";
+          console.warn(`[TraceForge] OTLP export failed: ${reason}; ${spans.length} span(s)`);
+          callback({ code: 1, error: new Error(reason) });
+        },
+      ).finally(() => pending.delete(operation));
+      pending.add(operation);
     },
-    shutdown: () => exporter.shutdown(),
+    shutdown: async () => { await Promise.allSettled(pending); },
   };
 
   process.env.OTEL_METRICS_EXPORTER = "none";
@@ -90,38 +105,113 @@ function startTracing(value) {
     spanProcessors: [new BatchSpanProcessor({
       exporter: safeExporter,
       scheduledDelayMillis: 1000,
+      maxQueueSize: 2048,
+      maxExportBatchSize: 256,
       exportTimeoutMillis: batchTimeout,
     })],
     instrumentations: [new HttpInstrumentation({ disableOutgoingRequestInstrumentation: true })],
   });
   sdk.start();
-  process.once("beforeExit", () => void sdk.shutdown().catch(() => {
+  let shuttingDown;
+  const flush = () => shuttingDown ??= sdk.shutdown().catch(() => {
     console.warn("[TraceForge] Telemetry shutdown did not complete");
-  }));
+  });
+  process.once("beforeExit", () => void flush());
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    let deadline;
+    const terminate = () => {
+      clearTimeout(deadline);
+      process.removeListener(signal, onSignal);
+      process.kill(process.pid, signal);
+    };
+    const onSignal = () => {
+      // Applications with signal handlers own their shutdown sequence.
+      if (process.listenerCount(signal) > 1) return;
+      if (deadline) return terminate();
+      deadline = setTimeout(terminate, 10_000);
+      void flush().finally(() => {
+        if (process.listeners(signal).includes(onSignal)) terminate();
+      });
+    };
+    process.on(signal, onSignal);
+  }
 }
 
 function timeoutSetting(name, fallback) {
   const value = process.env[name];
   if (!value) return fallback;
   if (!/^\d{1,6}$/.test(value) || Number(value) < 1000 || Number(value) > 300_000) {
-    throw new Error(`${name} must be an integer from 1000 to 300000 milliseconds.`);
+    throw new ConfigurationError(`${name} must be an integer from 1000 to 300000 milliseconds.`);
   }
   return Number(value);
 }
 
-function exportFailure(error) {
-  const code = error?.code;
-  if (Number.isInteger(code) && code >= 300 && code <= 599) {
-    if (code === 401 || code === 403) return `HTTP ${code} (check the workspace DSN)`;
-    return `HTTP ${code}`;
+function ExportFailure(message) {
+  this.message = message;
+}
+
+async function deliver(endpoint, key, payload, spanCount, timeout, serializer) {
+  const signal = AbortSignal.timeout(timeout);
+  const { setTimeout: delay } = require("node:timers/promises");
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = await fetch(endpoint, {
+        method: "POST", redirect: "manual", signal, body: payload,
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/x-protobuf" },
+      });
+      if (response.status === 200) return await verifyReceipt(response, spanCount, serializer);
+      await response.body?.cancel();
+      if (attempt < 2 && [429, 502, 503, 504].includes(response.status)) {
+        const retryAfter = response.headers.get("retry-after");
+        const wait = retryAfter && /^\d{1,5}$/.test(retryAfter)
+          ? Number(retryAfter) * 1000 : 250 * 2 ** attempt + Math.round(Math.random() * 150);
+        await delay(wait, undefined, { signal });
+        continue;
+      }
+      const hint = [401, 403].includes(response.status) ? " (check the workspace DSN)" : "";
+      throw new ExportFailure(`HTTP ${response.status}${hint}`);
+    }
+  } catch (error) {
+    if (signal.aborted) throw new ExportFailure("request timed out");
+    throw error;
   }
-  if (error?.message === "Request timed out" || code === "ETIMEDOUT") return "request timed out";
-  if (error?.message === "Export failed with retryable status") return "retryable response exhausted export budget";
-  if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET"].includes(code)) return `network error (${code})`;
-  if (["CERT_HAS_EXPIRED", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE"].includes(code)) {
-    return "TLS certificate verification failed";
+}
+
+async function verifyReceipt(response, spanCount, serializer) {
+  if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/x-protobuf") {
+    await response.body?.cancel();
+    throw new ExportFailure("unexpected OTLP response content type");
   }
-  return "exporter or network error";
+  const reader = response.body?.getReader();
+  const chunks = [];
+  let size = 0;
+  if (reader) {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 65536) {
+        await reader.cancel();
+        throw new ExportFailure("OTLP response body exceeded limit");
+      }
+      chunks.push(value);
+    }
+  }
+  let receipt;
+  try {
+    receipt = serializer.deserializeResponse(Buffer.concat(chunks, size));
+  } catch {
+    throw new ExportFailure("invalid OTLP response protobuf");
+  }
+  if (receipt?.partialSuccess?.rejectedSpans > 0) throw new ExportFailure("OTLP partial rejection");
+  if (response.headers.get("x-traceforge-ingestion-mode") !== "lite") return "storage unverified";
+  const decoded = response.headers.get("x-traceforge-decoded-spans");
+  const stored = response.headers.get("x-traceforge-stored-spans");
+  if (decoded !== String(spanCount) || !/^\d{1,4}$/.test(stored ?? "") || Number(stored) > spanCount) {
+    throw new ExportFailure("inconsistent Lite ingestion receipt");
+  }
+  if (stored === "0") return "zero spans retained";
+  return `storage acknowledged for ${Number(stored)} span(s)`;
 }
 
 function connection(value) {
@@ -136,6 +226,6 @@ function connection(value) {
     endpoint.hash = "";
     return { endpoint, key };
   } catch {
-    throw new Error("Invalid TRACEFORGE_DSN. Copy the connection URL from TraceForge Integrations.");
+    throw new ConfigurationError("Invalid TRACEFORGE_DSN. Copy the connection URL from TraceForge Integrations.");
   }
 }

@@ -15,16 +15,24 @@ const appSource = `
   server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 `;
 
-async function requestApp(dsn) {
+async function requestApp(dsn, expectedLog, terminateEarly = false) {
   const env = { ...process.env };
   delete env.TRACEFORGE_DSN;
   if (dsn) env.TRACEFORGE_DSN = dsn;
+  env.TRACEFORGE_LOG_EXPORTS = "1";
   const app = spawn(process.execPath, ["-e", appSource], {
-    env, stdio: ["ignore", "pipe", "inherit"],
+    env, stdio: ["ignore", "pipe", "pipe"],
   });
+  let logs = "";
+  for (const stream of [app.stdout, app.stderr]) stream.on("data", value => { logs += value; });
+  const lines = require("node:readline").createInterface({ input: app.stdout });
   try {
     const port = await Promise.race([
-      once(app.stdout, "data").then(([data]) => Number(data.toString().trim())),
+      (async () => {
+        for await (const line of lines) {
+          if (/^\d+$/.test(line)) return Number(line);
+        }
+      })(),
       once(app, "exit").then(([code]) => { throw new Error(`Fixture exited with code ${code}`); }),
     ]);
     assert.ok(port > 0);
@@ -33,10 +41,14 @@ async function requestApp(dsn) {
       assert.equal(response.status, status);
       assert.equal(await response.text(), "fixture");
     }
+    if (terminateEarly) app.kill("SIGTERM");
     for (let attempt = 0; attempt < 25; attempt++) {
-      if (batches.length) break;
+      if (expectedLog && logs.includes(expectedLog)) break;
       await delay(100);
     }
+    if (expectedLog) assert.ok(logs.includes(expectedLog), logs);
+    assert.ok(!logs.includes(key));
+    assert.ok(!logs.includes("private-receiver-error"));
   } finally {
     if (app.exitCode === null && app.signalCode === null) {
       app.kill();
@@ -50,13 +62,32 @@ async function main() {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     batches.push({ path: request.url, headers: request.headers, body: Buffer.concat(chunks) });
-    response.writeHead(200, { "Content-Type": "application/x-protobuf" }).end();
+    switch (request.headers.authorization?.slice(-1)) {
+      case "p":
+        // ExportTraceServiceResponse.partial_success.rejected_spans = 1.
+        response.writeHead(200, { "Content-Type": "application/x-protobuf" }).end(Buffer.from([10, 2, 8, 1]));
+        break;
+      case "h":
+        response.writeHead(200, { "Content-Type": "text/html" }).end("private-receiver-error");
+        break;
+      case "z":
+        response.writeHead(200, {
+          "Content-Type": "application/x-protobuf",
+          "X-TraceForge-Ingestion-Mode": "lite",
+          "X-TraceForge-Decoded-Spans": "0",
+          "X-TraceForge-Stored-Spans": "0",
+        }).end();
+        break;
+      default:
+        response.writeHead(200, { "Content-Type": "application/x-protobuf" }).end();
+    }
   });
   await new Promise(resolve => receiver.listen(8000, "127.0.0.1", resolve));
   try {
     await requestApp();
     assert.equal(batches.length, 0, "An unset DSN should produce no telemetry");
-    await requestApp(`http://127.0.0.1:8000/v1/traces#${key}`);
+    const endpoint = "http://127.0.0.1:8000/v1/traces";
+    await requestApp(`${endpoint}#${key}`, "storage unverified");
     assert.ok(batches.length, "An app with a DSN should export spans");
     const { path, headers, body } = batches[0];
     assert.equal(path, "/v1/traces");
@@ -66,6 +97,11 @@ async function main() {
     assert.ok(body.includes("HTTP GET"));
     assert.ok(body.includes("http.status_code") || body.includes("http.response.status_code"));
     assert.ok(!body.includes("private-test-value"));
+    await requestApp(`${endpoint}#${key}p`, "OTLP partial rejection");
+    await requestApp(`${endpoint}#${key}h`, "unexpected OTLP response content type");
+    await requestApp(`${endpoint}#${key}z`, "inconsistent Lite ingestion receipt");
+    await requestApp("invalid-private-dsn", "HTTP tracing disabled");
+    await requestApp(`${endpoint}#${key}`, "storage unverified", true);
     console.log("Unchanged Node app returned 200 and 500. DSN enabled authenticated protobuf export; no DSN left it off.");
   } finally {
     receiver.close();

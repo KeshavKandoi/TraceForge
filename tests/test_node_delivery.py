@@ -2,6 +2,8 @@
 import asyncio
 import os
 import socket
+import json
+import sys
 import ssl
 import subprocess
 import threading
@@ -15,6 +17,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+import diagnose_ingestion
 import native
 import setup_clickhouse as setup
 from main import app
@@ -39,7 +42,7 @@ server.listen(0, "127.0.0.1", async () => {
 """
 
 
-def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, monkeypatch, tmp_path):
+def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable_postgres, monkeypatch, tmp_path):
     admin, url, _, reader_password, writer_password = disposable_clickhouse
     setup.apply_migrations(admin, setup.discover(setup.MIGRATIONS))
     for name, password, grants in (
@@ -49,7 +52,7 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, monkeypatc
         setup.provision_user(admin, setup.ClickHouse(url, name, password), name, password, grants, "CREATE")
     key, token = "k" * 48, "t" * 48
     for name, value in {
-        "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "0", "TRACEFORGE_SAMPLING_RATIO": "1",
+        "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "1", "DATABASE_URL": disposable_postgres, "TRACEFORGE_SAMPLING_RATIO": "1",
         "TRACEFORGE_INGESTION_KEY": key, "TRACEFORGE_TOKEN": token, "CLICKHOUSE_URL": url,
         "CLICKHOUSE_READER_PASSWORD": reader_password, "CLICKHOUSE_WRITER_PASSWORD": writer_password,
         "CLICKHOUSE_DATABASE": "traceforge", "CLICKHOUSE_READER_USER": "trace_reader",
@@ -70,7 +73,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, monkeypatc
         if scope["type"] != "http" or scope["path"] != "/v1/traces":
             return await app(scope, receive, send)
         headers = dict(scope["headers"])
-        if len(accepted) == 1 and headers.get(b"authorization") == f"Bearer {key}".encode():
+        valid_shape = headers.get(b"authorization", b"").startswith(b"Bearer tf_")
+        if len(accepted) == 2 and valid_shape:
             await asyncio.sleep(5)  # Longer than both original timeout budgets.
         request_body, response_body = bytearray(), bytearray()
         status = None
@@ -90,6 +94,13 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, monkeypatc
                     accepted.append((scope["path"], headers, bytes(request_body), status, bytes(response_body)))
             await send(message)
 
+        if len(accepted) == 1 and valid_shape:
+            while (await capture_request()).get("more_body"):
+                pass
+            await capture_response({"type": "http.response.start", "status": 503,
+                                    "headers": [(b"retry-after", b"0")]})
+            await capture_response({"type": "http.response.body", "body": b""})
+            return
         await app(scope, capture_request, capture_response)
 
     with socket.socket() as listener:
@@ -107,18 +118,52 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, monkeypatc
                 time.sleep(0.02)
             assert server.started
             with httpx.Client(base_url=origin, verify=ssl.create_default_context(cafile=str(cert))) as api:
-                payload = verify_delivery(api, admin, origin, cert, key, token, accepted)
+                alice = {"email": "alice@example.com", "password": "delivery-test-alice"}
+                bob = {"email": "bob@example.com", "password": "delivery-test-bob"}
+                assert api.post("/api/v1/auth/signup", json=alice).status_code == 201
+                api.cookies.clear()
+                assert api.post("/api/v1/auth/login", json=alice).status_code == 200
+                workspace_key = api.get("/api/v1/integrations/ingestion-key").json()["key"]
+                alice_cookies = httpx.Cookies(api.cookies)
+                payload, trace_ids = verify_delivery(api, admin, origin, cert, workspace_key, accepted)
+                api.cookies.clear()
+                assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
+                assert api.get("/api/v1/traces").json()["items"] == []
+                assert all(api.get(f"/api/v1/traces/{trace_id}").status_code == 404 for trace_id in trace_ids)
+                assert api.get("/api/v1/integrations/ingestion-key").json()["key"] != workspace_key
+                api.cookies = alice_cookies
+                assert api.get("/health/ingestion").status_code == 200
+                headers = {"Authorization": f"Bearer {workspace_key}", "Content-Type": "application/x-protobuf"}
+                assert api.post("/v1/traces", headers=headers, content=payload).status_code == 200
+                assert len(api.get("/api/v1/traces").json()["items"]) == 2
+                local_env = {
+                    "TRACEFORGE_API_URL": origin, "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "1",
+                    "TRACEFORGE_DSN": f"{origin}/v1/traces#{workspace_key}",
+                    "TRACEFORGE_SESSION_COOKIE": api.cookies.get("__Host-traceforge-session"),
+                    "CLICKHOUSE_URL": url, "CLICKHOUSE_READER_PASSWORD": reader_password,
+                    "CLICKHOUSE_WRITER_PASSWORD": writer_password,
+                }
+                (tmp_path / ".env").write_text("".join(f"{name}={json.dumps(value)}\n"
+                                                        for name, value in local_env.items()))
+                with monkeypatch.context() as diagnostic:
+                    diagnostic.setattr(diagnose_ingestion, "ROOT", tmp_path)
+                    diagnostic.setattr(sys, "argv", ["diagnose_ingestion.py", "--live-test"])
+                    diagnostic.setenv("SSL_CERT_FILE", str(cert))
+                    assert diagnose_ingestion.main() == 0
                 monkeypatch.setenv("CLICKHOUSE_WRITER_PASSWORD", "invalid-fixture-password")
-                headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/x-protobuf"}
                 assert api.post("/v1/traces", headers=headers, content=b"").status_code == 200
                 assert api.post("/v1/traces", headers=headers, content=payload).status_code == 503
+                assert api.get("/health").status_code == 200
+                ingestion_health = api.get("/health/ingestion")
+                assert ingestion_health.status_code == 503
+                assert ingestion_health.json()["last_storage_failure"] is not None
         finally:
             server.should_exit = True
             thread.join(timeout=5)
         assert not thread.is_alive()
 
 
-def verify_delivery(api, admin, origin, cert, key, token, accepted):
+def verify_delivery(api, admin, origin, cert, key, accepted):
     endpoint = origin + "/v1/traces"
 
     def run_node(credential, **overrides):
@@ -138,17 +183,18 @@ def verify_delivery(api, admin, origin, cert, key, token, accepted):
         assert result.returncode == 0, output
         return output
 
-    auth = {"Authorization": f"Bearer {token}"}
     assert "OTLP export failed: HTTP 401" in run_node(
         "x" * 48, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT="6000", OTEL_BSP_EXPORT_TIMEOUT="7000",
     )
-    assert api.get("/api/v1/traces", headers=auth).json()["items"] == []
-    assert "OTLP export acknowledged: 2 span(s)" in run_node(key)
+    assert api.get("/api/v1/traces").json()["items"] == []
+    assert "storage acknowledged for 2 span(s)" in run_node(key)
 
-    assert [entry[3] for entry in accepted] == [401, 200]
+    assert [entry[3] for entry in accepted] == [401, 503, 200]
+    assert accepted[1][2] == accepted[2][2]
     path, headers, payload, _, response = accepted[-1]
     assert path == "/v1/traces"
     assert headers[b"content-type"] == b"application/x-protobuf"
+    assert int(headers[b"content-length"]) == len(payload)
     assert headers.get(b"content-encoding", b"identity") == b"identity"
     assert b"private-fixture-data" not in payload
     assert not ExportTraceServiceResponse.FromString(response).HasField("partial_success")
@@ -159,16 +205,16 @@ def verify_delivery(api, admin, origin, cert, key, token, accepted):
                and span.start_time_unix_nano < span.end_time_unix_nano for span in spans)
     expected = {span.trace_id.hex() for span in spans}
     assert set(admin.execute(f"SELECT TraceId FROM {setup.TABLE}", "Verify stored Node spans").splitlines()) == expected
-    assert api.get("/api/v1/traces").status_code == 401
-    traces = api.get("/api/v1/traces", headers=auth).json()["items"]
+    traces = api.get("/api/v1/traces").json()["items"]
     assert {trace["trace_id"] for trace in traces} == expected
     assert sum(trace["failed"] for trace in traces) == 1
     assert all(trace["services"] == ["node-delivery-fixture"] for trace in traces)
     for trace_id in expected:
-        detail = api.get(f"/api/v1/traces/{trace_id}", headers=auth).json()
+        detail = api.get(f"/api/v1/traces/{trace_id}").json()
         assert len(detail["spans"]) == 1
-        assert detail["spans"][0]["resource"][native.WORKSPACE] == ""
-    overview = api.get("/api/v1/overview", headers=auth)
+        workspace = key[3:].split(".", 1)[0]
+        assert detail["spans"][0]["resource"][native.WORKSPACE] == workspace
+    overview = api.get("/api/v1/overview")
     assert overview.status_code == 200
     assert int(overview.json()["summary"]["traces"]) == 2
-    return payload
+    return payload, expected
