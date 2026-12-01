@@ -63,25 +63,6 @@
   border-radius: 22px;
   background: radial-gradient(ellipse at 85% 30%, #ebe8ff 0%, transparent 62%);
 }
-.signal-paths {
-  position: absolute;
-  inset: 0 0 0 44%;
-  pointer-events: none;
-}
-.signal-paths i {
-  position: absolute;
-  width: 75%;
-  height: 74%;
-  border: 3px solid transparent;
-  border-right-color: var(--signal);
-  border-bottom-color: var(--signal);
-  border-radius: 0 0 48% 30%;
-  transform: rotate(-19deg);
-}
-.signal-paths i:nth-child(1) { --signal: #8a77ed; left: 19%; top: -22%; }
-.signal-paths i:nth-child(2) { --signal: #74abd8; left: 25%; top: -14%; }
-.signal-paths i:nth-child(3) { --signal: #c68fc7; left: 31%; top: -6%; }
-.signal-paths i:nth-child(4) { --signal: #70bea9; left: 37%; top: 2%; }
 .marketing-hero-inner {
   width: min(1200px, calc(100% - 80px));
   margin: auto;
@@ -185,7 +166,6 @@
 @media (max-width: 900px) {
   .marketing-nav, .marketing-stack, .marketing-platform, .marketing-integrations, .marketing-footer { width: calc(100% - 44px); }
   .marketing-hero-inner { grid-template-columns: 1fr; width: calc(100% - 48px); padding-block: 46px; }
-  .signal-paths { inset-inline-start: 32%; opacity: .55; }
   .trace-preview { width: min(100%, 630px); }
 }
 @media (max-width: 620px) {
@@ -208,4 +188,35 @@
   .marketing-nav .marketing-brand > span { width: 30px; height: 30px; }
   .marketing-account-links { gap: 4px; }
   .marketing-account-links .marketing-button { gap: 4px; }
+}
+
+.marketing { color-scheme: inherit; }
+.marketing-nav, .nav-cta, .trace-preview, .technology-grid > span, .feature-card { background: var(--surface); }
+.marketing-hero { background: none; }
+.marketing-stack, .marketing-integrations { background: var(--code-surface); border: 1px solid var(--line); }
+.marketing-hero h1 { font-size: clamp(2.4rem, 5.5vw, 4.8rem); }
+:root[data-theme="dark"] .marketing .primary-cta { color: #191424 !important; }
+
+.marketing-nav { position: sticky; top: 12px; z-index: 3; }
+.marketing-hero-inner { min-height: clamp(420px, 65vh, 680px); grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); }
+.hero-topology { min-width: 0; }
+.marketing-preview { margin-top: 28px; }
+.marketing-preview .trace-preview { width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-copy, .hero-topology { animation: trace-entrance .65s ease-out both; }
+  .hero-topology { animation-delay: .12s; }
+  @supports (animation-timeline: view()) {
+    .marketing-reveal {
+      animation: trace-entrance linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 24%;
+    }
+  }
+}
+@keyframes trace-entrance {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 900px) {
+  .marketing-hero-inner { min-height: auto; grid-template-columns: minmax(0, 1fr); }
 }

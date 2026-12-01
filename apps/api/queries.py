@@ -82,7 +82,9 @@ SPAN_QUERY = f"""
 
 GRAPH_QUERY = f"""
     SELECT parent.ServiceName AS source, child.ServiceName AS target,
-      uniqExact(tuple(child.TraceId, child.SpanId)) AS retained_calls
+      uniqExact(tuple(child.TraceId, child.SpanId)) AS retained_calls,
+      uniqExactIf(tuple(child.TraceId, child.SpanId), {ERROR.replace("StatusCode", "child.StatusCode")}) AS failed_calls,
+      quantileTDigest(0.95)(child.Duration) / 1000000 AS p95_ms
     FROM {TABLE} AS child
     ANY INNER JOIN (
       SELECT TraceId, SpanId, ServiceName FROM {TABLE}
@@ -99,7 +101,9 @@ GRAPH_QUERY = f"""
 OVERVIEW_QUERY = f"""
     SELECT count() AS traces, countIf(failed) AS failed_traces,
       uniqExactArray(services) AS services,
-      if(count() = 0, NULL, quantileTDigest(0.95)(duration_ms)) AS p95_ms
+      if(count() = 0, NULL, quantileTDigest(0.50)(duration_ms)) AS p50_ms,
+      if(count() = 0, NULL, quantileTDigest(0.95)(duration_ms)) AS p95_ms,
+      if(count() = 0, NULL, quantileTDigest(0.99)(duration_ms)) AS p99_ms
     FROM (
       SELECT max({ERROR}) AS failed, groupUniqArray(ServiceName) AS services,
         (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms
@@ -108,6 +112,47 @@ OVERVIEW_QUERY = f"""
         AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
       GROUP BY TraceId
     )
+"""
+
+
+OVERVIEW_TRENDS_QUERY = f"""
+    SELECT intDiv(start_ms, {{bucket_ms:UInt64}}) * {{bucket_ms:UInt64}} AS bucket_ms,
+      count() AS traces, countIf(failed) AS failed_traces,
+      quantileTDigest(0.95)(duration_ms) AS p95_ms
+    FROM (
+      SELECT toUInt64(intDiv(min({STAMP}), 1000000)) AS start_ms,
+        max({ERROR}) AS failed, (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms
+      FROM {TABLE}
+      WHERE {WORKSPACE_FILTER} AND TraceId != ''
+        AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+      GROUP BY TraceId
+    )
+    GROUP BY bucket_ms
+    ORDER BY bucket_ms
+    LIMIT 30
+"""
+
+
+OVERVIEW_SERVICES_QUERY = f"""
+    SELECT ServiceName AS name, uniqExact(tuple(TraceId, SpanId)) AS spans,
+      uniqExactIf(tuple(TraceId, SpanId), {ERROR}) AS failed_spans,
+      quantileTDigest(0.95)({DURATION}) / 1000000 AS p95_ms
+    FROM {TABLE}
+    WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+    GROUP BY ServiceName
+    ORDER BY spans DESC, name
+    LIMIT 8
+"""
+
+OVERVIEW_OPERATIONS_QUERY = f"""
+    SELECT ServiceName AS service, SpanName AS name,
+      quantileTDigest(0.95)({DURATION}) / 1000000 AS p95_ms,
+      uniqExact(tuple(TraceId, SpanId)) AS spans
+    FROM {TABLE}
+    WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+    GROUP BY ServiceName, SpanName
+    ORDER BY p95_ms DESC, spans DESC, service, name
+    LIMIT 8
 """
 
 

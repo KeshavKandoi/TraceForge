@@ -4,6 +4,8 @@ import { Activity, ArrowDown, ArrowDownRight, ArrowRight, Braces, Database, Laye
 import Link from "next/link";
 import { useState } from "react";
 import "./landing.css";
+import ThemeToggle from "./theme-toggle";
+import TraceRoutes from "./trace-routes";
 
 const spans = [
   { operation: "POST /checkout", service: "gateway", start: 0, duration: 248, color: "mint" },
@@ -48,6 +50,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
       <Link className="marketing-brand" href="/"><span><Workflow size={22} /></span>TraceForge</Link>
       <div className="marketing-nav-links"><a href="#platform">Platform</a><a href="#integrations">Integrations</a></div>
       <div className="marketing-account-links">
+        <ThemeToggle/>
         {needsAccount ? <>
           <Link className="marketing-button nav-cta" href="/login">Log in</Link>
           <Link className="marketing-button primary-cta" href="/signup">Sign up <ArrowRight size={16} /></Link>
@@ -56,7 +59,6 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
     </nav>
     <main>
       <section className="marketing-hero" aria-labelledby="hero-title">
-        <div className="signal-paths" aria-hidden="true"><i /><i /><i /><i /></div>
         <div className="marketing-hero-inner">
           <div className="hero-copy">
             <p className="marketing-kicker"><span /> Distributed tracing</p>
@@ -67,10 +69,10 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
               <a className="marketing-text-link" href="#platform">Explore the platform <ArrowDown size={16} /></a>
             </div>
           </div>
-          <TracePreview />
+          <div className="hero-topology"><TraceRoutes /></div>
         </div>
       </section>
-      <section className="marketing-stack" aria-labelledby="stack-title">
+      <section className="marketing-stack marketing-reveal" aria-labelledby="stack-title">
         <h2 id="stack-title">Built for open telemetry</h2>
         <div className="technology-grid">
         <span><Radio size={19} /> OpenTelemetry</span>
@@ -85,17 +87,18 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
           <h2 id="platform-title">From request to root cause.</h2>
           <p>Inspect the path a request took, see how services depend on each other, and tune the traces you keep.</p>
         </div>
-        <div className="feature-grid">
+        <div className="marketing-preview marketing-reveal"><TracePreview /></div>
+        <div className="feature-grid marketing-reveal">
           {features.map(({ icon: Icon, title, description }) => <article className="feature-card" key={title}>
             <div className="feature-icon"><Icon size={24} /></div>
             <h3>{title}</h3><p>{description}</p>
           </article>)}
         </div>
       </section>
-      <section className="marketing-integrations" id="integrations" aria-labelledby="integration-title">
+      <section className="marketing-integrations marketing-reveal" id="integrations" aria-labelledby="integration-title">
         <div><p className="marketing-kicker"><span /> Integrations</p>
           <h2 id="integration-title">Send your first trace.</h2>
-          <p>Point your instrumented app at the TraceForge Collector using OTLP over HTTP or gRPC, or the Zipkin v2 endpoint.</p>
+          <p>Install the Node.js or Python package, or connect an existing OpenTelemetry exporter.</p>
         </div>
         <Link className="marketing-button primary-cta" href="/workspace?view=integrations">View integration setup <ArrowDownRight size={18} /></Link>
       </section>

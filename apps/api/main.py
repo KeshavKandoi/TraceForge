@@ -19,7 +19,10 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 import accounts
 import native
 
-from queries import GRAPH_QUERY, LITE_METRICS_QUERY, OVERVIEW_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search
+from queries import (
+    GRAPH_QUERY, LITE_METRICS_QUERY, OVERVIEW_OPERATIONS_QUERY, OVERVIEW_QUERY,
+    OVERVIEW_SERVICES_QUERY, OVERVIEW_TRENDS_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search,
+)
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -298,13 +301,18 @@ async def overview(request: Request, minutes: Annotated[int, Query(ge=1, le=1008
     workspace = request.state.workspace
     limit = 5
     sql, parameters = trace_search(minutes, limit, None, None, None, None, 0, workspace=workspace)
-    summary, recent = await asyncio.gather(
+    bucket_ms = max(1, (minutes + 23) // 24) * 60000
+    summary, recent, trend, services, operations = await asyncio.gather(
         clickhouse(request, OVERVIEW_QUERY, workspace=workspace, minutes=minutes),
         clickhouse(request, sql, **parameters),
+        clickhouse(request, OVERVIEW_TRENDS_QUERY, workspace=workspace, minutes=minutes, bucket_ms=bucket_ms),
+        clickhouse(request, OVERVIEW_SERVICES_QUERY, workspace=workspace, minutes=minutes),
+        clickhouse(request, OVERVIEW_OPERATIONS_QUERY, workspace=workspace, minutes=minutes),
     )
     for row in recent[:limit]:
         row["start_ns"] = str(row["start_ns"])
-    result = {"summary": summary[0], "recent": recent[:limit]}
+    result = {"summary": summary[0], "recent": recent[:limit], "trend": trend, "bucket_ms": bucket_ms,
+              "services": services, "slow_operations": operations}
     if getattr(request.app.state, "mode", "standard") == "lite":
         result["source"] = "retained_server_spans"
         result["performance"] = await metrics(request, minutes)
