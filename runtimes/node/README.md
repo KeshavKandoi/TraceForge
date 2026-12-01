@@ -2,7 +2,7 @@
 
 Install this package in a Node.js 22 application. Set the workspace
 `TRACEFORGE_DSN`, `OTEL_SERVICE_NAME`, and
-`NODE_OPTIONS="--require=@keshavkandoi/traceforge-node"` in the server environment.
+`NODE_OPTIONS="--require=@traceforge-cloud/node"` in the server environment.
 Use the usual production start command. For a local dotenv file, start Node with
 `node --env-file=.env server.js` using your existing entry point.
 

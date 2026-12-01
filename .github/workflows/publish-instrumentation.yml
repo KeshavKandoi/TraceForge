@@ -57,7 +57,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: npm-dist
-      - run: npm publish ./keshavkandoi-traceforge-node-*.tgz --access public
+      - run: npm publish ./traceforge-cloud-node-*.tgz --access public
 
   pypi:
     if: inputs.registry == 'pypi'
