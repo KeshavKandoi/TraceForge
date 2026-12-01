@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 import uvicorn
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -125,10 +126,13 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 assert api.post("/api/v1/auth/login", json=alice).status_code == 200
                 workspace_key = api.get("/api/v1/integrations/ingestion-key").json()["key"]
                 alice_cookies = httpx.Cookies(api.cookies)
+                assert api.get("/api/v1/integrations/status").json()["connected"] is False
                 payload, trace_ids = verify_delivery(api, admin, origin, cert, workspace_key, accepted)
+                assert int(api.get("/api/v1/integrations/status").json()["latest_span_start_ms"]) > 0
                 api.cookies.clear()
                 assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
                 assert api.get("/api/v1/traces").json()["items"] == []
+                assert api.get("/api/v1/integrations/status").json()["connected"] is False
                 assert all(api.get(f"/api/v1/traces/{trace_id}").status_code == 404 for trace_id in trace_ids)
                 assert api.get("/api/v1/integrations/ingestion-key").json()["key"] != workspace_key
                 api.cookies = alice_cookies
@@ -150,6 +154,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                     diagnostic.setattr(sys, "argv", ["diagnose_ingestion.py", "--live-test"])
                     diagnostic.setenv("SSL_CERT_FILE", str(cert))
                     assert diagnose_ingestion.main() == 0
+                if os.getenv("TRACEFORGE_TEST_PYTHON_BIN"):
+                    verify_python_artifact(api, admin, origin, cert, workspace_key, tmp_path, accepted)
                 monkeypatch.setenv("CLICKHOUSE_WRITER_PASSWORD", "invalid-fixture-password")
                 assert api.post("/v1/traces", headers=headers, content=b"").status_code == 200
                 assert api.post("/v1/traces", headers=headers, content=payload).status_code == 503
@@ -165,16 +171,23 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
 
 def verify_delivery(api, admin, origin, cert, key, accepted):
     endpoint = origin + "/v1/traces"
+    project = os.getenv("TRACEFORGE_TEST_NODE_PROJECT")
+    preload = "@keshavkandoi/traceforge-node" if project else str(ROOT / "runtimes/node/preload.cjs")
 
-    def run_node(credential, **overrides):
+    def run_node(credential, *, esm=False, **overrides):
         environment = {k: v for k, v in os.environ.items()
                        if not k.startswith(("OTEL_", "NODE_OPTIONS"))}
         environment.update(
             TRACEFORGE_DSN=f"{endpoint}#{credential}", NODE_EXTRA_CA_CERTS=str(cert),
             OTEL_SERVICE_NAME="node-delivery-fixture", TRACEFORGE_LOG_EXPORTS="1", **overrides,
         )
+        environment["NODE_OPTIONS"] = f'--require="{preload}"'
+        command = ["node", "-e", APP]
+        if esm:
+            source = APP.replace('const http = require("node:http");', 'import http from "node:http";')
+            command = ["node", "--input-type=module", "-e", source]
         result = subprocess.run(
-            ["node", "--require", str(ROOT / "runtimes/node/preload.cjs"), "-e", APP],
+            command, cwd=project,
             env=environment, text=True, capture_output=True, timeout=25,
         )
         output = result.stdout + result.stderr
@@ -187,7 +200,7 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
         "x" * 48, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT="6000", OTEL_BSP_EXPORT_TIMEOUT="7000",
     )
     assert api.get("/api/v1/traces").json()["items"] == []
-    assert "storage acknowledged for 2 span(s)" in run_node(key)
+    assert "storage acknowledged for 2 span(s)" in run_node(key, esm=True)
 
     assert [entry[3] for entry in accepted] == [401, 503, 200]
     assert accepted[1][2] == accepted[2][2]
@@ -218,3 +231,114 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
     assert overview.status_code == 200
     assert int(overview.json()["summary"]["traces"]) == 2
     return payload, expected
+
+
+def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
+    bin_dir = Path(os.environ["TRACEFORGE_TEST_PYTHON_BIN"])
+    fixture = tmp_path / "unchanged_app.py"
+    (tmp_path / "fixture_settings.py").write_text(
+        "SECRET_KEY = 'fixture-only'\nROOT_URLCONF = 'fixture_urls'\n"
+        "ALLOWED_HOSTS = ['testserver']\nMIDDLEWARE = []\n"
+    )
+    (tmp_path / "fixture_urls.py").write_text(
+        "from django.http import HttpResponse\nfrom django.urls import path\n"
+        "urlpatterns = [path('health', lambda request: HttpResponse('ok'))]\n"
+    )
+    fixture.write_text(
+        "from fastapi import FastAPI\nfrom fastapi.testclient import TestClient\n"
+        "from flask import Flask\n"
+        "from django.core.wsgi import get_wsgi_application\nfrom django.test import Client\n"
+        "app = FastAPI()\napp.get('/health')(lambda: 'ok')\n"
+        "with TestClient(app) as client:\n"
+        "    assert client.get('/health').status_code == 200\n"
+        "flask = Flask(__name__)\nflask.get('/health')(lambda: 'ok')\n"
+        "assert flask.test_client().get('/health').status_code == 200\n"
+        "get_wsgi_application()\nassert Client().get('/health').status_code == 200\n"
+        "import os, requests\n"
+        "if origin := os.environ.get('NODE_FIXTURE_ORIGIN'):\n"
+        "    assert requests.get(origin, timeout=5).status_code == 200\n"
+        "from sqlalchemy import create_engine, text\n"
+        "from http.server import HTTPServer, SimpleHTTPRequestHandler\n"
+        "from threading import Thread\n"
+        "server = HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler)\n"
+        "Thread(target=server.handle_request, daemon=True).start()\n"
+        "requests.get(f'http://127.0.0.1:{server.server_port}/?token=private-fixture-data').close()\n"
+        "with create_engine('sqlite://').connect() as conn:\n"
+        "    conn.execute(text(\"SELECT 'private-fixture-data'\"))\n"
+    )
+    (tmp_path / ".env").write_text(
+        f"TRACEFORGE_DSN='{origin}/v1/traces#{key}'\n"
+        "OTEL_SERVICE_NAME=python-delivery-fixture\nTRACEFORGE_LOG_EXPORTS=1\n"
+        "DJANGO_SETTINGS_MODULE=fixture_settings\n"
+    )
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith(("TRACEFORGE_", "OTEL_"))}
+    env["SSL_CERT_FILE"] = str(cert)
+    command = [str(bin_dir / "traceforge-run"), "python", fixture.name]
+    project = os.getenv("TRACEFORGE_TEST_NODE_PROJECT")
+    if project:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        node_source = (
+            'const http = require("node:http");'
+            f'http.createServer((req, res) => res.end("ok")).listen({port}, "127.0.0.1");'
+        )
+        node_env = {
+            **env, "NODE_OPTIONS": "--require=@keshavkandoi/traceforge-node",
+            "NODE_EXTRA_CA_CERTS": str(cert), "OTEL_SERVICE_NAME": "node-cross-language-fixture",
+            "TRACEFORGE_LOG_EXPORTS": "1", "TRACEFORGE_DSN": f"{origin}/v1/traces#{key}",
+        }
+        with subprocess.Popen(
+            ["node", "-e", node_source], cwd=project, env=node_env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as node:
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                else:
+                    pytest.fail("Node fixture did not start")
+                env["NODE_FIXTURE_ORIGIN"] = f"http://127.0.0.1:{port}/"
+                result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
+            finally:
+                node.terminate()
+                stdout, stderr = node.communicate(timeout=15)
+            assert key not in stdout + stderr
+            assert "storage acknowledged for 1 span(s)" in stdout, stderr
+    else:
+        result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
+    assert key not in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert "storage acknowledged for " in result.stderr, result.stderr
+    scopes = {
+        scope.scope.name
+        for entry in accepted if b"python-delivery-fixture" in entry[2] and entry[3] == 200
+        for resource in ExportTraceServiceRequest.FromString(entry[2]).resource_spans
+        for scope in resource.scope_spans
+    }
+    assert {"traceforge.fastapi", "traceforge.flask", "traceforge.django",
+            "traceforge.requests", "traceforge.sqlalchemy"} <= scopes
+    traces = api.get("/api/v1/traces").json()["items"]
+    if project:
+        cross = next(item for item in traces if set(item["services"]) == {
+            "python-delivery-fixture", "node-cross-language-fixture",
+        })
+        detail = api.get(f"/api/v1/traces/{cross['trace_id']}").json()["spans"]
+        assert len(detail) == 2
+        by_service = {span["service"]: span for span in detail}
+        assert by_service["node-cross-language-fixture"]["parent_id"] == by_service["python-delivery-fixture"]["span_id"]
+    python_ids = {item["trace_id"] for item in traces if item["services"] == ["python-delivery-fixture"]}
+    assert len(python_ids) >= 2
+    stored = admin.execute(
+        f"SELECT count() FROM {setup.TABLE} WHERE ServiceName = 'python-delivery-fixture'",
+        "Verify stored Python spans",
+    )
+    assert int(stored) >= 5
+    for trace_id in python_ids:
+        detail = api.get(f"/api/v1/traces/{trace_id}").json()
+        assert "private-fixture-data" not in json.dumps(detail)
