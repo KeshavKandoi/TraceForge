@@ -1,0 +1,207 @@
+"use client";
+
+import { Activity, ArrowRight, Code2, Copy, Eye, EyeOff, Terminal } from "lucide-react";
+import { useEffect, useState } from "react";
+
+export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore }: {
+  endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onExplore: () => void;
+}) {
+  const [credential, setCredential] = useState("");
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [serviceName, setServiceName] = useState("my-app");
+  const [nodeOptions, setNodeOptions] = useState("");
+  const [storageError, setStorageError] = useState(false);
+  const [language, setLanguage] = useState<"node" | "python" | "otel">("node");
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
+
+  async function refreshDelivery(signal?: AbortSignal) {
+    const [deliveryResult, healthResult] = await Promise.allSettled([
+      fetch("/api/integrations/status", {
+        headers: token ? { authorization: `Bearer ${token}` } : undefined,
+        cache: "no-store", signal,
+      }).then(response => response.ok ? response.json() : null),
+      fetch("/api/ingestion/status", { cache: "no-store", signal })
+        .then(response => response.ok ? response.json() : null),
+    ]);
+    if (signal?.aborted) return;
+    setDelivery(deliveryResult.status === "fulfilled" ? deliveryResult.value : null);
+    setStorageError(healthResult.status === "fulfilled" && healthResult.value?.writerUnavailable === true);
+  }
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const controller = new AbortController();
+    void refreshDelivery(controller.signal);
+    return () => controller.abort();
+  }, [authenticated, token]);
+
+  const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
+  const preload = "--require=@traceforge-cloud/node";
+  const existingOptions = nodeOptions.trim();
+  const combinedOptions = existingOptions.split(/\s+/).includes(preload) ? existingOptions :
+    [existingOptions, preload].filter(Boolean).join(" ");
+  const optionsQuote = ['"', "'", "`"].find(quote => !combinedOptions.includes(quote));
+  const validOptions = optionsQuote !== undefined && !/[\r\n]/.test(combinedOptions);
+  const runtimeSettings = [`OTEL_SERVICE_NAME=${safeServiceName}`, "TRACEFORGE_LOG_EXPORTS=1",
+    ...(language === "node" && validOptions ? [`NODE_OPTIONS=${optionsQuote}${combinedOptions}${optionsQuote}`] : []),
+  ];
+  const otelSettings = (key: string) => [
+    `OTEL_SERVICE_NAME=${safeServiceName}`,
+    "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf",
+    `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`,
+    `OTEL_EXPORTER_OTLP_TRACES_HEADERS=authorization=Bearer%20${key}`,
+    "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=none",
+    "OTEL_METRICS_EXPORTER=none",
+    "OTEL_LOGS_EXPORTER=none",
+  ].join("\n");
+  const connectionUrl = credential && endpoint ? `${endpoint}#${encodeURIComponent(credential)}` : "";
+  const environment = language === "otel" ? otelSettings(encodeURIComponent(credential)) :
+    [`TRACEFORGE_DSN=${JSON.stringify(connectionUrl)}`, ...runtimeSettings].join("\n");
+
+  useEffect(() => {
+    setCredential("");
+    setLoading(false);
+    setRevealed(false);
+    setStatus("");
+    if (!authenticated || !endpoint) return;
+    const controller = new AbortController();
+    setLoading(true);
+    fetch("/api/integrations/ingestion-key", {
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      cache: "no-store", signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error(response.status === 401 ? "Sign in again to retrieve your connection URL." : "Connection URL unavailable.");
+      const { key } = await response.json();
+      if (typeof key !== "string" || !key) throw new Error("Connection URL unavailable.");
+      if (!controller.signal.aborted) setCredential(key);
+    }).catch(error => {
+      if (!controller.signal.aborted) setStatus(error.message || "Connection URL unavailable.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [authenticated, connectionAttempt, endpoint, token]);
+
+  async function copySetting(value: string, confirmation: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus(confirmation);
+    } catch {
+      setStatus("Clipboard unavailable. Select and copy the value manually.");
+    }
+  }
+
+  const options = [
+    { id: "node", name: "Node.js", detail: "Node.js 22", icon: Code2 },
+    { id: "python", name: "Python", detail: "Python 3.10+", icon: Terminal },
+    { id: "otel", name: "OpenTelemetry", detail: "Existing instrumentation", icon: Activity },
+  ] as const;
+  const install = language === "node" ? "npm install @traceforge-cloud/node" :
+    language === "python" ? "pip install traceforge-observability" : "";
+  const connected = Boolean(delivery?.connected);
+  const deliveryLabel = storageError ? "Trace storage unavailable" : delivery === undefined ? "Checking delivery" : delivery === null ? "Status unavailable" :
+    connected ? "Traces received" : "Not connected yet";
+
+  return <article className="panel guide integration-guide">
+    <div className="integration-heading">
+      <div>
+        <h2>Connect an app</h2>
+        <p>Choose your runtime to send traces to this workspace.</p>
+      </div>
+      {authenticated && <div className="integration-delivery">
+        <span className={connected && !storageError ? "integration-indicator connected" : "integration-indicator"} role="status">{deliveryLabel}</span>
+        <button type="button" onClick={() => void refreshDelivery()}>Refresh</button>
+        {delivery?.latest_span_start_ms && <small>
+          Latest span started {new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}
+        </small>}
+      </div>}
+    </div>
+
+    <fieldset className="integration-options">
+      <legend>1. Choose your runtime</legend>
+      {options.map(({ id, name, detail, icon: Icon }) => <label key={id} className="integration-option">
+        <input type="radio" name="integration-runtime" value={id} checked={language === id} onChange={() => {
+          setLanguage(id);
+          setRevealed(false);
+          setStatus("");
+        }}/>
+        <Icon size={18} aria-hidden="true"/>
+        <span><strong>{name}</strong><small>{detail}</small></span>
+      </label>)}
+    </fieldset>
+
+    <section className="integration-step">
+      <h3>2. Install the SDK</h3>
+      {install ? <>
+        <p>Run this in your application directory. <a href={language === "node" ? "https://www.npmjs.com/package/@traceforge-cloud/node" : "https://pypi.org/project/traceforge-observability/"}>Registry · v0.1.0</a></p>
+        <div className="integration-command">
+          <pre><code>{install}</code></pre>
+          <button type="button" onClick={() => void copySetting(install, "Install command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
+        </div>
+      </> : <p>Use your existing initialized OpenTelemetry SDK and OTLP/HTTP protobuf exporter. This setup requires no TraceForge package.</p>}
+    </section>
+
+    <section className="integration-step">
+      <h3>3. Your connection URL</h3>
+      <p>Keep this credential in your server environment. Anyone with the URL can send traces to your workspace.</p>
+      {endpoint.startsWith("http:") && <p>This connection URL is available to applications on the same machine as the API.</p>}
+      {!endpoint ? <p role="status">Remote apps need a public HTTPS ingestion endpoint.</p> :
+        !authenticated ? <button type="button" className="accent" onClick={onUnlock}>Unlock workspace to connect</button> :
+        loading ? <p role="status">Loading your connection URL…</p> : !connectionUrl ?
+          <button type="button" onClick={() => setConnectionAttempt(value => value + 1)}>Retry connection setup</button> : <>
+          <div className="controls">
+            <input className="integration-url" aria-label="Workspace connection URL" readOnly autoComplete="off"
+              value={connectionUrl} type={revealed ? "text" : "password"}/>
+            <button type="button" onClick={() => setRevealed(value => !value)}>
+              {revealed ? <EyeOff size={16}/> : <Eye size={16}/>} {revealed ? "Hide URL" : "Show URL"}
+            </button>
+            <button type="button" onClick={() => void copySetting(connectionUrl, "Connection URL copied.")}>Copy connection URL</button>
+          </div>
+          <div className="integration-config">
+            <label>Service name<input value={serviceName} onChange={event => setServiceName(event.target.value)} maxLength={128}/></label>
+            {language === "node" && <label>Existing NODE_OPTIONS (optional)
+              <input placeholder="--max-old-space-size=4096" value={nodeOptions} onChange={event => setNodeOptions(event.target.value)}/>
+            </label>}
+          </div>
+          <pre><code>{revealed ? environment : language === "otel" ? otelSettings("••••••••")
+            : ['TRACEFORGE_DSN="••••••••"', ...runtimeSettings].join("\n")}</code></pre>
+          {language === "node" && !validOptions && <p role="alert">These flags cannot be quoted in one .env line. Add the TraceForge preload to your existing NODE_OPTIONS and set the other variables separately.</p>}
+          <button type="button" className="accent" disabled={language === "node" && !validOptions}
+            onClick={() => void copySetting(environment, "Environment variables copied.")}>
+            <Copy size={16}/> Copy all environment variables
+          </button>
+        </>}
+      <p className="integration-feedback" role="status">{status}</p>
+    </section>
+
+    <section className="integration-step">
+      <h3>Start your app</h3>
+      {language === "node" && <>
+        <p>Use your usual start command if your host injects the environment. For a local <code>.env</code>, replace <code>server.js</code> with your entry file.</p>
+        <pre><code>node --env-file=.env --require @traceforge-cloud/node server.js</code></pre>
+        <p>For hosted apps, set these variables in your host and keep your usual startup command. Enter your existing <code>NODE_OPTIONS</code> above to include them.</p>
+      </>}
+      {language === "python" && <>
+        <p>Run the command for your app from the directory containing your local <code>.env</code>.</p>
+        <pre><code>{"traceforge-run uvicorn main:app\ntraceforge-run python app.py"}</code></pre>
+      </>}
+      {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
+    </section>
+
+    <div className="integration-footer">
+      <p>Send a request to your app, then check the trace in Trace Explorer.</p>
+      <button type="button" onClick={onExplore}>Open Trace Explorer <ArrowRight size={16} aria-hidden="true"/></button>
+    </div>
+    <details><summary>Troubleshoot missing traces</summary>
+      <p>Check your app logs for runtime startup, invalid credentials, or an export failure. Refresh delivery status after sending a request.</p>
+    </details>
+    <details><summary>Local development endpoints</summary>
+      <pre>{`OTLP/HTTP  http://localhost:4318/v1/traces
+OTLP/gRPC  localhost:4317
+Zipkin     http://localhost:9411/api/v2/spans`}</pre>
+    </details>
+  </article>;
+}
