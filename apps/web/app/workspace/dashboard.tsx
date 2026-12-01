@@ -218,14 +218,6 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}><PanelLeft size={17}/></button><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
         <button onClick={() => setPalette(!palette)}><Search size={15}/> Search <kbd>⌘ K</kbd></button>
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
-        {signedIn && <details className="workspace-account">
-          <summary>Account</summary>
-          <div className="workspace-account-menu">
-            <small>{email}</small>
-            <Link href="/workspace/settings">Settings</Link>
-            <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>
-          </div>
-        </details>}
       </header>
       <section className="content">
         <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
