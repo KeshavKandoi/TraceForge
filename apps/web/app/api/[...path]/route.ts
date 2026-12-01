@@ -41,7 +41,7 @@ export async function GET(request: NextRequest, context: Context) {
       return Response.json({ writerUnavailable: false });
     }
   }
-  if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/ingestion-key|auth\/session)$/.test(endpoint)) {
+  if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
   return proxy(request, endpoint);

@@ -1,0 +1,75 @@
+name: Publish instrumentation
+
+on:
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Registry to publish to
+        required: true
+        type: choice
+        options:
+          - npm
+          - pypi
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          npm ci --ignore-scripts --prefix runtimes/node
+          mkdir npm-dist
+          npm pack ./runtimes/node --pack-destination npm-dist
+          python -m pip install build twine
+          python -m build runtimes/python --outdir python-dist
+          python -m twine check --strict python-dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist/*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: python-dist/
+
+  npm:
+    if: inputs.registry == 'npm'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+      - run: npm publish ./keshavkandoi-traceforge-node-*.tgz --access public
+
+  pypi:
+    if: inputs.registry == 'pypi'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

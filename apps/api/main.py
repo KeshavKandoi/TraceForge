@@ -140,6 +140,18 @@ async def integration_key(request: Request, response: Response):
     return {"key": key}
 
 
+@app.get("/api/v1/integrations/status", dependencies=[Depends(authorize)])
+async def integration_status(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    latest = await clickhouse(
+        request,
+        "SELECT toString(toUnixTimestamp64Milli(Timestamp)) AS timestamp_ms "
+        "FROM otel_traces WHERE " + WORKSPACE_FILTER + " ORDER BY Timestamp DESC LIMIT 1",
+        workspace=request.state.workspace,
+    )
+    return {"connected": bool(latest), "latest_span_start_ms": latest[0]["timestamp_ms"] if latest else None}
+
+
 async def ingestion_workspace(request: Request):
     key = request.app.state.ingestion_key
     multi_user = request.app.state.multi_user
