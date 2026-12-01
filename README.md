@@ -189,6 +189,45 @@ ingestion-side sampling. All batches use the same decision for a trace ID
 within a workspace while that ratio is fixed. SDK-side sampling happens before
 export, and the server cannot recover spans dropped by the SDK.
 
+### Diagnose ingestion
+
+Run the read-only checks from the project root using the Python environment
+with the API dependencies installed.
+
+```sh
+python3 scripts/diagnose_ingestion.py
+```
+
+The command reads the root `.env` and reports each health, schema, and
+permission check separately. Add `TRACEFORGE_DSN` from the workspace
+Integrations screen to include the authenticated empty probe. An empty probe
+checks authentication and the response format. It never establishes storage.
+
+After approving a synthetic write to the configured backend, run:
+
+```sh
+python3 scripts/diagnose_ingestion.py --live-test
+```
+
+This submits three synthetic spans and checks their exact trace ID,
+workspace, and parent-child links in ClickHouse. An optional
+`TRACEFORGE_SESSION_COOKIE` value from the same signed-in workspace enables
+the authenticated dashboard API check. Keep both values in the ignored root
+file. The command leaves test records in place.
+
+Lite ingestion responses include a request ID and separate decoded and
+stored span counts. Set `TRACEFORGE_INGESTION_DIAGNOSTICS=1` on the backend
+for rate-limited structured ingestion logs. `/health/ingestion` checks the
+writer grant without creating a record. Its recent acknowledgements and
+failures describe the current API process. The synthetic diagnostic verifies
+storage independently by querying the exact trace ID.
+
+The downloadable preload is a generated copy of `runtimes/node/preload.cjs`.
+It requires Node 22 and the same dependencies pinned in
+`runtimes/node/package.json`. Load it with
+`node --require ./traceforge.cjs server.js` or preload it through
+`NODE_OPTIONS`. Docker users can continue using the runtime image.
+
 ### Provision ClickHouse for Lite mode
 
 Edit only the root `.env` in VS Code. Use `.env.example` as the field

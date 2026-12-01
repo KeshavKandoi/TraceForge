@@ -29,6 +29,18 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
 
 export async function GET(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
+  if (endpoint === "ingestion/status") {
+    try {
+      const origin = process.env.TRACEFORGE_API_URL ?? "http://127.0.0.1:8000";
+      const upstream = await fetch(`${origin}/health/ingestion`, {
+        cache: "no-store", signal: AbortSignal.timeout(3000),
+      });
+      const payload = await upstream.json();
+      return Response.json({ writerUnavailable: payload.mode === "lite" && payload.writer === false });
+    } catch {
+      return Response.json({ writerUnavailable: false });
+    }
+  }
   if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/ingestion-key|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
