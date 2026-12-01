@@ -1,12 +1,10 @@
 import hashlib
 import json
-import os
 import secrets
 import shutil
 import stat
 import subprocess
 import sys
-import time
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
@@ -139,105 +137,80 @@ def test_http_errors_omit_server_body_and_password(monkeypatch):
     assert error.value.__suppress_context__
 
 
-@pytest.mark.skipif(os.getenv("TRACEFORGE_TEST_CLICKHOUSE") != "1", reason="Disposable Docker test is opt-in")
-def test_setup_on_empty_clickhouse_and_repeat(tmp_path):
-    image = "clickhouse/clickhouse-server:25.3.6.56"
-    name = f"traceforge-setup-test-{secrets.token_hex(6)}"
-    password = secrets.token_hex(3)
-    reader, writer = ("Aa1!" + secrets.token_hex(24) for _ in range(2))
-    docker_env = {**os.environ, "CLICKHOUSE_PASSWORD": password}
-    subprocess.run(
-        ["docker", "run", "--rm", "-d", "--name", name, "-p", "127.0.0.1::8123",
-         "-e", "CLICKHOUSE_USER=provisioner", "-e", "CLICKHOUSE_PASSWORD",
-         "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", image],
-        env=docker_env, check=True, capture_output=True,
+def test_setup_on_empty_clickhouse_and_repeat(tmp_path, disposable_clickhouse):
+    admin, url, password, reader, writer = disposable_clickhouse
+    assert admin.execute("EXISTS DATABASE traceforge", "Check empty server").strip() == "0"
+    script = tmp_path / "scripts" / "setup_clickhouse.py"
+    script.parent.mkdir()
+    shutil.copyfile(setup.__file__, script)
+    shutil.copytree(setup.MIGRATIONS, tmp_path / setup.MIGRATIONS.relative_to(setup.ROOT))
+    values = deployment_env(CLICKHOUSE_URL=url, CLICKHOUSE_ADMIN_USER="provisioner",
+                            CLICKHOUSE_ADMIN_PASSWORD=password,
+                            CLICKHOUSE_READER_PASSWORD=reader, CLICKHOUSE_WRITER_PASSWORD=writer)
+    save_env(tmp_path / ".env", values)
+    command = [sys.executable, str(script)]
+
+    def run_setup(*options):
+        return subprocess.run([*command, *options], capture_output=True, text=True, cwd=tmp_path.parent)
+
+    save_env(tmp_path / ".env", {**values, "CLICKHOUSE_ADMIN_PASSWORD": "incorrect"})
+    denied = run_setup("--sync-passwords")
+    assert denied.returncode == 1
+    assert "Connect as administrator failed" in denied.stderr
+    assert "incorrect" not in denied.stderr
+
+    save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": "weak"})
+    weak = run_setup("--sync-passwords")
+    assert weak.returncode == 1
+    assert "CLICKHOUSE_WRITER_PASSWORD needs" in weak.stderr
+    assert admin.execute("EXISTS DATABASE traceforge", "Check empty server").strip() == "0"
+    assert not (tmp_path / ".env.render.backend").exists()
+
+    save_env(tmp_path / ".env", values)
+    first = run_setup("--sync-passwords")
+    assert first.returncode == 0, first.stderr
+    assert "Applied 001_lite_traces.sql" in first.stdout
+    setup.ClickHouse(url, "trace_ingest", writer).execute(
+        f"INSERT INTO {setup.TABLE} (Timestamp, TraceId, SpanId) VALUES (now64(9), 'test', 'span')",
+        "Insert test span",
     )
-    try:
-        host = subprocess.check_output(["docker", "port", name, "8123/tcp"], text=True).strip()
-        url = f"http://{host}"
-        admin = setup.ClickHouse(url, "provisioner", password)
-        for _ in range(40):
-            try:
-                assert admin.execute("SELECT 1", "Connect").strip() == "1"
-                break
-            except setup.SetupError:
-                time.sleep(1)
-        else:
-            pytest.fail("Disposable ClickHouse did not become ready")
-        assert admin.execute("EXISTS DATABASE traceforge", "Check empty server").strip() == "0"
-        script = tmp_path / "scripts" / "setup_clickhouse.py"
-        script.parent.mkdir()
-        shutil.copyfile(setup.__file__, script)
-        shutil.copytree(setup.MIGRATIONS, tmp_path / setup.MIGRATIONS.relative_to(setup.ROOT))
-        values = deployment_env(CLICKHOUSE_URL=url, CLICKHOUSE_ADMIN_USER="provisioner",
-                                CLICKHOUSE_ADMIN_PASSWORD=password,
-                                CLICKHOUSE_READER_PASSWORD=reader, CLICKHOUSE_WRITER_PASSWORD=writer)
-        save_env(tmp_path / ".env", values)
-        command = [sys.executable, str(script)]
+    backend = tmp_path / ".env.render.backend"
+    original_output = backend.read_bytes()
+    save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": "weak"})
+    weak_rotation = run_setup("--sync-passwords")
+    assert weak_rotation.returncode == 1
+    assert "CLICKHOUSE_WRITER_PASSWORD needs" in weak_rotation.stderr
+    assert backend.read_bytes() == original_output
 
-        def run_setup(*options):
-            return subprocess.run([*command, *options], capture_output=True, text=True, cwd=tmp_path.parent)
-
-        save_env(tmp_path / ".env", {**values, "CLICKHOUSE_ADMIN_PASSWORD": "incorrect"})
-        denied = run_setup("--sync-passwords")
-        assert denied.returncode == 1
-        assert "Connect as administrator failed" in denied.stderr
-        assert "incorrect" not in denied.stderr
-
-        save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": "weak"})
-        weak = run_setup("--sync-passwords")
-        assert weak.returncode == 1
-        assert "CLICKHOUSE_WRITER_PASSWORD needs" in weak.stderr
-        assert admin.execute("EXISTS DATABASE traceforge", "Check empty server").strip() == "0"
-        assert not (tmp_path / ".env.render.backend").exists()
-
-        save_env(tmp_path / ".env", values)
-        first = run_setup("--sync-passwords")
-        assert first.returncode == 0, first.stderr
-        assert "Applied 001_lite_traces.sql" in first.stdout
-        setup.ClickHouse(url, "trace_ingest", writer).execute(
-            f"INSERT INTO {setup.TABLE} (Timestamp, TraceId, SpanId) VALUES (now64(9), 'test', 'span')",
-            "Insert test span",
-        )
-        backend = tmp_path / ".env.render.backend"
-        original_output = backend.read_bytes()
-        save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": "weak"})
-        weak_rotation = run_setup("--sync-passwords")
-        assert weak_rotation.returncode == 1
-        assert "CLICKHOUSE_WRITER_PASSWORD needs" in weak_rotation.stderr
-        assert backend.read_bytes() == original_output
-
-        legacy = "legacy"
-        digest = hashlib.sha256(legacy.encode()).hexdigest()
-        admin.execute(f"ALTER USER trace_ingest IDENTIFIED WITH sha256_hash BY '{digest}'", "Set legacy fixture")
-        save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": legacy})
-        legacy_run = run_setup("--sync-passwords")
-        assert legacy_run.returncode == 0, legacy_run.stderr
-        assert setup.load_env(backend)["CLICKHOUSE_WRITER_PASSWORD"] == legacy
-        original_output = backend.read_bytes()
-        new_reader, new_writer = ("Aa2!" + secrets.token_hex(24) for _ in range(2))
-        save_env(tmp_path / ".env", {**values, "CLICKHOUSE_READER_PASSWORD": new_reader,
-                                    "CLICKHOUSE_WRITER_PASSWORD": new_writer})
-        refused = run_setup()
-        assert refused.returncode == 1
-        assert "--sync-passwords" in refused.stderr
-        assert backend.read_bytes() == original_output
-        second = run_setup("--sync-passwords")
-        assert second.returncode == 0, second.stderr
-        assert "Applied " not in second.stdout
-        assert setup.load_env(backend)["CLICKHOUSE_WRITER_PASSWORD"] == new_writer
-        assert run_setup("--sync-passwords").returncode == 0
-        for user, old_password in (("trace_reader", reader), ("trace_ingest", legacy)):
-            with pytest.raises(setup.RequestError) as error:
-                setup.ClickHouse(url, user, old_password).execute("SELECT 1", "Old password")
-            assert error.value.authentication_failed
-        ledger = admin.execute(f"SELECT version, count() AS entries FROM {setup.LEDGER} "
-                               "GROUP BY version FORMAT JSONEachRow", "Check migration ledger")
-        assert {row["version"]: int(row["entries"]) for row in map(json.loads, ledger.splitlines())} == {
-            version: 1 for version in setup.discover(setup.MIGRATIONS)
-        }
-        assert setup.ClickHouse(url, "trace_reader", new_reader).execute(
-            f"SELECT TraceId FROM {setup.VIEW}", "Read retained test span"
-        ).strip() == "test"
-    finally:
-        subprocess.run(["docker", "stop", name], check=True, capture_output=True)
+    legacy = "legacy"
+    digest = hashlib.sha256(legacy.encode()).hexdigest()
+    admin.execute(f"ALTER USER trace_ingest IDENTIFIED WITH sha256_hash BY '{digest}'", "Set legacy fixture")
+    save_env(tmp_path / ".env", {**values, "CLICKHOUSE_WRITER_PASSWORD": legacy})
+    legacy_run = run_setup("--sync-passwords")
+    assert legacy_run.returncode == 0, legacy_run.stderr
+    assert setup.load_env(backend)["CLICKHOUSE_WRITER_PASSWORD"] == legacy
+    original_output = backend.read_bytes()
+    new_reader, new_writer = ("Aa2!" + secrets.token_hex(24) for _ in range(2))
+    save_env(tmp_path / ".env", {**values, "CLICKHOUSE_READER_PASSWORD": new_reader,
+                                "CLICKHOUSE_WRITER_PASSWORD": new_writer})
+    refused = run_setup()
+    assert refused.returncode == 1
+    assert "--sync-passwords" in refused.stderr
+    assert backend.read_bytes() == original_output
+    second = run_setup("--sync-passwords")
+    assert second.returncode == 0, second.stderr
+    assert "Applied " not in second.stdout
+    assert setup.load_env(backend)["CLICKHOUSE_WRITER_PASSWORD"] == new_writer
+    assert run_setup("--sync-passwords").returncode == 0
+    for user, old_password in (("trace_reader", reader), ("trace_ingest", legacy)):
+        with pytest.raises(setup.RequestError) as error:
+            setup.ClickHouse(url, user, old_password).execute("SELECT 1", "Old password")
+        assert error.value.authentication_failed
+    ledger = admin.execute(f"SELECT version, count() AS entries FROM {setup.LEDGER} "
+                           "GROUP BY version FORMAT JSONEachRow", "Check migration ledger")
+    assert {row["version"]: int(row["entries"]) for row in map(json.loads, ledger.splitlines())} == {
+        version: 1 for version in setup.discover(setup.MIGRATIONS)
+    }
+    assert setup.ClickHouse(url, "trace_reader", new_reader).execute(
+        f"SELECT TraceId FROM {setup.VIEW}", "Read retained test span"
+    ).strip() == "test"

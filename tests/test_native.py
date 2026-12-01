@@ -51,7 +51,7 @@ def test_invalid_id_rejected():
         native.decode_traces(request.SerializeToString(), "")
 
 
-def test_lite_ingestion_acknowledges_only_confirmed_writes(monkeypatch):
+def test_lite_ingestion_acknowledges_only_confirmed_writes(monkeypatch, caplog):
     key = "b" * 48
     for name, value in {
         "TRACEFORGE_MODE": "lite",
@@ -63,11 +63,15 @@ def test_lite_ingestion_acknowledges_only_confirmed_writes(monkeypatch):
         "CLICKHOUSE_WRITER_PASSWORD": "writer",
     }.items():
         monkeypatch.setenv(name, value)
-    statuses = iter((500, 200))
+    replies = iter((
+        httpx.Response(500, text="private-storage-response"),
+        httpx.Response(200, headers={"X-ClickHouse-Exception-Code": "497"}),
+        httpx.Response(200),
+    ))
 
     async def insert(client, url, **kwargs):
         assert kwargs["params"]["query"].startswith("INSERT INTO otel_traces_lite")
-        return httpx.Response(next(statuses))
+        return next(replies)
 
     monkeypatch.setattr(httpx.AsyncClient, "post", insert)
     headers = {"content-type": "application/x-protobuf", "authorization": f"Bearer {key}"}
@@ -76,7 +80,10 @@ def test_lite_ingestion_acknowledges_only_confirmed_writes(monkeypatch):
         assert client.post("/v1/traces", content=bytes(native.MAX_BYTES + 1), headers=headers).status_code == 413
         payload = batch().SerializeToString()
         assert client.post("/v1/traces", content=payload, headers=headers).status_code == 503
+        assert client.post("/v1/traces", content=payload, headers=headers).status_code == 503
         assert client.post("/v1/traces", content=payload, headers=headers).status_code == 200
+    assert "ClickHouse code 497" in caplog.text
+    assert "private-storage-response" not in caplog.text
 
 
 def test_deterministic_sampling_keeps_or_drops_whole_trace():
