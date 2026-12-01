@@ -121,3 +121,26 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .step-detail dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0 0 16px; }
 .step-detail dt { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
 .step-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+.integration-guide { display: grid; gap: 20px; }
+.integration-heading, .integration-footer { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 24px; flex-wrap: wrap; }
+.integration-heading h2, .integration-heading p, .integration-footer p, .integration-step h3 { margin: 0; }
+.integration-heading p { margin-top: 6px; }
+.integration-delivery { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.integration-delivery small { flex-basis: 100%; color: var(--muted); }
+.integration-guide .integration-indicator[role="status"] { margin: 0; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: #f2f0fb; font-size: .85rem; font-weight: 650; }
+.integration-indicator::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.integration-guide .integration-indicator.connected { background: #e7f6ee; color: #196344; }
+.integration-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; padding: 0; margin: 0; min-width: 0; border: 0; }
+.integration-options legend { font-weight: 650; margin-bottom: 9px; padding: 0; }
+.integration-option { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; }
+.integration-option:hover, .integration-option:has(:checked) { border-color: var(--accent); background: #f2f0fb; }
+.integration-option > input { margin: 0; }
+.integration-option > svg { color: var(--accent); flex-shrink: 0; }
+.integration-option small { display: block; margin-top: 3px; font-weight: 400; color: var(--muted); }
+.integration-step, .integration-footer { border-top: 1px solid var(--line); padding-top: 16px; min-width: 0; }
+.integration-step pre { margin: 10px 0; min-width: 0; }
+.integration-command { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.integration-command pre { flex: 1 1 240px; }
+.integration-guide .integration-feedback[role="status"] { margin: 0; }
+.integration-guide details { margin: 0; }

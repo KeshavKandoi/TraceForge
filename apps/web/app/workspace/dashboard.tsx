@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ChevronRight, CircleHelp, GitBranch, Layers3, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
+import { Activity, ArrowRight, ChevronRight, CircleHelp, Code2, Copy, GitBranch, Layers3, Network, Search, Settings, SlidersHorizontal, Terminal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { scaleLinear } from "d3-scale";
 import { FormEvent, useEffect, useState } from "react";
@@ -429,51 +429,102 @@ function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore 
     }
   }
 
-  return <article className="panel guide">
-    <h2>Connect an app</h2>
-    <div className="controls">
-      <label>Language{" "}
-        <select value={language} onChange={event => {
-          const value = event.target.value;
-          if (value === "node" || value === "python" || value === "otel") setLanguage(value);
-          setStatus("");
-        }}>
-          <option value="node">Node.js</option>
-          <option value="python">Python</option>
-          <option value="otel">Existing OpenTelemetry</option>
-        </select>
-      </label>
-      {authenticated && <button type="button" onClick={() => void refreshDelivery()}>Refresh delivery status</button>}
-    </div>
-    {authenticated && <p role="status">
-      {delivery === undefined ? "Checking trace delivery…" : delivery === null ? "Trace delivery status is unavailable." :
-        delivery.connected && delivery.latest_span_start_ms
-          ? `Traces received in this workspace. Latest span started ${new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}.`
-          : "No retained traces in this workspace yet."}
-    </p>}
-    {language === "node" && <pre>npm install @traceforge-cloud/node</pre>}
-    {language === "python" && <pre>pip install traceforge-observability</pre>}
-    <p>Copy these settings into your app’s server environment. Set <code>my-app</code> to the name you want in Trace Explorer.</p>
-    <pre>{language === "otel" ? otelSettings("YOUR_WORKSPACE_KEY")
-      : ["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</pre>
-    {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
-    {!endpoint ? <p role="status">A public HTTPS ingestion endpoint is required to connect remote apps.</p> :
-      !authenticated ? <button className="accent" type="button" onClick={onUnlock}>Unlock workspace to get settings</button> :
-      <div className="controls">
-        {credential ? <>
-          <input aria-label="Workspace connection secret" readOnly value={language === "otel" ? credential : dsn}
-            type="password" onFocus={event => event.target.select()}/>
-          <button className="accent" type="button" onClick={() => void copyDsn()}>Copy environment variables</button>
-        </> : <button className="accent" type="button" disabled={loading} onClick={() => void loadDsn()}>
-          {loading ? "Loading…" : "Get workspace settings"}
-        </button>}
+  const options = [
+    { id: "node", name: "Node.js", detail: "Node.js 22", icon: Code2 },
+    { id: "python", name: "Python", detail: "Python 3.10+", icon: Terminal },
+    { id: "otel", name: "OpenTelemetry", detail: "Existing instrumentation", icon: Activity },
+  ] as const;
+  const install = language === "node" ? "npm install @traceforge-cloud/node" :
+    language === "python" ? "pip install traceforge-observability" : "";
+  const connected = Boolean(delivery?.connected);
+  const deliveryLabel = delivery === undefined ? "Checking delivery" : delivery === null ? "Status unavailable" :
+    connected ? "Traces received" : "Waiting for traces";
+
+  return <article className="panel guide integration-guide">
+    <div className="integration-heading">
+      <div>
+        <h2>Connect an app</h2>
+        <p>Choose your runtime to send traces to this workspace.</p>
+      </div>
+      {authenticated && <div className="integration-delivery">
+        <span className={connected ? "integration-indicator connected" : "integration-indicator"} role="status">{deliveryLabel}</span>
+        <button type="button" onClick={() => void refreshDelivery()}>Refresh</button>
+        {delivery?.latest_span_start_ms && <small>
+          Latest span started {new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}
+        </small>}
       </div>}
-    {language === "node" && <p>Keep your usual start command when your host injects the environment before Node starts. For a local file, run <code>node --env-file=.env server.js</code> with your actual entry file. Append the preload to any existing <code>NODE_OPTIONS</code>.</p>}
-    {language === "python" && <p>Start your app with <code>traceforge-run uvicorn main:app</code> or <code>traceforge-run python app.py</code>. Run it from the directory containing your local <code>.env</code>.</p>}
-    {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
-    <p>Send an HTTP request after startup, then refresh delivery status. If traces are missing, check for a runtime startup message, invalid credentials, or an export failure in app logs.</p>
-    <p role="status">{status}</p>
-    <button type="button" onClick={onExplore}>Open Trace Explorer</button>
+    </div>
+
+    <fieldset className="integration-options">
+      <legend>Application runtime</legend>
+      {options.map(({ id, name, detail, icon: Icon }) => <label key={id} className="integration-option">
+        <input type="radio" name="integration-runtime" value={id} checked={language === id} onChange={() => {
+          setLanguage(id);
+          setStatus("");
+        }}/>
+        <Icon size={18} aria-hidden="true"/>
+        <span><strong>{name}</strong><small>{detail}</small></span>
+      </label>)}
+    </fieldset>
+
+    {install && <section className="integration-step">
+      <h3>Install the package</h3>
+      <div className="integration-command">
+        <pre><code>{install}</code></pre>
+        <button type="button" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(install);
+            setStatus("Install command copied.");
+          } catch {
+            setStatus("Clipboard unavailable. Select and copy the install command above.");
+          }
+        }}><Copy size={15} aria-hidden="true"/> Copy command</button>
+      </div>
+    </section>}
+
+    <section className="integration-step">
+      <h3>Set your environment variables</h3>
+      <p>Paste these into your app’s server environment and replace <code>my-app</code> with your service name.</p>
+      <pre><code>{language === "otel" ? otelSettings("YOUR_WORKSPACE_KEY")
+        : ["TRACEFORGE_DSN='<workspace connection URL>'", ...runtimeSettings].join("\n")}</code></pre>
+      {endpoint.startsWith("http:") && <p>This connection URL is for apps running on the same machine as the TraceForge API.</p>}
+      {!endpoint ? <p role="status">Remote apps need a public HTTPS ingestion endpoint.</p> :
+        !authenticated ? <button type="button" className="accent" onClick={onUnlock}>Unlock workspace to get settings</button> :
+        <div className="controls">
+          {credential ? <>
+            <button type="button" className="accent" onClick={() => void copyDsn()}>
+              <Copy size={16} aria-hidden="true"/> Copy environment variables
+            </button>
+            <input aria-label="Workspace connection secret" readOnly value={language === "otel" ? credential : dsn}
+              type="password" onFocus={event => event.target.select()}/>
+          </> : <button type="button" className="accent" disabled={loading} onClick={() => void loadDsn()}>
+            {loading ? "Loading…" : "Get workspace settings"}
+          </button>}
+        </div>}
+    </section>
+
+    <section className="integration-step">
+      <h3>Start your app</h3>
+      {language === "node" && <>
+        <p>Use your usual start command if your host injects the environment. For a local <code>.env</code>, replace <code>server.js</code> with your entry file.</p>
+        <pre><code>node --env-file=.env server.js</code></pre>
+        <p>Append the TraceForge preload to any existing <code>NODE_OPTIONS</code>.</p>
+      </>}
+      {language === "python" && <>
+        <p>Run the command for your app from the directory containing your local <code>.env</code>.</p>
+        <pre><code>{"traceforge-run uvicorn main:app\ntraceforge-run python app.py"}</code></pre>
+      </>}
+      {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
+    </section>
+
+    <div className="integration-footer">
+      <p>Send a request to your app, then check the trace in Trace Explorer.</p>
+      <button type="button" onClick={onExplore}>Open Trace Explorer <ArrowRight size={16} aria-hidden="true"/></button>
+    </div>
+    <p className="integration-feedback" role="status">{status}</p>
+    <details><summary>Troubleshoot missing traces</summary>
+      <p>Check your app logs for runtime startup, invalid credentials, or an export failure. Refresh delivery status after sending a request.</p>
+    </details>
     <details><summary>Local development endpoints</summary>
       <pre>{`OTLP/HTTP  http://localhost:4318/v1/traces
 OTLP/gRPC  localhost:4317
