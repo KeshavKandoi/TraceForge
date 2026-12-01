@@ -113,7 +113,7 @@ def test_render_output_allowlists_and_private_permissions(tmp_path):
     frontend = tmp_path / ".env.render.frontend"
     assert stat.S_IMODE(backend.stat().st_mode) == stat.S_IMODE(frontend.stat().st_mode) == 0o600
     backend_values = setup.load_env(backend)
-    assert set(backend_values) == set(setup.BACKEND_KEYS) - {"TRACEFORGE_SAMPLING_RATIO"}
+    assert set(backend_values) == set(setup.BACKEND_KEYS) - {"TRACEFORGE_SAMPLING_RATIO", "TRACEFORGE_INGESTION_DIAGNOSTICS"}
     assert backend_values["CLICKHOUSE_WRITER_PASSWORD"] == value
     assert set(setup.load_env(frontend)) == set(setup.FRONTEND_KEYS)
     for exported in (backend, frontend):

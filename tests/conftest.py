@@ -42,3 +42,31 @@ def disposable_clickhouse():
         yield admin, url, password, reader, writer
     finally:
         subprocess.run(["docker", "stop", name], check=True, capture_output=True)
+
+
+@pytest.fixture
+def disposable_postgres():
+    """A fresh account store for the HTTPS ingestion test."""
+    import psycopg
+
+    name = f"traceforge-account-test-{secrets.token_hex(6)}"
+    password = secrets.token_hex(16)
+    subprocess.run(
+        ["docker", "run", "--rm", "-d", "--name", name, "-p", "127.0.0.1::5432",
+         "-e", "POSTGRES_PASSWORD", "postgres:17.5-alpine"],
+        env={**os.environ, "POSTGRES_PASSWORD": password}, check=True, capture_output=True,
+    )
+    try:
+        host = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip()
+        url = f"postgresql://postgres:{password}@{host}/postgres"
+        for _ in range(30):
+            try:
+                with psycopg.connect(url, connect_timeout=1):
+                    break
+            except psycopg.OperationalError:
+                time.sleep(1)
+        else:
+            pytest.fail("Disposable PostgreSQL did not become ready")
+        yield url
+    finally:
+        subprocess.run(["docker", "stop", name], check=True, capture_output=True)

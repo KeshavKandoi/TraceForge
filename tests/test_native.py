@@ -64,8 +64,8 @@ def test_lite_ingestion_acknowledges_only_confirmed_writes(monkeypatch, caplog):
     }.items():
         monkeypatch.setenv(name, value)
     replies = iter((
-        httpx.Response(500, text="private-storage-response"),
-        httpx.Response(200, headers={"X-ClickHouse-Exception-Code": "497"}),
+        httpx.Response(200, headers={"X-ClickHouse-Exception-Code": "497"}, text="private-storage-response"),
+        httpx.Response(500),
         httpx.Response(200),
     ))
 
@@ -95,3 +95,80 @@ def test_deterministic_sampling_keeps_or_drops_whole_trace():
     retained = native.decode_traces(payload, "verified", 0.5)
     assert len(retained.splitlines()) in {0, 2}
     assert retained == native.decode_traces(payload, "verified", 0.5)
+
+
+def test_normalization_counts_empty_sampled_and_duplicate_spans():
+    empty = native.normalize_traces(b"", "verified")
+    assert (empty.decoded, empty.retained, empty.payload) == (0, 0, b"")
+    payload = batch().SerializeToString()
+    dropped = native.normalize_traces(payload, "verified", 0)
+    assert (dropped.decoded, dropped.sampled_out, dropped.retained) == (2, 2, 0)
+    retained = native.normalize_traces(payload, "verified", 1)
+    assert (retained.decoded, retained.sampled_out, retained.retained, retained.duplicates) == (2, 0, 1, 1)
+
+
+def test_sampled_batch_receipt_reports_zero_rows_without_inserting(monkeypatch):
+    key = "b" * 48
+    for name, value in {
+        "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "0",
+        "TRACEFORGE_TOKEN": "a" * 48, "TRACEFORGE_INGESTION_KEY": key,
+        "CLICKHOUSE_URL": "http://localhost:8123", "CLICKHOUSE_READER_PASSWORD": "reader",
+        "CLICKHOUSE_WRITER_PASSWORD": "writer", "TRACEFORGE_SAMPLING_RATIO": "0",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    async def unexpected_insert(*args, **kwargs):
+        pytest.fail("A fully sampled batch should never attempt insertion")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", unexpected_insert)
+    with TestClient(app) as client:
+        response = client.post("/v1/traces", content=batch().SerializeToString(), headers={
+            "Content-Type": "application/x-protobuf", "Authorization": f"Bearer {key}",
+        })
+    assert response.status_code == 200
+    assert response.headers["X-TraceForge-Decoded-Spans"] == "2"
+    assert response.headers["X-TraceForge-Stored-Spans"] == "0"
+    assert len(response.headers["X-TraceForge-Request-ID"]) == 32
+
+
+def test_lite_returns_backpressure_when_all_ingestion_slots_are_busy(monkeypatch):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    key = "b" * 48
+    for name, value in {
+        "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "0", "TRACEFORGE_TOKEN": "a" * 48,
+        "TRACEFORGE_INGESTION_KEY": key, "TRACEFORGE_SAMPLING_RATIO": "1",
+        "CLICKHOUSE_URL": "http://localhost:8123", "CLICKHOUSE_READER_PASSWORD": "reader",
+        "CLICKHOUSE_WRITER_PASSWORD": "writer",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    full, release = threading.Event(), threading.Event()
+    calls = 0
+
+    async def insert(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            full.set()
+        assert await asyncio.to_thread(release.wait, 5)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", insert)
+    payload = batch().SerializeToString()
+    headers = {"Content-Type": "application/x-protobuf", "Authorization": f"Bearer {key}"}
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=4) as executor:
+        def send_batch():
+            return client.post("/v1/traces", content=payload, headers=headers)
+
+        queued = [executor.submit(send_batch) for _ in range(4)]
+        try:
+            assert full.wait(3)
+            response = send_batch()
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == "1"
+        finally:
+            release.set()
+        assert all(request.result().status_code == 200 for request in queued)
