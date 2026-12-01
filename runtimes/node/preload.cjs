@@ -21,6 +21,8 @@ function startTracing(value) {
   const { readFileSync } = require("node:fs");
   const { basename } = require("node:path");
   const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
+  const { ExpressInstrumentation } = require("@opentelemetry/instrumentation-express");
+  const { PgInstrumentation } = require("@opentelemetry/instrumentation-pg");
   const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
   const { resourceFromAttributes } = require("@opentelemetry/resources");
   const { NodeSDK } = require("@opentelemetry/sdk-node");
@@ -49,7 +51,8 @@ function startTracing(value) {
         const attributes = {};
         for (const key of ["http.request.method", "http.method", "http.response.status_code", "http.status_code"]) {
           const value = span.attributes[key];
-          if (value !== undefined) attributes[key] = value;
+          if ((typeof value === "string" && /^[A-Z]{1,16}$/.test(value)) ||
+              (Number.isInteger(value) && value >= 100 && value <= 599)) attributes[key] = value;
         }
         const method = attributes["http.request.method"] ?? attributes["http.method"];
         return {
@@ -62,7 +65,8 @@ function startTracing(value) {
           droppedAttributesCount: span.droppedAttributesCount,
           droppedEventsCount: span.droppedEventsCount,
           droppedLinksCount: span.droppedLinksCount,
-          name: typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : "HTTP request",
+          name: typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
+            ? "PostgreSQL operation" : "Application operation",
           attributes,
           events: [],
           links: [],
@@ -109,9 +113,13 @@ function startTracing(value) {
       maxExportBatchSize: 256,
       exportTimeoutMillis: batchTimeout,
     })],
-    instrumentations: [new HttpInstrumentation({ disableOutgoingRequestInstrumentation: true })],
+    instrumentations: [new HttpInstrumentation(), new ExpressInstrumentation(), new PgInstrumentation()],
   });
   sdk.start();
+  // Patch the built-ins before ESM resolves its HTTP exports.
+  require("http");
+  require("https");
+  require("node:module").syncBuiltinESMExports();
   let shuttingDown;
   const flush = () => shuttingDown ??= sdk.shutdown().catch(() => {
     console.warn("[TraceForge] Telemetry shutdown did not complete");
