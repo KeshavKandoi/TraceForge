@@ -335,3 +335,34 @@ for accounts and sessions.
   recreate runtime users and grants as needed. Check known traces before
   switching the API to the recovery instance.
   [ClickHouse BACKUP and RESTORE](https://clickhouse.com/docs/operations/backup)
+
+### Instrumentation packages
+
+The Node.js and Python packages are built from `runtimes/node` and
+`runtimes/python`. Until a public release is verified, use the existing
+OpenTelemetry option in **Workspace → Integrations**, or test the packages
+from local artifacts. The Node.js setup also offers the existing preload.
+
+```sh
+npm pack ./runtimes/node --pack-destination /tmp
+python3 -m build runtimes/python --outdir /tmp/traceforge-python-dist
+python3 -m twine check --strict /tmp/traceforge-python-dist/*
+```
+
+Install the tarball or wheel into the application environment. Copy the
+workspace's `TRACEFORGE_DSN` and set `OTEL_SERVICE_NAME` there. The Node
+startup command uses `NODE_OPTIONS="--require=@keshavkandoi/traceforge-node"`
+with the application's existing command. Python uses
+`traceforge-run uvicorn main:app` or `traceforge-run python app.py`.
+
+For a release, configure `publish-instrumentation.yml` as the trusted
+publisher for the `npm` and `pypi` GitHub environments. Require reviewer
+approval in each environment. Configure a pending publisher for the first
+PyPI release. Configure npm from the package settings once the scoped package
+has been created by a maintainer with publishing access. After approval,
+dispatch **Publish instrumentation** for the chosen registry. Verify a clean
+install from the public registry before enabling its installation command
+in the Integrations page.
+
+- [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+- [First PyPI release through OIDC](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
