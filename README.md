@@ -61,6 +61,26 @@ Apps on this runtime need only `TRACEFORGE_DSN` to enable incoming Node HTTP tra
 
 Run `make test-node-runtime` to exercise the unchanged HTTP fixture with and without a DSN.
 
+The runtime defaults to a 60-second OTLP export timeout and a 65-second batch
+export timeout. To override them on the instrumented application's host,
+set `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` and optionally `OTEL_BSP_EXPORT_TIMEOUT`
+in milliseconds. The batch timeout defaults to five seconds longer than the
+export timeout and must exceed it.
+
+Export failures log a sanitized reason, such as a timeout or HTTP 401. Set
+`TRACEFORGE_LOG_EXPORTS=1` temporarily to log acknowledged batch sizes and
+timings. These logs omit the DSN, credentials, span attributes and server
+response bodies. An empty OTLP probe can return HTTP 200 without writing
+anything to ClickHouse. To verify delivery, send a request to the instrumented
+app and look for both a non-empty acknowledgement and the trace in Trace Explorer.
+
+Run the HTTPS-to-ClickHouse regression test with Node.js 22, OpenSSL and Docker:
+
+```sh
+npm ci --prefix runtimes/node --omit=dev --ignore-scripts
+TRACEFORGE_TEST_CLICKHOUSE=1 python3 -m pytest -q tests/test_node_delivery.py
+```
+
 ### Deploy with separate customer workspaces
 
 1. Deploy Compose on a server and point the dashboard and ingestion hostnames to it. Keep the API, Collector, and databases on loopback or the internal Docker network.

@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -17,6 +18,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 from opentelemetry.proto.trace.v1.trace_pb2 import Span, Status as SpanStatus
 from starlette.responses import Response
+
+logger = logging.getLogger(__name__)
 
 MAX_BYTES = 4 * 1024 * 1024
 WORKSPACE = "traceforge.workspace_id"
@@ -187,14 +190,22 @@ async def write_batch(client, payload):
                         "async_insert": 0, "wait_end_of_query": 1},
                 content=payload,
             )
-            if response.is_success:
+            exception_code = response.headers.get("x-clickhouse-exception-code", "0")
+            if response.is_success and exception_code == "0":
                 return True
+            failure = f"HTTP {response.status_code}"
+            if (len(exception_code) <= 6 and exception_code.isascii()
+                    and exception_code.isdigit() and exception_code != "0"):
+                failure += f", ClickHouse code {int(exception_code)}"
             if response.status_code not in {408, 429, 502, 503, 504}:
-                return False
+                break
+        except httpx.TimeoutException:
+            failure = "transport timeout"
         except httpx.TransportError:
-            pass
+            failure = "transport error"
         if attempt < 2:
             await asyncio.sleep(0.15 * 2**attempt + random.uniform(0, 0.1))
+    logger.warning("ClickHouse trace insert failed after %d attempt(s): %s", attempt + 1, failure)
     return False
 
 
