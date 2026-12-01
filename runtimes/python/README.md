@@ -1,8 +1,15 @@
 # TraceForge for Python
 
-Python 3.10+ instrumentation using the official OpenTelemetry SDK. Install the
-distribution and configure the server environment with the workspace
-`TRACEFORGE_DSN` and optionally `OTEL_SERVICE_NAME`. Start an existing application
+Python 3.10+ instrumentation using the official OpenTelemetry SDK.
+
+[Package registry](https://pypi.org/project/traceforge-observability/)
+
+```sh
+pip install traceforge-observability
+```
+
+Copy the authenticated settings from **Workspace → Integrations** and configure
+the server environment with `TRACEFORGE_DSN` and optionally `OTEL_SERVICE_NAME`. Start an existing application
 with `traceforge-run uvicorn main:app` or `traceforge-run python app.py`.
 
 The launcher reads `.env` from the working directory and preserves settings

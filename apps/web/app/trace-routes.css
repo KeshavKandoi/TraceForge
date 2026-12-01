@@ -1,0 +1,13 @@
+.trace-routes { display: block; width: 100%; height: auto; }
+.trace-route-grid { fill: var(--code-surface); stroke: var(--line); }
+.trace-route-node { fill: var(--surface); stroke: var(--line); }
+.trace-routes text { fill: var(--text); font: 13px ui-monospace, monospace; }
+.trace-route-pulse {
+  stroke-dasharray: 8 112;
+  stroke-dashoffset: 8;
+  animation: trace-route-flow linear infinite;
+}
+@keyframes trace-route-flow { to { stroke-dashoffset: -112; } }
+@media (prefers-reduced-motion: reduce) {
+  .trace-route-pulse { animation: none; display: none; }
+}

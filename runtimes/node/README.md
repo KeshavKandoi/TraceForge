@@ -1,10 +1,18 @@
 # TraceForge for Node.js
 
-Install this package in a Node.js 22 application. Set the workspace
+Install this package in a Node.js 22 application.
+
+[Package registry](https://www.npmjs.com/package/@traceforge-cloud/node)
+
+```sh
+npm install @traceforge-cloud/node
+```
+
+Copy the authenticated settings from **Workspace → Integrations**. Set the workspace
 `TRACEFORGE_DSN`, `OTEL_SERVICE_NAME`, and
 `NODE_OPTIONS="--require=@traceforge-cloud/node"` in the server environment.
-Use the usual production start command. For a local dotenv file, start Node with
-`node --env-file=.env server.js` using your existing entry point.
+Append the preload to existing `NODE_OPTIONS` and use the usual production start command. For a local dotenv file, start Node with
+`node --env-file=.env --require @traceforge-cloud/node server.js` using your existing entry point.
 
 Supports CommonJS startup and ESM entry points through the Node preload.
 Incoming and outgoing `node:http` / `node:https` carry W3C trace context.
