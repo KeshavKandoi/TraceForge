@@ -1,5 +1,8 @@
 "use client";
 
+import ThemeToggle from "./theme-toggle";
+import TraceRoutes from "./trace-routes";
+
 import Link from "next/link";
 import { Mail, Workflow } from "lucide-react";
 import { FormEvent, useState } from "react";
@@ -36,7 +39,8 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
   }
 
   const alternate = signup ? "/login" : "/signup";
-  return <main className="account-page">
+  return <main className="account-page account-split"><ThemeToggle/>
+    <div className="account-form-column">
     <Link className="account-brand" href="/"><Workflow size={22} /> TraceForge</Link>
     <form className="panel login" onSubmit={submit}>
       <h1>{signup ? "Create your account" : "Sign in"}</h1>
@@ -55,5 +59,11 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
         {signup ? "Already have an account? Sign in" : "Create an account"}
       </Link>
     </form>
+    </div>
+    <section className="account-preview" aria-labelledby="account-preview-title">
+      <h2 id="account-preview-title">Trace requests across services</h2>
+      <p>Find the span that failed or took the longest.</p>
+      <TraceRoutes />
+    </section>
   </main>;
 }
