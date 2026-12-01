@@ -1,13 +1,76 @@
 .trace-routes { display: block; width: 100%; height: auto; }
 .trace-route-grid { fill: var(--code-surface); stroke: var(--line); }
 .trace-route-node { fill: var(--surface); stroke: var(--line); }
-.trace-routes text { fill: var(--text); font: 13px ui-monospace, monospace; }
+.trace-routes text { fill: var(--text); font: 12.5px "JetBrains Mono", ui-monospace, monospace; }
+
+.ribbon-hero-svg {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: min(1240px, calc(100% - 48px));
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ribbon-strand {
+  opacity: 0.9;
+}
+
+.ribbon-spine-bg {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ribbon-connector {
+  display: block;
+  width: min(1240px, calc(100% - 48px));
+  height: 112px;
+  margin-inline: auto;
+  pointer-events: none;
+}
+
+.ribbon-connector-compact {
+  height: 76px;
+}
+
 .trace-route-pulse {
   stroke-dasharray: 8 112;
   stroke-dashoffset: 8;
   animation: trace-route-flow linear infinite;
 }
-@keyframes trace-route-flow { to { stroke-dashoffset: -112; } }
+
+@keyframes trace-route-flow {
+  to {
+    stroke-dashoffset: -112;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .trace-route-pulse { animation: none; display: none; }
+  .trace-route-pulse {
+    animation: none;
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .ribbon-spine-bg,
+  .ribbon-connector {
+    opacity: 0.45;
+  }
+}
+
+@media (max-width: 640px) {
+  .ribbon-hero-svg,
+  .ribbon-connector {
+    width: calc(100% - 28px);
+  }
 }
