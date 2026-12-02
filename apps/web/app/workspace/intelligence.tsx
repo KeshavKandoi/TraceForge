@@ -27,6 +27,8 @@ type Overview = {
 export type Investigation = {
   anomaly_score: number | null;
   significant_issue?: boolean;
+  partial_reasons?: string[];
+  model?: {state?: string};
   baseline?: {samples: number; p95: number | null};
   graph: {
     duration_ms: number; critical_span_ids: string[]; exclusive_ms: Record<string, number>; limitations: string[];
@@ -41,7 +43,9 @@ export type Investigation = {
 async function intelligence<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/intelligence/${path}`, { cache: "no-store", ...options });
   const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Analysis unavailable.");
+  if (!response.ok) throw new Error(response.status === 429
+    ? "Analysis is busy. Wait a moment and retry."
+    : typeof data.detail === "string" ? data.detail : "Analysis is temporarily unavailable. Retry shortly.");
   return data;
 }
 
@@ -59,6 +63,11 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
   const candidates = significant ? result.graph.candidate_ranking : [];
   return <section className="panel investigation-report">
     <h2>Trace investigation</h2>
+    {!!result.partial_reasons?.length && <div role="status">
+      <strong>Partial analysis</strong>
+      <ul>{result.partial_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+    </div>}
+    {result.model?.state === "insufficient_data" && <p>There are too few historical samples for a model score. Recorded span findings are available below.</p>}
     {!significant && <p className="timing-badge">No significant issue detected</p>}
     <div className="investigation-metrics">
       <div><small>Isolation Forest score</small><strong>{result.anomaly_score?.toFixed(3) ?? "Unavailable"}</strong></div>

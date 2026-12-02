@@ -4,23 +4,30 @@ import hashlib
 import logging
 import os
 import time
+import uuid
 from collections import Counter, OrderedDict
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 import accounts
-from intelligence import FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit, incident_groups, safe_label, summarize, utc_now
+from intelligence import FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit, incident_groups, safe_label, summarize, utc_now, vector
 from queries import DURATION, ERROR, STAMP, TRACE_END, TRACE_ID, WORKSPACE_FILTER
 
-LOG = logging.getLogger(__name__)
+LOG = logging.getLogger("uvicorn.error.intelligence")
+ANALYSIS_RUN = ContextVar("intelligence_run", default="-")
 TRAIN_LIMIT = 1200
 WINDOW_LIMIT = 300
 CACHE_LIMIT = 8
 CACHE_SECONDS = 300
 MAX_SPANS = 1000
+ANALYSIS_SECONDS = 10
+OPTIONAL_SECONDS = 3
+INCIDENT_SECONDS = 1.5
 FEATURE_QUERY = f"""
 SELECT TraceId AS trace_id, toString(intDiv(min(toUnixTimestamp64Nano(Timestamp)), 1000000)) AS start_ms,
        argMin(toString(ServiceName), (not empty(ParentSpanId), Timestamp, SpanId)) AS service,
@@ -78,6 +85,7 @@ class Investigation(BaseModel):
     anomaly_score: float | None
     significant_issue: bool
     related_incidents: list[dict[str, Any]]
+    partial_reasons: list[str] = Field(default_factory=list)
 
 
 class Overview(BaseModel):
@@ -91,17 +99,20 @@ class Overview(BaseModel):
     investigations: list[dict[str, str]]
 
 
-async def initialize_storage():
-    async with accounts.database() as conn:
+async def initialize_storage(database):
+    async with database() as conn:
         await conn.execute("SELECT pg_advisory_xact_lock(638150723)")
         await conn.execute(INCIDENT_SCHEMA)
 
 
-async def persist(workspace, clusters):
-    await initialize_storage()
-    async with accounts.database() as conn:
+async def persist(workspace, clusters, database=None):
+    if database is None:
+        await initialize_storage(accounts.database)
+        database = accounts.database
+    async with database() as conn:
         # The workspace lock also serializes reconciliation across API workers.
-        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 97))", (workspace,))
+        if clusters:
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 97))", (workspace,))
         cursor = await conn.execute(
             "SELECT incident_id, signature, first_ms, last_ms, state, payload FROM traceforge_intelligence_incidents "
             "WHERE workspace_id = %s ORDER BY last_ms DESC LIMIT 100", (workspace,),
@@ -149,6 +160,61 @@ def create_router(authorize, query):
     analyses = OrderedDict()
     slots = asyncio.Semaphore(2)
     active = set()
+    cpu_slots = asyncio.Semaphore(2)
+    storage_lock = asyncio.Lock()
+    storage_ready = False
+
+    async def measured(stage, operation, *args, **kwargs):
+        started = time.monotonic()
+        outcome = "ok"
+        try:
+            return await operation(*args, **kwargs)
+        except BaseException:
+            outcome = "interrupted"
+            raise
+        finally:
+            LOG.info("intelligence_stage run=%s stage=%s outcome=%s duration_ms=%.1f",
+                     ANALYSIS_RUN.get(), stage, outcome, (time.monotonic() - started) * 1000)
+
+    async def cpu(operation, *args):
+        if cpu_slots.locked():
+            raise HTTPException(429, "Analysis CPU capacity is busy. Try again shortly")
+        await cpu_slots.acquire()
+        task = asyncio.create_task(asyncio.to_thread(operation, *args))
+
+        def release_cpu(finished):
+            cpu_slots.release()
+            if not finished.cancelled():
+                finished.exception()
+
+        task.add_done_callback(release_cpu)
+        return await asyncio.shield(task)
+
+    @asynccontextmanager
+    async def connection():
+        started = time.monotonic()
+        outcome = "interrupted"
+        try:
+            async with accounts.database() as conn:
+                outcome = "ok"
+                LOG.info("intelligence_stage run=%s stage=postgres_connect outcome=ok duration_ms=%.1f",
+                         ANALYSIS_RUN.get(), (time.monotonic() - started) * 1000)
+                yield conn
+        finally:
+            if outcome != "ok":
+                LOG.info("intelligence_stage run=%s stage=postgres_connect outcome=%s duration_ms=%.1f",
+                         ANALYSIS_RUN.get(), outcome, (time.monotonic() - started) * 1000)
+
+    @asynccontextmanager
+    async def storage():
+        nonlocal storage_ready
+        if not storage_ready:
+            async with storage_lock:
+                if not storage_ready:
+                    await measured("storage_init", initialize_storage, connection)
+                    storage_ready = True
+        async with connection() as conn:
+            yield conn
 
     async def bounded(workspace, work):
         if workspace in active or slots.locked():
@@ -163,7 +229,7 @@ def create_router(authorize, query):
                 finished.exception()
         task.add_done_callback(release)
         try:
-            return await asyncio.wait_for(asyncio.shield(task), 10)
+            return await asyncio.wait_for(asyncio.shield(task), ANALYSIS_SECONDS)
         except TimeoutError:
             raise HTTPException(503, "Analysis exceeded its time budget") from None
         except HTTPException:
@@ -196,25 +262,32 @@ def create_router(authorize, query):
             cache.move_to_end(key)
             return item[1:]
         start = cutoff - days * 86400000
-        history = await extract(request, start, cutoff, TRAIN_LIMIT)
-        model = await asyncio.to_thread(fit, history, feature_names)
+        history = await measured("history_query", extract, request, start, cutoff, TRAIN_LIMIT)
+        model = await measured("model_fit", cpu, fit, history, feature_names)
         status = {"state": "ready" if model is not None else "insufficient_data", "samples": len(history),
                   "minimum_samples": MIN_SAMPLES, "additional_samples": max(0, MIN_SAMPLES-len(history)),
                   "trained_at": utc_now() if model is not None else None, "version": "isolation-forest-1",
                   "feature_schema": SCHEMA_VERSION, "features": feature_names, "history_start_ms": start,
                   "history_end_ms": cutoff, "latest_sample_ms": history[-1]["start_ms"] if history else None,
                   "retraining": "On demand after cache expiry or a different analysis window"}
-        await initialize_storage()
-        async with accounts.database() as conn:
+        cache[key] = (time.monotonic(), history, model, status)
+        while len(cache) > CACHE_LIMIT:
+            cache.popitem(last=False)
+        try:
+            async with asyncio.timeout(.75):
+                await measured("model_metadata", save_model, workspace, status)
+        except (TimeoutError, HTTPException):
+            pass
+        return history, model, status
+
+    async def save_model(workspace, status):
+        async with storage() as conn:
             await conn.execute(
                 "INSERT INTO traceforge_intelligence_models VALUES (%s,%s) "
                 "ON CONFLICT (workspace_id) DO UPDATE SET metadata=excluded.metadata",
                 (workspace, Jsonb(status)),
             )
-        cache[key] = (time.monotonic(), history, model, status)
-        while len(cache) > CACHE_LIMIT:
-            cache.popitem(last=False)
-        return history, model, status
+
 
     def no_store(response):
         response.headers["Cache-Control"] = "no-store"
@@ -229,13 +302,13 @@ def create_router(authorize, query):
             cutoff = now - minutes * 60000
             history, model, status = await trained(request, cutoff, days)
             current = await extract(request, cutoff, now, WINDOW_LIMIT)
-            findings, regressions, profiles = await asyncio.to_thread(evaluate_window, history, current, model, status["features"])
+            findings, regressions, profiles = await cpu(evaluate_window, history, current, model, status["features"])
             flagged = {item["trace_id"]: item for item in findings}
             for item in current:
                 if item["errors"]:
                     flagged.setdefault(item["trace_id"], item)
-            groups = await asyncio.to_thread(lambda: list(incident_groups(flagged.values())))
-            incidents = await persist(workspace, groups)
+            groups = await cpu(lambda: list(incident_groups(flagged.values())))
+            incidents = await persist(workspace, groups, storage)
             anomalous = len(findings)
             priority = len(flagged)
             normal = len(current) - priority
@@ -257,8 +330,7 @@ def create_router(authorize, query):
     @router.get("/models/status")
     async def model_status(request: Request, response: Response):
         no_store(response)
-        await initialize_storage()
-        async with accounts.database() as conn:
+        async with storage() as conn:
             result = await conn.execute("SELECT metadata FROM traceforge_intelligence_models WHERE workspace_id=%s",
                                         (request.state.workspace,))
             row = await result.fetchone()
@@ -268,7 +340,7 @@ def create_router(authorize, query):
     @router.get("/incidents")
     async def incident_list(request: Request, response: Response):
         no_store(response)
-        return {"items": await persist(request.state.workspace, [])}
+        return {"items": await persist(request.state.workspace, [], storage)}
 
     @router.get("/services/{service_name}/baseline")
     async def service_baseline(request: Request, response: Response, service_name: str,
@@ -304,7 +376,10 @@ def create_router(authorize, query):
                 "linked": [linked_id for linked_trace, linked_id in zip(row["link_traces"][:32], row["link_spans"][:32])
                            if linked_trace == trace_id],
             })
-        return await asyncio.to_thread(analyze_graph, graph_rows, len(rows)>MAX_SPANS, historical)
+        return await cpu(analyze_graph, graph_rows, len(rows)>MAX_SPANS, historical)
+
+    async def trace_incidents(workspace, trace_id):
+        return [item for item in await persist(workspace, [], storage) if trace_id in item["traces"]]
 
     @router.post("/traces/{trace_id}/analyze", response_model=Investigation)
     async def analyze(trace_id: str, request: Request, response: Response):
@@ -313,28 +388,56 @@ def create_router(authorize, query):
             raise HTTPException(422, "Invalid trace ID")
         workspace = request.state.workspace
         async def work():
-            rows = await query(request, GRAPH_SPAN_QUERY,
-                               trace_id=trace_id, workspace=workspace)
-            if not rows:
-                raise HTTPException(404, "Trace not found")
-            span_start = int(rows[0]["start_ns"]) // 1000000
-            history, model, status = await trained(request, span_start, 7)
+            try:
+                async with asyncio.timeout(ANALYSIS_SECONDS - OPTIONAL_SECONDS - 1):
+                    rows = await measured("trace_query", query, request, GRAPH_SPAN_QUERY,
+                                          trace_id=trace_id, workspace=workspace)
+                    if not rows:
+                        raise HTTPException(404, "Trace not found")
+                    graph = await measured("graph", graph_for_trace, rows, trace_id)
+            except TimeoutError:
+                raise HTTPException(503, "Trace storage took too long. Try analyzing the trace again.") from None
+
             root = next((row for row in rows if not row["parent_id"]), rows[0])
-            comparable = [row["duration_ms"] for row in history
-                          if (row["service"], row["operation"]) == (safe_label(root["service"], 128), safe_label(root["operation"], 256))]
-            historical = baseline(comparable)
-            graph = await graph_for_trace(rows, trace_id, historical)
+            span_start = int(rows[0]["start_ns"]) // 1000000
+            historical, status, score, incidents = baseline([]), {"state": "unavailable"}, None, []
+            partial = []
+
+            async def enrich_model():
+                nonlocal historical, status, score, graph
+                try:
+                    async with asyncio.timeout(OPTIONAL_SECONDS):
+                        history, model, status = await trained(request, span_start, 7)
+                        root_key = (safe_label(root["service"], 128), safe_label(root["operation"], 256))
+                        historical = baseline([row["duration_ms"] for row in history
+                                               if (row["service"], row["operation"]) == root_key])
+                        if historical["samples"] >= MIN_SAMPLES:
+                            graph = await measured("graph_with_baseline", graph_for_trace, rows, trace_id, historical)
+                        if model is not None and len(rows) <= MAX_SPANS:
+                            span_end = max(int(row["end_ns"]) for row in rows) // 1000000 + 1
+                            if span_end - span_start <= 86400000:
+                                matches = await measured("trace_features", extract, request, span_start, span_end, 1, trace_id)
+                                if matches:
+                                    prediction = await measured("model_score", cpu, model.decision_function,
+                                                                [vector(matches[0], status["features"])])
+                                    score = float(prediction[0])
+                except TimeoutError:
+                    partial.append("Historical comparison or model scoring reached its time limit.")
+                except HTTPException:
+                    partial.append("Historical comparison or model scoring is temporarily unavailable.")
+
+            async def enrich_incidents():
+                nonlocal incidents
+                try:
+                    async with asyncio.timeout(INCIDENT_SECONDS):
+                        incidents = await measured("incidents", trace_incidents, workspace, trace_id)
+                except TimeoutError:
+                    partial.append("Related incident lookup reached its time limit.")
+                except HTTPException:
+                    partial.append("Related incident storage is temporarily unavailable.")
+
+            await asyncio.gather(enrich_model(), enrich_incidents())
             candidates = graph["candidate_ranking"]
-            incidents = [item for item in await persist(workspace, []) if trace_id in item["traces"]]
-            score = None
-            # Score only a matching row from the same SQL feature pipeline used for training.
-            if model is not None and len(rows) <= MAX_SPANS:
-                span_end = max(int(row["end_ns"]) for row in rows) // 1000000 + 1
-                matches = await extract(request, span_start, min(span_end, span_start + 86400000), 1, trace_id) if span_end - span_start <= 86400000 else []
-                match = next((row for row in matches if row["trace_id"] == trace_id), None)
-                if match:
-                    from intelligence import vector
-                    score = float((await asyncio.to_thread(model.decision_function, [vector(match, status["features"])]))[0])
             root_duration = (int(root["end_ns"]) - int(root["start_ns"])) / 1e6
             significant_issue = any(row["failed"] for row in rows) or (score is not None and score < 0) or (
                 historical["samples"] >= MIN_SAMPLES and root_duration >
@@ -346,19 +449,26 @@ def create_router(authorize, query):
                 {"title": "Historical comparison", "text": f"{historical['samples']} comparable retained traces. P95 {historical['p95']:.2f} ms." if historical["samples"] >= MIN_SAMPLES else f"{historical['samples']} comparable historical traces. At least {MIN_SAMPLES} are required."},
                 {"title": "Observed timing contribution", "text": f"{graph['timing_contribution_ms']:.2f} ms of exclusive time in a compatible sequence, with {graph['parallel_parent_count']} parents containing overlapping children."},
                 {"title": "Recorded failure origins", "text": f"{len(graph['origins'])} failed spans without a directly recorded failed child. See candidates for propagation chains."},
-                {"title": "Related incidents", "text": f"{len(incidents)} incident records include this trace."},
+                {"title": "Related incidents", "text": f"{len(incidents)} incident records include this trace."
+                 if incidents or not any(reason.startswith("Related incident") for reason in partial)
+                 else "Incident records were unavailable during this analysis."},
                 {"title": "Model finding", "text": "Isolation Forest flagged this feature pattern." if score is not None and score < 0 else
                  "Isolation Forest did not flag this feature pattern." if score is not None else "No comparable model score is available."},
                 {"title": "Limitations", "text": " ".join(graph["limitations"]) or "Recorded timings and parent links do not establish blocking or application-level causality."},
             ]
             result = {"trace_id": trace_id, "graph": graph, "baseline": historical, "model": status,
-                      "anomaly_score": score, "significant_issue": significant_issue, "related_incidents": incidents, "report": report}
+                      "anomaly_score": score, "significant_issue": significant_issue, "related_incidents": incidents,
+                      "partial_reasons": sorted(partial), "report": report}
             analyses[(workspace, trace_id)] = (time.monotonic(), result)
             analyses.move_to_end((workspace, trace_id))
             while len(analyses) > 16:
                 analyses.popitem(last=False)
             return result
-        return await bounded(workspace, work)
+        token = ANALYSIS_RUN.set(uuid.uuid4().hex)
+        try:
+            return await measured("analysis_total", bounded, workspace, work)
+        finally:
+            ANALYSIS_RUN.reset(token)
 
     @router.get("/traces/{trace_id}/analysis", response_model=Investigation)
     async def last_analysis(trace_id: str, request: Request, response: Response):
@@ -367,18 +477,24 @@ def create_router(authorize, query):
         if not record or time.monotonic()-record[0] >= CACHE_SECONDS:
             raise HTTPException(404, "No recent analysis for this trace")
         result = record[1]
-        incidents = [item for item in await persist(request.state.workspace, []) if trace_id in item["traces"]]
+        try:
+            async with asyncio.timeout(INCIDENT_SECONDS):
+                incidents = await measured("incidents", trace_incidents, request.state.workspace, trace_id)
+        except (TimeoutError, HTTPException):
+            reason = "Related incident refresh is temporarily unavailable."
+            return {**result, "partial_reasons": sorted(set(result["partial_reasons"]) | {reason})}
         report = [
             {**section, "text": f"{len(incidents)} incident records include this trace."}
             if section["title"] == "Related incidents" else section
             for section in result["report"]
         ]
-        return {**result, "related_incidents": incidents, "report": report}
+        return {**result, "related_incidents": incidents, "report": report,
+                "partial_reasons": [reason for reason in result["partial_reasons"] if not reason.startswith("Related incident")]}
 
     @router.get("/incidents/{incident_id}")
     async def incident(incident_id: str, request: Request, response: Response):
         no_store(response)
-        items = await persist(request.state.workspace, [])
+        items = await persist(request.state.workspace, [], storage)
         item = next((i for i in items if i["id"] == incident_id), None)
         if not item:
             raise HTTPException(404, "Incident not found")
@@ -400,8 +516,7 @@ def create_router(authorize, query):
     @router.post("/incidents/{incident_id}/state")
     async def update(incident_id: str, value: IncidentState, request: Request, response: Response):
         no_store(response)
-        await initialize_storage()
-        async with accounts.database() as conn:
+        async with storage() as conn:
             updated = await conn.execute(
                 "UPDATE traceforge_intelligence_incidents SET state=%s WHERE workspace_id=%s AND incident_id=%s",
                 (value.state, request.state.workspace, incident_id),

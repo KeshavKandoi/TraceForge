@@ -555,7 +555,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
       anomaly={result ? (result.anomaly_score === null ? "Model score unavailable" : result.anomaly_score < 0 ? "Flagged by Isolation Forest" : "No model anomaly") : undefined}/>
     {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
     {enabled && <section className="panel">
-      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : "Analyze trace"}</button>
+      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : error || result?.partial_reasons?.length ? "Retry analysis" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
     <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} onDismiss={() => onSelect(undefined)} critical={result?.graph.critical_span_ids} utc={utc}/>

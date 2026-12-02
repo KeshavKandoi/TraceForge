@@ -76,9 +76,29 @@ the incident and model metadata tables using the existing account database role.
 
 ## Lifecycle and API
 
-The API limits active CPU investigations to two per process and one per
-workspace. A request waits up to 10 seconds. Timed-out CPU work retains its
-slot until it finishes. The model cache holds eight entries for five minutes.
+The API admits two analyses per process and one per workspace. Trace
+investigations allow up to six seconds to retrieve recorded spans and build
+their graph. After that, optional history and model work has up to three
+seconds, and incident lookup runs concurrently with a 1.5-second budget.
+The outer ten-second deadline remains in effect. Responses include
+`partial_reasons` when an optional stage cannot finish. A failed or missing
+graph returns an error. CPU workers retain their slots until they finish,
+including after a client or enrichment stage times out.
+
+Intelligence initializes its PostgreSQL tables lazily and once per API
+process. Failed initialization can retry. Read-only incident lookups skip
+the reconciliation lock. The API still opens short-lived PostgreSQL
+connections through the existing Neon configuration, so deployments keep
+their current connection settings. Reassess a bounded application pool if
+the connection-stage measurements dominate after deployment.
+
+Uvicorn logs `intelligence_stage` records with an opaque run ID, stage,
+outcome and elapsed milliseconds. Correlate trace retrieval, history
+retrieval, model fit and scoring, graph work, PostgreSQL checkout,
+initialization, and incident lookup by run ID. These records omit workspace
+and trace IDs, SQL, and credentials.
+
+The model cache holds eight entries for five minutes.
 A restart refits from ClickHouse on the next request using the deterministic
 training procedure. PostgreSQL keeps the latest training metadata and limited
 incident records. No pickle, joblib, or model files are deserialized.
