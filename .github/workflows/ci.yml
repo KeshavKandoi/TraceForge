@@ -33,7 +33,7 @@ jobs:
           TRACEFORGE_TEST_CLICKHOUSE: "1"
       - run: npm ci && npm run typecheck && npm run build
         working-directory: apps/web
-      - run: node --test tests/test_trace_timing.cjs
+      - run: node --test tests/test_trace_timing.cjs tests/test_live_refresh.cjs
       - name: Configure integration secrets
         run: |
           for key in TRACEFORGE_TOKEN CLICKHOUSE_PASSWORD CLICKHOUSE_READER_PASSWORD POSTGRES_PASSWORD; do
