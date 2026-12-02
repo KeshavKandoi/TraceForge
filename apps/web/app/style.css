@@ -271,3 +271,9 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .workspace-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .shell[data-collapsed="true"] .workspace-avatar { margin-inline: auto; }
 .account-profile dd + dt { margin-top: 12px; }
+
+.intelligence-metrics { margin-block: 16px; }
+.intelligence-list { display: grid; gap: 10px; padding-left: 24px; }
+.intelligence-list small { display: block; margin-top: 4px; }
+.intelligence-list button { overflow-wrap: anywhere; max-width: 100%; }
+.critical-span { background: #f3edff; border-inline-start: 3px solid #6848ce; }
