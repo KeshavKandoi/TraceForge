@@ -142,3 +142,6 @@ Intelligence analyzes a bounded sample of retained traces. Historical
 comparisons depend on enough comparable telemetry. Sampling Studio estimates
 potential retention from the supplied inputs and leaves policy changes to
 the operator.
+
+For local performance measurements, supply-chain findings, and commands to
+reproduce the disposable load tests, see the [hardening report](docs/hardening.md).
