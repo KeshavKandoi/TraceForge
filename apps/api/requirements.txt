@@ -7,3 +7,4 @@ opentelemetry-proto==1.34.1
 protobuf==5.29.6
 
 googleapis-common-protos==1.70.0
+scikit-learn==1.6.1

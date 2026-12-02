@@ -41,6 +41,7 @@ export async function GET(request: NextRequest, context: Context) {
       return Response.json({ writerUnavailable: false });
     }
   }
+  if (/^intelligence\/(overview|anomalies|models\/status|sampling\/recommendations|incidents(?:\/[0-9a-f]{24})?|traces\/[0-9a-f]{32}\/analysis)$/.test(endpoint)) return proxy(request, endpoint);
   if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
@@ -49,7 +50,9 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
-  if (!/^auth\/(signup|login|logout|password)$/.test(endpoint) || process.env.TRACEFORGE_MULTI_USER !== "1") {
+  const allowed = /^auth\/(signup|login|logout|password)$/.test(endpoint) ||
+    /^intelligence\/(traces\/[0-9a-f]{32}\/analyze|incidents\/[0-9a-f]{24}\/state)$/.test(endpoint);
+  if (!allowed || process.env.TRACEFORGE_MULTI_USER !== "1") {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
   const origin = request.headers.get("origin");
