@@ -125,8 +125,10 @@ export type SpanTiming = NonNullable<ReturnType<TraceTiming["timings"]["get"]>>;
 export function ms(ns: bigint | null) {
   if (ns === null) return "Unavailable";
   const absolute = ns < 0n ? -ns : ns;
-  const fraction = (absolute % 1000000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
-  return `${ns < 0n ? "−" : ""}${absolute / 1000000n}.${fraction} ms`;
+  if (absolute > 0n && absolute < 1000n) return durationLabel(ns);
+  const micros = (absolute + 500n) / 1000n;
+  const fraction = (micros % 1000n).toString().padStart(3, "0").replace(/0+$/, "");
+  return `${ns < 0n ? "−" : ""}${micros / 1000n}${fraction ? "." + fraction : ""} ms`;
 }
 
 export function absoluteTime(ns: bigint | null, utc: boolean) {

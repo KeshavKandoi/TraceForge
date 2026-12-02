@@ -62,6 +62,8 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
   const significant = result.significant_issue ?? ([...spans.values()].some(span => span.failed) ||
     (result.anomaly_score !== null && result.anomaly_score < 0));
   const candidates = significant ? result.graph.candidate_ranking : [];
+  const supported = candidates.filter(candidate => candidate.score > 0 && candidate.evidence.length > 0);
+  const unsupported = candidates.filter(candidate => candidate.score <= 0 || !candidate.evidence.length);
   return <section className="panel investigation-report">
     <h2>Trace investigation</h2>
     {!!result.partial_reasons?.length && <div role="status">
@@ -75,7 +77,7 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
       <div><small>Historical P95</small><strong>{result.baseline && result.baseline.samples >= 40 && result.baseline.p95 !== null ? `${result.baseline.p95.toFixed(2)} ms` : result.model?.state === "unavailable" ? "Unavailable" : "Insufficient history"}</strong></div>
       <div><small>Parallel parents</small><strong>{result.graph.parallel_parent_count}</strong></div>
     </div>
-    {candidates.map((candidate, position) => {
+    {supported.map((candidate, position) => {
       const timing = timings.get(candidate.span_id);
       return <article className="investigation-candidate" key={candidate.span_id}>
         <small>{position === 0 ? (candidate.category === "origin candidate" ? "Primary suspected origin" : "Primary timing contributor") : "Alternative candidate"}</small>
@@ -95,8 +97,12 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
         </details>
       </article>;
     })}
-    {significant && !candidates.length && <p>Evidence is insufficient to rank a contributor.</p>}
+    {significant && !supported.length && <p>Evidence is insufficient to rank a contributor.</p>}
     <details><summary>Diagnostic report and limitations</summary>
+      {!!unsupported.length && <ul>{unsupported.map(candidate => <li key={candidate.span_id}>
+        <button onClick={() => onSpan(candidate.span_id)}>{candidate.service} · {candidate.operation}</button>
+        <small> Insufficient ranking evidence</small>
+      </li>)}</ul>}
       <p>Ranking points are heuristic evidence. Timestamp and parent relationships do not prove blocking or causation.</p>
       {result.related_incidents.length > 0 && <p>Related incidents · {result.related_incidents.map(item => item.operation).join(", ")}</p>}
       {result.report.filter(item => significant || item.title !== "Primary suspected contributor").map(item =>

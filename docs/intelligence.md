@@ -100,7 +100,13 @@ retrieval, model fit and scoring, graph work, PostgreSQL checkout,
 initialization, and incident lookup by run ID. These records omit workspace
 and trace IDs, SQL, and credentials.
 
-The model cache holds eight entries for five minutes.
+The combined model and history cache holds eight entries for five minutes.
+Training for the same workspace, cutoff bucket, history window and feature
+set shares one task. A timed-out waiter leaves bounded training running,
+and a successful worker publishes its model for the next investigation.
+Historical comparisons use retrieved history while model fitting is pending.
+The cutoff is rounded down to the existing bucket, so the trace being
+evaluated stays outside the training window.
 A restart refits from ClickHouse on the next request using the deterministic
 training procedure. PostgreSQL keeps the latest training metadata and limited
 incident records. No pickle, joblib, or model files are deserialized.

@@ -268,3 +268,60 @@ def test_cold_history_completes_and_warm_history_is_reused(monkeypatch):
         assert calls == [intelligence.GRAPH_SPAN_QUERY, intelligence.FEATURE_QUERY, intelligence.GRAPH_SPAN_QUERY]
 
     asyncio.run(run())
+
+
+def test_completed_training_survives_waiter_timeout_with_baseline(monkeypatch):
+    import threading
+
+    release = threading.Event()
+    fits = []
+    queries = []
+    model = SimpleNamespace(decision_function=lambda values: [.25])
+
+    def delayed_fit(history, _features):
+        fits.append(len(history))
+        assert release.wait(3)
+        return model
+
+    monkeypatch.setattr(intelligence, "fit", delayed_fit)
+    monkeypatch.setattr(intelligence, "ENRICHMENT_SECONDS", .06)
+
+    @asynccontextmanager
+    async def database():
+        async def execute(*_args):
+            async def fetchall():
+                return []
+            return SimpleNamespace(fetchall=fetchall)
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(intelligence.accounts, "database", database)
+
+    async def query(_request, sql, **params):
+        if sql == intelligence.GRAPH_SPAN_QUERY:
+            return [span(failed=False)]
+        queries.append(params)
+        return [
+            dict(trace_id=f"{index + 2:032x}", start_ms=params["end"] - index - 1,
+                 service="test-service", operation="GET", duration_ms=23,
+                 spans=1, services=1, errors=0, external_ms=0, database_ms=0)
+            for index in range(45)
+        ]
+
+    async def run():
+        async with application(query) as client:
+            try:
+                for _ in range(2):
+                    first = (await client.post(PATH)).json()
+                    assert first["baseline"]["p95"] == 23
+                    assert first["anomaly_score"] is None
+                    assert "Model training reached its time limit." in first["partial_reasons"]
+                assert fits == [45] and len(queries) == 1
+            finally:
+                release.set()
+            for _ in range(2):
+                later = (await client.post(PATH)).json()
+                assert later["anomaly_score"] == .25 and not later["partial_reasons"]
+            assert fits == [45] and len(queries) == 1
+            assert queries[0]["end"] <= START // 1_000_000
+
+    asyncio.run(run())

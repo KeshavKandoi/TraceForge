@@ -32,7 +32,9 @@ test("nested union coverage, sequential gaps, parallel overlap and exact offsets
   assert.equal(trace.timings.get("root").after, 10000000n);
   assert.equal(trace.parallel, 1);
   assert.match(absoluteTime(trace.start, true), /\.123456789 UTC$/);
-  assert.equal(ms(1n), "0.000001 ms");
+  assert.equal(ms(1n), "1 ns");
+  assert.equal(ms(999999999n), "1000 ms");
+  assert.equal(ms(-1234567n), "−1.235 ms");
 });
 
 test("orphan spans, multiple roots, partial and out-of-envelope child timing", () => {

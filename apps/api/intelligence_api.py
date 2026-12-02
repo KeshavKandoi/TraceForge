@@ -174,7 +174,8 @@ def create_router(authorize, query):
     slots = asyncio.Semaphore(2)
     active = set()
     cpu_slots = asyncio.Semaphore(2)
-    training_keys = set()
+    training = {}
+    histories = OrderedDict()
     storage_lock = asyncio.Lock()
     storage_ready = False
 
@@ -190,16 +191,13 @@ def create_router(authorize, query):
             LOG.info("intelligence_stage run=%s stage=%s outcome=%s duration_ms=%.1f",
                      ANALYSIS_RUN.get(), stage, outcome, (time.monotonic() - started) * 1000)
 
-    async def cpu(operation, *args, key=None):
-        if cpu_slots.locked() or key in training_keys:
+    async def cpu(operation, *args):
+        if cpu_slots.locked():
             raise HTTPException(429, "Analysis CPU capacity is busy. Try again shortly")
         await cpu_slots.acquire()
-        if key is not None:
-            training_keys.add(key)
         task = asyncio.create_task(asyncio.to_thread(operation, *args))
 
         def release_cpu(finished):
-            training_keys.discard(key)
             cpu_slots.release()
             if not finished.cancelled():
                 finished.exception()
@@ -266,7 +264,14 @@ def create_router(authorize, query):
                            "start_ms": int(row["start_ms"]), **{key: float(row[key]) for key in FEATURES}})
         return output
 
-    async def trained(request, cutoff, days, stage=None):
+    def trim_model_cache():
+        while len(cache) + len(histories) > CACHE_LIMIT:
+            if histories and (not cache or next(iter(histories.values()))[0] <= next(iter(cache.values()))[0]):
+                histories.popitem(last=False)
+            else:
+                cache.popitem(last=False)
+
+    async def trained(request, cutoff, days, stage=None, on_history=None):
         workspace = request.state.workspace
         feature_names = tuple(name for name in FEATURES if name in
                               os.getenv("TRACEFORGE_INTELLIGENCE_FEATURES", ",".join(FEATURES)).split(",")) or FEATURES
@@ -279,28 +284,65 @@ def create_router(authorize, query):
                  (time.monotonic() - lookup_started) * 1000)
         if item and time.monotonic() - item[0] < CACHE_SECONDS:
             cache.move_to_end(key)
+            if on_history:
+                on_history(item[1])
             return (*item[1:], False)
-        if key in training_keys:
-            raise HTTPException(429, "Model training for this historical window is still running")
+
         start = cutoff - days * 86400000
-        if stage:
-            stage("Historical query")
-        history = await measured("history_query", extract, request, start, cutoff, TRAIN_LIMIT)
+        saved = histories.get(key)
+        flight = training.get(key)
+        if flight is not None:
+            history, task = flight
+            LOG.info("intelligence_stage run=%s stage=model_cache outcome=join duration_ms=0",
+                     ANALYSIS_RUN.get())
+        else:
+            if stage:
+                stage("Historical query")
+            if saved and time.monotonic() - saved[0] < CACHE_SECONDS:
+                histories.move_to_end(key)
+                history = saved[1]
+            else:
+                history = await measured("history_query", extract, request, start, cutoff, TRAIN_LIMIT)
+                histories[key] = (time.monotonic(), history)
+                histories.move_to_end(key)
+                trim_model_cache()
+            task = None
+        if on_history:
+            on_history(history)
         if stage:
             stage("Model training")
-        model = await measured("model_fit", cpu, fit, history, feature_names, key=key)
-        status = {"state": "ready" if model is not None else "insufficient_data", "samples": len(history),
-                  "minimum_samples": MIN_SAMPLES, "additional_samples": max(0, MIN_SAMPLES-len(history)),
-                  "trained_at": utc_now() if model is not None else None, "version": "isolation-forest-1",
-                  "feature_schema": SCHEMA_VERSION, "features": feature_names, "history_start_ms": start,
-                  "history_end_ms": cutoff, "latest_sample_ms": history[-1]["start_ms"] if history else None,
-                  "retraining": "On demand after cache expiry or a different analysis window"}
-        cache[key] = (time.monotonic(), history, model, status)
-        while len(cache) > CACHE_LIMIT:
-            cache.popitem(last=False)
-        if stage is None:
+
+        async def fit_and_cache():
+            model = await measured("model_fit", cpu, fit, history, feature_names)
+            status = {"state": "ready" if model is not None else "insufficient_data", "samples": len(history),
+                      "minimum_samples": MIN_SAMPLES, "additional_samples": max(0, MIN_SAMPLES-len(history)),
+                      "trained_at": utc_now() if model is not None else None, "version": "isolation-forest-1",
+                      "feature_schema": SCHEMA_VERSION, "features": feature_names, "history_start_ms": start,
+                      "history_end_ms": cutoff, "latest_sample_ms": history[-1]["start_ms"] if history else None,
+                      "retraining": "On demand after cache expiry or a different analysis window"}
+            cache[key] = (time.monotonic(), history, model, status)
+            cache.move_to_end(key)
+            histories.pop(key, None)
+            trim_model_cache()
+            return history, model, status
+
+        fresh = task is None
+        if fresh:
+            if len(training) >= 2 or cpu_slots.locked():
+                raise HTTPException(429, "Analysis CPU capacity is busy. Try again shortly")
+            task = asyncio.create_task(fit_and_cache())
+            training[key] = (history, task)
+
+            def finish(completed):
+                training.pop(key, None)
+                if not completed.cancelled():
+                    completed.exception()
+
+            task.add_done_callback(finish)
+        history, model, status = await asyncio.shield(task)
+        if fresh and stage is None:
             await store_model(workspace, status)
-        return history, model, status, True
+        return history, model, status, fresh
 
     async def store_model(workspace, status):
         try:
@@ -443,13 +485,17 @@ def create_router(authorize, query):
                     nonlocal stage
                     stage = value
 
+                def use_history(history):
+                    nonlocal historical, status
+                    root_key = (safe_label(root["service"], 128), safe_label(root["operation"], 256))
+                    historical = baseline([row["duration_ms"] for row in history
+                                           if (row["service"], row["operation"]) == root_key])
+                    status = {"state": "training", "samples": len(history)}
+
                 try:
                     # Reserve time for optional model metadata and the response.
                     async with asyncio.timeout_at(min(deadline - 1, asyncio.get_running_loop().time() + ENRICHMENT_SECONDS)):
-                        history, model, status, fresh = await trained(request, span_start, 7, update_stage)
-                        root_key = (safe_label(root["service"], 128), safe_label(root["operation"], 256))
-                        historical = baseline([row["duration_ms"] for row in history
-                                               if (row["service"], row["operation"]) == root_key])
+                        _, model, status, fresh = await trained(request, span_start, 7, update_stage, use_history)
                         if model is not None:
                             stage = "Model scoring"
                             if len(rows) <= MAX_SPANS and max(int(row["end_ns"]) for row in rows) // 1000000 + 1 - span_start <= 86400000:
@@ -484,7 +530,7 @@ def create_router(authorize, query):
             await asyncio.gather(enrich_model(), enrich_incidents())
             if fresh:
                 await store_model(workspace, status)
-            candidates = graph["candidate_ranking"]
+            candidates = [item for item in graph["candidate_ranking"] if item["score"] > 0 and item["evidence"]]
             root_duration = (int(root["end_ns"]) - int(root["start_ns"])) / 1e6
             significant_issue = any(row["failed"] for row in rows) or (score is not None and score < 0) or (
                 historical["samples"] >= MIN_SAMPLES and root_duration >
