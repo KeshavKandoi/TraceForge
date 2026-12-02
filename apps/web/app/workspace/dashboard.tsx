@@ -1,7 +1,6 @@
 "use client";
 
 import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
-import ThemeToggle from "../theme-toggle";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import SettingsForm from "./settings-form";
@@ -218,7 +217,6 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     <main>
       <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
         aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}><PanelLeft size={17}/></button><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
-        <ThemeToggle/>
         <button onClick={() => setPalette(!palette)}><Search size={15}/> Search <kbd>⌘ K</kbd></button>
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
       </header>

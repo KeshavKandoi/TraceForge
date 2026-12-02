@@ -323,7 +323,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 
 /* Workspace layout, colors, and dense data views */
 .shell {
-  --bg: #f8f8fa;
+  --bg: #fff;
   --line: #e4e4eb;
   --text: #17171d;
   --muted: #575765;
@@ -335,22 +335,6 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
   --warning: #8a570e;
   font-variant-numeric: tabular-nums;
 }
-[data-theme="dark"] .shell, [data-theme="dark"] .account-page.account-split {
-  color-scheme: dark;
-  --bg: #16161b;
-  --surface: #1d1d24;
-  --line: #363640;
-  --text: #f2f1f8;
-  --muted: #bcbcc8;
-  --accent: #bdaafb;
-  --accent-hover: #a995ec;
-  --tint: #2e2840;
-  --code-surface: #24242e;
-  --error: #ff9aab;
-  --success: #82d5ad;
-  --warning: #ebc176;
-}
-[data-theme="dark"] .account-page.account-split { background: var(--bg); color: var(--text); }
 .shell > main, .intelligence-grid > * { min-width: 0; }
 .shell .content { max-width: none; margin: 0; padding: clamp(14px, 2vw, 30px); }
 .shell .title { margin-bottom: 16px; padding-bottom: 14px; }
@@ -358,7 +342,6 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .shell h2 { font-weight: 620; }
 .shell .panel { border-radius: 8px; padding: clamp(12px, 1.45vw, 20px); }
 .shell .accent { background: var(--accent); box-shadow: none; }
-[data-theme="dark"] .shell .accent { color: #17131e; }
 .shell .table tbody tr:hover { background: var(--code-surface); }
 .shell .table th, .shell .table td { padding: 9px 11px; }
 .trace-results td:first-child button { font-weight: 620; max-width: 42ch; overflow-wrap: anywhere; }
