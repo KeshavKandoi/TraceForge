@@ -232,7 +232,6 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
   const needsAccount = accountMode && !signedIn;
   const workspaceLabel = signedIn ? "Dashboard" : "Open workspace";
   const primaryHref = needsAccount ? "/signup" : "/workspace";
-  const primaryLabel = needsAccount ? "Create an account" : workspaceLabel;
   const [activeTabId, setActiveTabId] = useState(runtimeTabs[0].id);
   const activeTab = runtimeTabs.find((t) => t.id === activeTabId) ?? runtimeTabs[0];
 
