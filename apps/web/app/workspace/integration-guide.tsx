@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, ArrowRight, Code2, Copy, Eye, EyeOff, Terminal } from "lucide-react";
+import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import { useEffect, useState } from "react";
 
 export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore }: {
@@ -17,26 +18,30 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [loading, setLoading] = useState(false);
   const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
 
-  async function refreshDelivery(signal?: AbortSignal) {
+  const [deliveryRevision, setDeliveryRevision] = useState(0);
+
+  async function refreshDelivery(signal: AbortSignal) {
     const [deliveryResult, healthResult] = await Promise.allSettled([
       fetch("/api/integrations/status", {
         headers: token ? { authorization: `Bearer ${token}` } : undefined,
         cache: "no-store", signal,
-      }).then(response => response.ok ? response.json() : null),
+      }).then(response => {
+        if (!response.ok) throw new RefreshError(response, "Delivery status unavailable");
+        return response.json();
+      }),
       fetch("/api/ingestion/status", { cache: "no-store", signal })
         .then(response => response.ok ? response.json() : null),
     ]);
     if (signal?.aborted) return;
     setDelivery(deliveryResult.status === "fulfilled" ? deliveryResult.value : null);
+    if (deliveryResult.status === "rejected") throw deliveryResult.reason;
     setStorageError(healthResult.status === "fulfilled" && healthResult.value?.writerUnavailable === true);
   }
 
   useEffect(() => {
     if (!authenticated) return;
-    const controller = new AbortController();
-    void refreshDelivery(controller.signal);
-    return () => controller.abort();
-  }, [authenticated, token]);
+    return liveRefresh(refreshIntervals.Integrations, refreshDelivery);
+  }, [authenticated, token, deliveryRevision]);
 
   const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
   const preload = "--require=@traceforge-cloud/node";
@@ -113,7 +118,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       </div>
       {authenticated && <div className="integration-delivery">
         <span className={connected && !storageError ? "integration-indicator connected" : "integration-indicator"} role="status">{deliveryLabel}</span>
-        <button type="button" onClick={() => void refreshDelivery()}>Refresh</button>
+        <button type="button" onClick={() => setDeliveryRevision(value => value + 1)}>Refresh</button>
         {delivery?.latest_span_start_ms && <small>
           Latest span started {new Date(Number(delivery.latest_span_start_ms)).toLocaleString()}
         </small>}

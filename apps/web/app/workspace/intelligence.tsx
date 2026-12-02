@@ -27,6 +27,7 @@ type Overview = {
 export type Investigation = {
   anomaly_score: number | null;
   significant_issue?: boolean;
+  historical_incomplete?: boolean;
   partial_reasons?: string[];
   model?: {state?: string};
   baseline?: {samples: number; p95: number | null};
@@ -68,10 +69,10 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
       <ul>{result.partial_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
     {result.model?.state === "insufficient_data" && <p>There are too few historical samples for a model score. Recorded span findings are available below.</p>}
-    {!significant && <p className="timing-badge">No significant issue detected</p>}
+    {!significant && <p className="timing-badge">{result.historical_incomplete ? "No recorded failure detected. Historical anomaly assessment is incomplete." : "No significant issue detected"}</p>}
     <div className="investigation-metrics">
       <div><small>Isolation Forest score</small><strong>{result.anomaly_score?.toFixed(3) ?? "Unavailable"}</strong></div>
-      <div><small>Historical P95</small><strong>{result.baseline && result.baseline.samples >= 40 && result.baseline.p95 !== null ? `${result.baseline.p95.toFixed(2)} ms` : "Insufficient history"}</strong></div>
+      <div><small>Historical P95</small><strong>{result.baseline && result.baseline.samples >= 40 && result.baseline.p95 !== null ? `${result.baseline.p95.toFixed(2)} ms` : result.model?.state === "unavailable" ? "Unavailable" : "Insufficient history"}</strong></div>
       <div><small>Parallel parents</small><strong>{result.graph.parallel_parent_count}</strong></div>
     </div>
     {candidates.map((candidate, position) => {
