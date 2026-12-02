@@ -83,3 +83,24 @@ def test_regressions_require_three_consecutive_buckets():
     assert not evaluate_window(history, events[:5], None)[1]
     regressions = evaluate_window(history, events, None)[1]
     assert {signal["metric"] for signal in regressions} == {"duration_ms", "database_ms", "error_rate"}
+
+
+def test_sustained_latency_needs_three_consecutive_elevated_buckets():
+    history = [feature(i) for i in range(60)]
+
+    def window(elevated):
+        return [
+            feature(bucket * 300 + offset, 90 if bucket in elevated else 20)
+            for bucket in range(10, 14)
+            for offset in range(3)
+        ]
+
+    for elevated in ({10}, {10, 11, 13}):
+        findings, regressions, _ = evaluate_window(history, window(elevated), None)
+        assert findings and not regressions
+    _, regressions, profiles = evaluate_window(history, window({10, 11, 12}), None)
+    assert profiles[("api", "GET")]["samples"] == 60
+    assert next(item for item in regressions if item["metric"] == "duration_ms") == {
+        "service": "api", "operation": "GET", "metric": "duration_ms",
+        "historical_reference": 20, "elevated_buckets": 3,
+    }

@@ -132,6 +132,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 analysis = api.post(investigation)
                 assert analysis.status_code == 200, analysis.text
                 assert analysis.json()["model"]["state"] == "insufficient_data"
+                cached_analysis = investigation.removesuffix("/analyze") + "/analysis"
+                assert api.get(cached_analysis).json()["trace_id"] == analysis.json()["trace_id"]
                 intelligence = api.get("/api/v1/intelligence/overview")
                 assert intelligence.status_code == 200, intelligence.text
                 assert intelligence.json()["summary"]["retained_traces"] == 2
@@ -139,6 +141,7 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 api.cookies.clear()
                 assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
                 assert api.post(investigation).status_code == 404
+                assert api.get(cached_analysis).status_code == 404
                 assert api.get("/api/v1/intelligence/overview").json()["summary"]["retained_traces"] == 0
                 assert api.get("/api/v1/traces").json()["items"] == []
                 assert api.get("/api/v1/overview").json()["trend"] == []

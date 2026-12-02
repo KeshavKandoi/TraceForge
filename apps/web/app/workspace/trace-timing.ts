@@ -138,3 +138,30 @@ export function absoluteTime(ns: bigint | null, utc: boolean) {
   if (utc) return `${date.toISOString().slice(0, 19).replace("T", " ")}.${exact} UTC`;
   return `${date.toLocaleString(undefined, {year:"numeric", month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"})}.${exact} local`;
 }
+
+export function durationLabel(ns: bigint | null) {
+  if (ns === null) return "Unavailable";
+  const magnitude = ns < 0n ? -ns : ns;
+  if (magnitude < 1000n) return `${ns} ns`;
+  const [divisor, unit] = magnitude >= 1000000000n ? [1e9, "s"] :
+    magnitude >= 1000000n ? [1e6, "ms"] : [1000, "µs"];
+  return `${Number((Number(ns) / divisor).toFixed(3))} ${unit}`;
+}
+
+export function timelineTicks(duration: bigint | null, width: number) {
+  if (!duration || duration < 1n) return [0n];
+  const target = Number(duration) / Math.max(1, Math.floor(width / 96));
+  const scale = 10 ** Math.floor(Math.log10(Math.max(1, target)));
+  const step = BigInt(Math.round(([1, 2, 5, 10].find(value => value * scale >= target) ?? 10) * scale));
+  const ticks = [];
+  for (let offset = 0n; offset <= duration; offset += step) ticks.push(offset);
+  return ticks;
+}
+
+export function compactTimestamp(ns: bigint, utc: boolean) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short",
+    ...(utc && {timeZone:"UTC"}),
+  }).format(new Date(Number(ns / 1000000n)));
+}

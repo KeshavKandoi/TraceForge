@@ -60,3 +60,13 @@ test("large and cyclic traces traverse without losing rows or exhausting the sta
   assert.equal(trace.disconnected, 2);
   assert.equal(trace.duration, 1000000n);
 });
+
+test("compact numbers preserve small nonzero spans and ruler ticks are bounded", () => {
+  const { durationLabel, timelineTicks, compactTimestamp } = timingModule.exports;
+  assert.equal(durationLabel(1n), "1 ns");
+  assert.equal(durationLabel(612708n), "612.708 µs");
+  assert.equal(durationLabel(1506014417n), "1.506 s");
+  assert.deepEqual(timelineTicks(0n, 430), [0n]);
+  assert.deepEqual(timelineTicks(1506014417n, 600), [0n, 500000000n, 1000000000n, 1500000000n]);
+  assert.match(compactTimestamp(epoch, true), /\.123.*UTC/);
+});

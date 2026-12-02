@@ -1,10 +1,18 @@
 "use client";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { absoluteTime, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
+import { absoluteTime, compactTimestamp, durationLabel, timelineTicks, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
 
 const tabs = ["Overview", "Timing", "Attributes", "Relationships", "Errors", "Events"] as const;
 const colors = ["#6848ce", "#157e80", "#2f69b4", "#946323", "#527746", "#a74483"];
+
+function Stamp({value, utc}: {value: bigint | null; utc: boolean}) {
+  return value === null ? "Unavailable" : <time title={absoluteTime(value, utc)}>{compactTimestamp(value, utc)}</time>;
+}
+
+function Duration({value}: {value: bigint | null}) {
+  return <span title={ms(value)}>{durationLabel(value)}</span>;
+}
 
 function Facts({ items }: { items: [string, ReactNode][] }) {
   return <dl className="timing-facts">{items.map(([name, value]) =>
@@ -45,20 +53,23 @@ export function TraceSummary({ detail, timing, utc, setUtc, onBack, anomaly }: {
     <h2>{root?.operation ?? "Trace details"}</h2>
     <Facts items={[
       ["Root service", root?.service ?? "Unavailable"],
-      ["Observed envelope", ms(timing.duration)],
-      ["Root request", timing.roots.length === 1 ? ms(rootDuration ?? null) : "Unavailable"],
+      ["Observed duration", <Duration value={timing.duration}/>],
+      ...(rootDuration != null && rootDuration !== timing.duration && timing.roots.length === 1 ? [["Root request", <Duration value={rootDuration}/>] as [string, ReactNode]] : []),
       ["Spans · services", `${detail.spans.length} · ${new Set(detail.spans.map(span => span.service)).size}`],
       ["Status", failures ? `${failures} failed spans` : "No error recorded"],
-      ["Anomaly", anomaly ?? "Analysis unavailable"],
-      ["Recorded start", absoluteTime(timing.start, utc)],
-      ["Recorded end", absoluteTime(timing.end, utc)],
+
+      ["Recorded start", <Stamp value={timing.start} utc={utc}/>],
+      ["Recorded end", <Stamp value={timing.end} utc={utc}/>],
     ]}/>
-    <p className="timing-note">{limitations.length ? limitations.join(" · ") : "No missing parents detected in the recorded spans."}</p>
+    {limitations.length > 0 && <p className="timing-warning">{limitations.join(" · ")}</p>}
+    <details><summary>Technical details</summary><p>{anomaly ?? "Analysis unavailable"}</p>
+      <p>{absoluteTime(timing.start, utc)} → {absoluteTime(timing.end, utc)}</p>
+    </details>
   </section>;
 }
 
-function SpanInspector({ entry, timing, traceId, utc, onSelect }: {
-  entry: SpanTiming; timing: TraceTiming; traceId: string; utc: boolean; onSelect: (span: Span) => void;
+function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
+  entry: SpanTiming; timing: TraceTiming; traceId: string; utc: boolean; onSelect: (span: Span) => void; onDismiss: () => void;
 }) {
   const [tab, setTab] = useState<typeof tabs[number]>("Timing");
   const { span } = entry;
@@ -76,7 +87,7 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect }: {
     ? `${(Number(entry.inclusive * 10000n / timing.duration) / 100).toFixed(2)}%` : "Unavailable";
 
   return <aside className="panel timing-inspector" aria-label="Span inspector">
-    <h2>{span.operation}</h2><p>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}</p>
+    <div className="controls inspector-heading"><h2>{span.operation}</h2><button onClick={onDismiss}>Close inspector</button></div><p>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}</p>
     <div className="controls timing-tabs" aria-label="Inspector sections">
       {tabs.map(item => <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
     </div>
@@ -87,15 +98,21 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect }: {
     </>}
     {tab === "Timing" && <>
       <Facts items={[
-        ["Absolute start", absoluteTime(entry.range?.start ?? null, utc)],
-        ["Absolute end", absoluteTime(entry.range?.end ?? null, utc)],
+        ["Absolute start", <Stamp value={entry.range?.start ?? null} utc={utc}/>],
+        ["Absolute end", <Stamp value={entry.range?.end ?? null} utc={utc}/>],
         ["Start offset", ms(entry.startOffset)], ["End offset", ms(entry.endOffset)],
         ["Inclusive", ms(entry.inclusive)], ["Exclusive", ms(entry.exclusive)],
-        ["Recorded child coverage", ms(entry.coverage)], ["Parent-to-child start delay", ms(entry.parentDelay)],
-        ["Before first recorded child", ms(entry.before)], ["After last recorded child", ms(entry.after)],
-        ["Gap since earlier sibling", ms(entry.gap)], ["Overlap with earlier sibling", ms(entry.overlap)],
+        ["Recorded child coverage", ms(entry.coverage)],
+        ...(entry.parentDelay !== null ? [["Parent-to-child start delay", ms(entry.parentDelay)] as [string, ReactNode]] : []),
+
+
         ["Share of trace envelope", share],
       ]}/>
+      <details><summary>Exact timestamps and timing relationships</summary>
+        {entry.range && <div className="controls"><Copy label="start timestamp" value={absoluteTime(entry.range.start, utc)}/><Copy label="end timestamp" value={absoluteTime(entry.range.end, utc)}/></div>}
+        <Facts items={([["Before first child", entry.before], ["After last child", entry.after], ["Sibling gap", entry.gap], ["Sibling overlap", entry.overlap]] as const)
+          .flatMap(([label, value]) => value === null ? [] : [[label, ms(value)] as [string, ReactNode]])}/>
+      </details>
       {parent?.kind?.toLowerCase() === "client" && span.kind?.toLowerCase() === "server" &&
         <p>Recorded client-to-server start difference · {ms(entry.parentDelay)}. Clock skew can affect this comparison.</p>}
       {entry.sibling && <p>Earlier sibling with latest end time · {entry.sibling.operation}</p>}
@@ -122,8 +139,44 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect }: {
   </aside>;
 }
 
-export default function SpanTimeline({ timing, traceId, selected, onSelect, critical, utc }: {
-  timing: TraceTiming; traceId: string; selected?: Span; onSelect: (span: Span) => void; critical?: string[]; utc: boolean;
+function ExecutionBreakdown({timing, onSelect}: {timing: TraceTiming; onSelect: (span: Span) => void}) {
+  const [groupByService, setGroupByService] = useState(true);
+  const groups = new Map<string, {inclusive: bigint; exclusive: bigint; span?: Span}>();
+  for (const entry of timing.timings.values()) {
+    if (entry.exclusive === null || entry.inclusive === null) continue;
+    const key = groupByService ? entry.span.service : JSON.stringify([entry.span.service, entry.span.operation]);
+    const group = groups.get(key) ?? {inclusive: 0n, exclusive: 0n, span: entry.span};
+    group.inclusive += entry.inclusive;
+    group.exclusive += entry.exclusive;
+    groups.set(key, group);
+  }
+  const entries = [...groups.values()].sort((a, b) => a.exclusive === b.exclusive ? 0 : a.exclusive > b.exclusive ? -1 : 1);
+  const total = entries.reduce((sum, entry) => sum + entry.exclusive, 0n);
+  return <details className="panel breakdown-panel">
+    <summary>Execution breakdown</summary>
+    <p>Exclusive time summed across recorded spans measures cumulative work. Concurrent branches can contribute at the same time. Observed elapsed time was <Duration value={timing.duration}/>.</p>
+    <div className="controls">
+      <button aria-pressed={groupByService} onClick={() => setGroupByService(true)}>By service</button>
+      <button aria-pressed={!groupByService} onClick={() => setGroupByService(false)}>By operation</button>
+    </div>
+    <div className="table"><table>
+      <thead><tr><th>{groupByService ? "Service" : "Operation"}</th><th>Inclusive sum</th><th>Exclusive sum</th><th>Share of exclusive work</th></tr></thead>
+      <tbody>{entries.map(({span, inclusive, exclusive}, index) => {
+        if (!span) return null;
+        const share = total > 0n ? Number(exclusive * 1000n / total) / 10 : 0;
+        const name = groupByService ? span.service : `${span.service} · ${span.operation}`;
+        return <tr key={name}><td>{groupByService ? name : <button onClick={() => onSelect(span)}>{name}</button>}
+          {index === 0 && exclusive > 0n && <small>Largest contributor</small>}</td>
+          <td><Duration value={inclusive}/></td><td><Duration value={exclusive}/></td>
+          <td><meter min={0} max={100} value={share} aria-label={`${name} share`}/> {share.toFixed(1)}%</td></tr>;
+      })}</tbody>
+    </table></div>
+    {!entries.length && <p>No valid timing intervals were recorded.</p>}
+  </details>;
+}
+
+export default function SpanTimeline({ timing, traceId, selected, onSelect, onDismiss, critical, utc }: {
+  timing: TraceTiming; traceId: string; selected?: Span; onSelect: (span: Span) => void; onDismiss: () => void; critical?: string[]; utc: boolean;
 }) {
   const [view, setView] = useState<"waterfall" | "table">("waterfall");
   const [zoom, setZoom] = useState(1);
@@ -134,6 +187,10 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
   const [relationships, setRelationships] = useState(false);
   const [sort, setSort] = useState({column: 3, descending: false});
   const viewport = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  const [extra, setExtra] = useState(false);
+  const timelineWidth = 430 * zoom;
+  const matches = (span: Span) => `${span.operation} ${span.service} ${span.span_id}`.toLowerCase().includes(search.trim().toLowerCase());
   const services = useMemo(() => [...new Set([...timing.byId.values()].map(span => span.service))], [timing]);
   const palette = new Map(services.map((name, i) => [name, colors[i % colors.length]]));
   const marked = new Set(critical);
@@ -148,7 +205,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
   const rows = timing.hierarchy.filter(row => {
     const concealed = !!row.parent && ((closed.has(row.parent) && !opened.has(row.parent)) || hidden.has(row.parent));
     if (concealed) hidden.add(row.id);
-    return !concealed;
+    return search.trim() ? matches(timing.byId.get(row.id)!) : !concealed;
   });
   const columns = ["Service", "Operation", "Kind", "Absolute start", "Absolute end", "Start offset", "End offset", "Inclusive", "Exclusive", "Status", ...(relationships ? ["Parent delay", "Sibling gap", "Sibling overlap"] : [])];
   const raw = (e: SpanTiming) => [e.span.service, e.span.operation, e.span.kind ?? "", e.range?.start, e.range?.end, e.startOffset, e.endOffset, e.inclusive, e.exclusive, e.span.failed ? "Failed" : "No error recorded", e.parentDelay, e.gap, e.overlap];
@@ -164,7 +221,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
   const picked = selected && timing.timings.get(selected.span_id);
 
   return <div className="timing-layout">
-    <section className="panel timeline-panel">
+    <section className={`panel timeline-panel${full ? " expanded-timeline" : ""}`} onKeyDown={event => { if (event.key === "Escape") setFull(false); }}>
       <div className="controls timeline-controls">
         <h2>Recorded execution</h2>
         <button aria-pressed={view === "waterfall"} onClick={() => setView("waterfall")}>Waterfall</button>
@@ -176,14 +233,20 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
           <button disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value / 2))}>Zoom out</button>
           <button disabled={zoom >= 16} onClick={() => setZoom(value => Math.min(16, value * 2))}>Zoom in</button>
           <button onClick={() => {setZoom(1); viewport.current?.scrollTo({left:0, top:0});}}>Fit to trace</button>
+          <button onClick={() => { setClosed(new Set()); setSearch(""); }}>Expand all</button>
+          <button onClick={() => { onDismiss(); setSearch(""); setClosed(new Set(timing.timings.keys())); }}>Collapse all</button>
+          <button aria-pressed={extra} onClick={() => setExtra(value => !value)}>Timing columns</button>
+          <button aria-pressed={full} onClick={() => setFull(value => !value)}>{full ? "Exit fullscreen" : "Fullscreen"}</button>
+          <input aria-label="Find spans in waterfall" placeholder="Find spans" value={search} onChange={event => setSearch(event.target.value)}/>
           <span aria-live="polite">{zoom}×</span>
         </div>
-        <div className="timing-scroll" ref={viewport} tabIndex={0} aria-label="Scrollable span timeline">
-          <div style={{ minWidth: `${780 + (zoom - 1) * 430}px` }}>
+        <ul className="timeline-legend" aria-label="Service colors">{services.map(name => <li key={name}><i style={{background:palette.get(name)}}/>{name}</li>)}</ul>
+        <div className={`timing-scroll${extra ? " with-offsets" : ""}`} ref={viewport} tabIndex={0} aria-label="Scrollable span timeline">
+          <div style={{ minWidth: `${420 + timelineWidth + (extra ? 110 : 0)}px` }}>
             <div className="timing-row timing-ruler">
-              <strong>Operation</strong><strong>Start → end</strong><strong>Inclusive / exclusive</strong>
-              <div className="ruler">{[0n, 1n, 2n, 3n, 4n].map(step =>
-                <small key={String(step)}>{ms(timing.duration === null ? null : timing.duration * step / 4n)}</small>)}</div>
+              <strong className="timing-operation">Operation</strong><strong>Duration</strong>{extra && <strong>Start / end</strong>}
+              <div className="ruler">{timelineTicks(timing.duration, timelineWidth).map(step =>
+                <small key={String(step)} style={{left:`${percent(step)}%`}}>{step === 0n ? "0 ms" : durationLabel(step)}</small>)}</div>
             </div>
             {rows.map(({id, depth}, index) => {
               const entry = timing.timings.get(id)!;
@@ -212,8 +275,8 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
                     <small>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}{span.failed ? " · Failed" : " · No error"}</small>
                   </button>
                 </div>
-                <div className="timing-numbers">{ms(entry.startOffset)}<br/>{ms(entry.endOffset)}</div>
-                <div className="timing-numbers">{ms(entry.inclusive)}<br/>{ms(entry.exclusive)}</div>
+                <div className="timing-numbers"><Duration value={entry.inclusive}/>{extra && <small>Exclusive <Duration value={entry.exclusive}/></small>}</div>
+                {extra && <div className="timing-numbers"><Duration value={entry.startOffset}/><br/><Duration value={entry.endOffset}/></div>}
                 <div className="timing-track" title={`${span.operation} · ${ms(entry.inclusive)} inclusive · ${ms(entry.exclusive)} exclusive`}>
                   {entry.range && (width > 0 ?
                     <div className={`timing-bar${span.failed ? " timing-failed" : ""}`}
@@ -254,6 +317,17 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, crit
         {!filtered.length && <p>No spans match the filters.</p>}
       </>}
     </section>
-    {picked && <SpanInspector key={picked.span.span_id} entry={picked} timing={timing} traceId={traceId} utc={utc} onSelect={onSelect}/>}
+    {timing.parallel > 0 && <details className="panel breakdown-panel">
+      <summary>Parallel execution · {timing.parallel} {timing.parallel === 1 ? "parent" : "parents"}</summary>
+      <p>Recorded sibling intervals overlap in the same trace envelope. These intervals show concurrency. Blocking and network latency require additional evidence.</p>
+      <div className="table"><table><thead><tr><th>Parent</th><th>Branch</th><th>Start</th><th>End</th><th>Overlap with earlier sibling</th></tr></thead>
+      <tbody>{[...timing.timings.values()].filter(entry => entry.parallel).flatMap(parent => parent.children.map(span => {
+        const branch = timing.timings.get(span.span_id)!;
+        return <tr key={span.span_id}><td>{parent.span.operation}</td><td><button onClick={() => onSelect(span)}>{span.service} · {span.operation}</button></td>
+          <td><Duration value={branch.startOffset}/></td><td><Duration value={branch.endOffset}/></td><td><Duration value={branch.overlap}/></td></tr>;
+      }))}</tbody></table></div>
+    </details>}
+    {picked && <SpanInspector onDismiss={onDismiss} key={picked.span.span_id} entry={picked} timing={timing} traceId={traceId} utc={utc} onSelect={onSelect}/>}
+    <ExecutionBreakdown timing={timing} onSelect={onSelect}/>
   </div>;
 }
