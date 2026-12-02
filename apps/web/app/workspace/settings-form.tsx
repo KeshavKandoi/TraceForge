@@ -1,17 +1,18 @@
 "use client";
 
-import { LogOut } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import PasswordInput from "../password-input";
 
-export default function SettingsForm({ email, username, signingOut, onSignOut }: { email: string; username: string | null; signingOut: boolean; onSignOut: () => void }) {
+export default function SettingsForm({ email, username }: { email: string; username: string | null }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     setMessage("");
@@ -29,6 +30,7 @@ export default function SettingsForm({ email, username, signingOut, onSignOut }:
       });
       if (response.ok) {
         form.reset();
+        setEditing(false);
         setMessage("Password updated. Other sessions have been signed out.");
         return;
       }
@@ -41,10 +43,16 @@ export default function SettingsForm({ email, username, signingOut, onSignOut }:
     }
   }
 
-  return <>
-    <section className="panel account-profile"><h2>Account</h2><dl><dt>Username</dt><dd>{username ?? "Not set"}</dd><dt>Email</dt><dd>{email}</dd></dl></section>
-    <form className="panel login" onSubmit={changePassword}>
-      <h2>Change password</h2>
+  return <div className="account-settings">
+    <section className="settings-section"><h2>Account</h2><dl>
+      <dt>Email</dt><dd>{email}</dd>{username && <><dt>Username</dt><dd>{username}</dd></>}
+    </dl></section>
+    <section className="settings-section">
+      <h2>Security</h2>
+      <p>Change the password you use to log in. Other sessions will be signed out.</p>
+      {message && <p role="status">{message}</p>}
+      {!editing ? <button onClick={() => { setEditing(true); setMessage(""); }}>Change password</button> :
+      <form className="login" onSubmit={changePassword}>
       <label htmlFor="current-password">Current password</label>
       <PasswordInput id="current-password" name="current_password" autoComplete="current-password" maxLength={128} required />
       <label htmlFor="new-password">New password</label>
@@ -53,12 +61,11 @@ export default function SettingsForm({ email, username, signingOut, onSignOut }:
       <PasswordInput id="confirm-password" name="confirm_password" autoComplete="new-password" minLength={12} maxLength={128} required />
       <small>Use at least 12 characters.</small>
       {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
-      <button className="accent" disabled={busy}>Change password</button>
-    </form>
-    <section className="panel">
-      <h2>Session</h2>
-      <button type="button" disabled={signingOut} onClick={onSignOut}><LogOut size={16} aria-hidden="true"/> Sign out</button>
+      <div className="controls">
+        <button type="button" disabled={busy} onClick={() => { setEditing(false); setError(""); }}>Cancel</button>
+        <button className="accent" disabled={busy}>{busy ? "Saving…" : "Save password"}</button>
+      </div>
+      </form>}
     </section>
-  </>;
+  </div>;
 }
