@@ -234,6 +234,20 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 assert api.get("/api/v1/auth/session").status_code == 401
                 assert api.get("/api/v1/traces").status_code == 401
                 assert api.get(cached_analysis).status_code == 401
+                assert api.post("/api/v1/auth/login", json=alice).status_code == 200
+                with httpx.Client(base_url=origin, verify=ssl.create_default_context(cafile=str(cert))) as earlier:
+                    earlier.cookies.update(api.cookies)
+                    assert earlier.get("/api/v1/auth/session").status_code == 200
+                    new_password = "fixture-new-account-secret"
+                    assert api.post("/api/v1/auth/password", json={
+                        "current_password": alice["password"], "new_password": new_password,
+                    }).status_code == 200
+                    assert api.get("/api/v1/auth/session").status_code == 200
+                    assert earlier.get("/api/v1/auth/session").status_code == 401
+                    assert earlier.post("/api/v1/auth/login", json=alice).status_code == 401
+                    assert earlier.post("/api/v1/auth/login", json={
+                        **alice, "password": new_password,
+                    }).status_code == 200
         finally:
             server.should_exit = True
             thread.join(timeout=5)

@@ -19,7 +19,7 @@ def span(index=0, failed=True):
         "start_ns": str(START + index), "end_ns": str(START + 1000000),
         "service": "test-service", "operation": "GET", "failed": failed, "kind": "Server",
         "exception_observed": failed, "http_status_class": 5 if failed else 2,
-        "link_traces": [], "link_spans": [], "database_span": False,
+        "link_traces": [], "link_spans": [], "database_span": False, "http_client": False,
     }
 
 
@@ -38,7 +38,7 @@ PATH = f"/api/v1/intelligence/traces/{TRACE}/analyze"
 
 
 def test_slow_enrichments_return_recorded_graph_and_release_admission(monkeypatch, caplog):
-    monkeypatch.setattr(intelligence, "OPTIONAL_SECONDS", .06)
+    monkeypatch.setattr(intelligence, "ENRICHMENT_SECONDS", .06)
     monkeypatch.setattr(intelligence, "INCIDENT_SECONDS", .03)
 
     async def query(_request, sql, **_params):
@@ -62,6 +62,7 @@ def test_slow_enrichments_return_recorded_graph_and_release_admission(monkeypatc
                 body = response.json()
                 assert body["significant_issue"] and len(body["graph"]["exclusive_ms"]) == 1000
                 assert len(body["partial_reasons"]) == 2
+                assert body["historical_incomplete"] and "Historical query reached its time limit." in body["partial_reasons"]
                 assert body["anomaly_score"] is None
 
     asyncio.run(run())
@@ -195,7 +196,7 @@ def test_timed_out_training_keeps_cpu_admission_bounded(monkeypatch):
         finished.wait(3)
 
     monkeypatch.setattr(intelligence, "fit", slow_fit)
-    monkeypatch.setattr(intelligence, "OPTIONAL_SECONDS", .05)
+    monkeypatch.setattr(intelligence, "ENRICHMENT_SECONDS", .05)
 
     @asynccontextmanager
     async def database():
@@ -210,13 +211,60 @@ def test_timed_out_training_keeps_cpu_admission_bounded(monkeypatch):
     async def run():
         async with application(query) as client:
             try:
-                for index in range(2):
-                    response = await client.post(PATH, headers={"fixture-workspace": str(index)})
+                for workspace in ("one", "one", "two"):
+                    response = await client.post(PATH, headers={"fixture-workspace": workspace})
                     assert response.status_code == 200
                     assert response.json()["partial_reasons"]
                 assert started.is_set() and calls == 2
                 assert (await client.post(PATH, headers={"fixture-workspace": "third"})).status_code == 429
             finally:
                 finished.set()
+
+    asyncio.run(run())
+
+
+def test_model_features_match_rollup_rules_for_duplicates_and_client_spans():
+    root = span(0, failed=True)
+    child = {**span(1, failed=False), "kind": "Client", "service": "payment", "http_client": True}
+    database = {**span(2, failed=True), "database_span": True}
+    assert intelligence.feature_from_spans([root, child, child, database]) == {
+        "duration_ms": 1.0, "spans": 3, "services": 2, "errors": 2,
+        "database_ms": .999998, "external_ms": .999999,
+    }
+
+
+def test_cold_history_completes_and_warm_history_is_reused(monkeypatch):
+    calls = []
+    model = SimpleNamespace(decision_function=lambda values: [.25])
+    monkeypatch.setattr(intelligence, "fit", lambda *_args: model)
+
+    @asynccontextmanager
+    async def database():
+        async def execute(*_args):
+            async def fetchall():
+                return []
+            return SimpleNamespace(fetchall=fetchall)
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(intelligence.accounts, "database", database)
+
+    async def query(_request, sql, **params):
+        calls.append(sql)
+        if sql == intelligence.GRAPH_SPAN_QUERY:
+            return [span(failed=False)]
+        await asyncio.sleep(.05)
+        assert params["end"] <= START // 1_000_000
+        return [dict(trace_id="2" * 32, start_ms=START // 1_000_000 - 600000,
+                     service="test-service", operation="GET", duration_ms=1,
+                     spans=1, services=1, errors=0, external_ms=0, database_ms=0)]
+
+    async def run():
+        async with application(query) as client:
+            for _ in range(2):
+                response = await client.post(PATH)
+                assert response.status_code == 200
+                assert response.json()["anomaly_score"] == .25
+                assert response.json()["partial_reasons"] == []
+        assert calls == [intelligence.GRAPH_SPAN_QUERY, intelligence.FEATURE_QUERY, intelligence.GRAPH_SPAN_QUERY]
 
     asyncio.run(run())
