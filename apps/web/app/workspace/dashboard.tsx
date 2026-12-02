@@ -3,8 +3,9 @@
 import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { scaleLinear } from "d3-scale";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import SettingsForm from "./settings-form";
+import Intelligence, { analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
 
 type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
@@ -14,7 +15,7 @@ type Graph = { nodes: { service: string }[]; edges: {source: string; target: str
 type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
 type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
 type Metric = Record<string, number | null> & { source?: string };
-const pages = [
+const workspacePages = [
   { name: "Overview", icon: Activity }, { name: "Trace Explorer", icon: Layers3 },
   { name: "Service Map", icon: Network }, { name: "Sampling Studio", icon: SlidersHorizontal }, { name: "Integrations", icon: CircleHelp },
 ];
@@ -22,6 +23,7 @@ const pages = [
 export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, initialPage = "Overview" }: {
   ingestionEndpoint: string; localPreview: boolean; multiUser: boolean; initialPage?: string;
 }) {
+  const pages = multiUser ? [...workspacePages, { name: "Intelligence", icon: Activity }] : workspacePages;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [durationFilter, setDurationFilter] = useState("");
@@ -124,7 +126,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   }, []);
 
   useEffect(() => {
-    if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings") return;
+    if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings" || page === "Intelligence") return;
     const controller = new AbortController();
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
     if (appliedFilters.service) path += `&service=${encodeURIComponent(appliedFilters.service)}`;
@@ -224,8 +226,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
           page === "Service Map" ? "Cross-service parent and child spans in retained traces." :
           page === "Sampling Studio" ? "Estimate trace retention and prepare SDK configuration." :
+          page === "Intelligence" ? "Investigate anomalies and incidents in retained traces." :
           page === "Settings" ? "Manage your account and password." : "Install instrumentation and check trace delivery."}</p></div>
-          {canView && !["Integrations", "Sampling Studio", "Settings"].includes(page) && <div className="controls"><select aria-label="Time range" value={minutes}
+          {canView && !["Integrations", "Sampling Studio", "Settings", "Intelligence"].includes(page) && <div className="controls"><select aria-label="Time range" value={minutes}
             onChange={event => { setMinutes(event.target.value); setCursorHistory([""]); }}>
             <option value="15">Last 15 minutes</option><option value="60">Last hour</option>
             <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
@@ -239,7 +242,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         {authError && <p role="alert">{authError}</p>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email} username={username} signingOut={authBusy} onSignOut={() => void signOut()}/> : page === "Sampling Studio" ? <SamplingLab/> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username} signingOut={authBusy} onSignOut={() => void signOut()}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>
@@ -255,12 +258,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 key.endsWith("_seconds") ? `${(value * 1000).toFixed(1)} ms` : value.toLocaleString(undefined, {maximumFractionDigits: 1});
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
-          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail && <div>
-            <TraceHeader key={detail.trace_id} detail={detail} onBack={() => openTrace("")}/>
-            {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
-            <Waterfall detail={detail} selected={selected} onSelect={setSelected}/>
-            {selected && <StepDetails key={selected.span_id} span={selected}/>}
-          </div> : <>
+          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
+            onSelect={setSelected} onBack={() => openTrace("")} enabled={multiUser}/> : <>
             <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search traces"
               value={search} onChange={event => setSearch(event.target.value)}/>
               <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
@@ -516,7 +515,46 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
   </>;
 }
 
-function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: Span; onSelect: (span: Span) => void }) {
+function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
+  detail: Detail; selected?: Span; onSelect: (span: Span) => void; onBack: () => void; enabled: boolean;
+}) {
+  const [result, setResult] = useState<Investigation>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function run() {
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      setResult(await analyzeTrace(detail.trace_id, controller.signal));
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Analysis unavailable.");
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <div>
+    <TraceHeader detail={detail} onBack={onBack}/>
+    {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
+    {enabled && <section className="panel">
+      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : "Analyze trace"}</button>
+      {error && <p role="alert">{error}</p>}
+    </section>}
+    <Waterfall detail={detail} selected={selected} onSelect={onSelect} critical={result?.graph.critical_span_ids}/>
+    {selected && <StepDetails key={selected.span_id} span={selected}/>}
+    {result && <InvestigationPanel result={result} onSpan={id => {
+      const match = detail.spans.find(span => span.span_id === id);
+      if (match) onSelect(match);
+    }}/>}
+  </div>;
+}
+
+function Waterfall({ detail, selected, onSelect, critical }: { detail: Detail; selected?: Span; onSelect: (span: Span) => void; critical?: string[] }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(1);
   const spans = new Map(detail.spans.map(span => [span.span_id, span]));
@@ -556,7 +594,7 @@ function Waterfall({ detail, selected, onSelect }: { detail: Detail; selected?: 
       <div style={{width: `${zoom * 100}%`}}>
         <div className="span-row"><strong>Operation</strong><div className="ruler">{[0,.25,.5,.75,1].map(fraction =>
           <small key={fraction}>{(extent * fraction).toFixed(1)} ms</small>)}</div></div>
-        {rows.filter(row => !row.hidden).map(({span,depth}) => <div className="span-row" key={span.span_id}>
+        {rows.filter(row => !row.hidden).map(({span,depth}) => <div className={critical?.includes(span.span_id) ? "span-row critical-span" : "span-row"} key={span.span_id}>
           <div className="span-label" style={{paddingLeft: Math.min(depth, 12) * 12}}>
             {children.has(span.span_id) && <button aria-label={collapsed.has(span.span_id) ? "Expand nested steps" : "Collapse nested steps"}
               aria-expanded={!collapsed.has(span.span_id)} onClick={() => {
