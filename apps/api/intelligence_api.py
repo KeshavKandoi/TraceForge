@@ -76,6 +76,7 @@ class Investigation(BaseModel):
     baseline: dict[str, Any]
     model: dict[str, Any]
     anomaly_score: float | None
+    significant_issue: bool
     related_incidents: list[dict[str, Any]]
 
 
@@ -334,9 +335,14 @@ def create_router(authorize, query):
                 if match:
                     from intelligence import vector
                     score = float((await asyncio.to_thread(model.decision_function, [vector(match, status["features"])]))[0])
+            root_duration = (int(root["end_ns"]) - int(root["start_ns"])) / 1e6
+            significant_issue = any(row["failed"] for row in rows) or (score is not None and score < 0) or (
+                historical["samples"] >= MIN_SAMPLES and root_duration >
+                max(1.5 * historical["p95"], historical["p50"] + 6 * max(1, historical["mad"]))
+            )
             report = [
                 {"title": "Summary", "text": f"{len(graph['exclusive_ms'])} recorded spans across {len(graph['services'])} services. Observed duration {graph['duration_ms']:.2f} ms."},
-                {"title": "Primary suspected contributor", "text": f"{candidates[0]['service']} · {candidates[0]['operation']}" if candidates else "Evidence is insufficient to rank a contributor."},
+                {"title": "Primary suspected contributor", "text": f"{candidates[0]['service']} · {candidates[0]['operation']}" if significant_issue and candidates else "Evidence is insufficient to rank a contributor." if significant_issue else "No significant issue detected in the available telemetry."},
                 {"title": "Historical comparison", "text": f"{historical['samples']} comparable retained traces. P95 {historical['p95']:.2f} ms." if historical["samples"] >= MIN_SAMPLES else f"{historical['samples']} comparable historical traces. At least {MIN_SAMPLES} are required."},
                 {"title": "Observed timing contribution", "text": f"{graph['timing_contribution_ms']:.2f} ms of exclusive time in a compatible sequence, with {graph['parallel_parent_count']} parents containing overlapping children."},
                 {"title": "Recorded failure origins", "text": f"{len(graph['origins'])} failed spans without a directly recorded failed child. See candidates for propagation chains."},
@@ -346,7 +352,7 @@ def create_router(authorize, query):
                 {"title": "Limitations", "text": " ".join(graph["limitations"]) or "Recorded timings and parent links do not establish blocking or application-level causality."},
             ]
             result = {"trace_id": trace_id, "graph": graph, "baseline": historical, "model": status,
-                      "anomaly_score": score, "related_incidents": incidents, "report": report}
+                      "anomaly_score": score, "significant_issue": significant_issue, "related_incidents": incidents, "report": report}
             analyses[(workspace, trace_id)] = (time.monotonic(), result)
             analyses.move_to_end((workspace, trace_id))
             while len(analyses) > 16:

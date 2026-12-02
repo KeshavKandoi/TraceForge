@@ -277,3 +277,46 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .intelligence-list small { display: block; margin-top: 4px; }
 .intelligence-list button { overflow-wrap: anywhere; max-width: 100%; }
 .critical-span { background: #f3edff; border-inline-start: 3px solid #6848ce; }
+
+.timing-summary h2 { margin-top: 16px; }
+.timing-summary code, .timing-identifier code { overflow-wrap: anywhere; }
+.timing-zone { margin-inline-start: auto; }
+.timing-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 140px),1fr)); gap: 12px; margin: 14px 0; }
+.timing-facts dt { font-size: .8rem; color: var(--muted); }
+.timing-facts dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.timing-note { font-size: .85rem; margin-bottom: 0; }
+.timing-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(250px,320px); gap:16px; align-items:start; }
+.timing-layout > :only-child { grid-column:1 / -1; }
+.timing-inspector { display:block; min-width:0; padding: 16px; }
+.timing-inspector ul { padding-inline-start:16px; }
+.timing-inspector li { margin-bottom: 8px; }
+.timing-inspector .timing-facts { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+.timing-tabs { gap: 5px; }
+.timing-tabs button { padding: 5px 8px; font-size: .82rem; }
+.timing-identifier { margin-top: 8px; }
+.timeline-panel { min-width: 0; padding: 16px; }
+.timeline-controls { margin-bottom: 12px; }
+.timeline-controls h2 { margin: 0 auto 0 0; }
+.timing-badge, .severity-badge { display: inline-flex; padding: 4px 8px; border-radius: 7px; background: #eee9fb; color: #513197; font-size: .82rem; }
+.severity-high { background: #fce7eb; color: #9d2044; }
+.timing-scroll { overflow: auto; max-height: 62vh; border: 1px solid var(--line); border-radius:8px; }
+.timing-row { display: grid; grid-template-columns: 188px 96px 108px minmax(370px, 1fr); align-items: center; gap: 8px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.timing-ruler, .timing-scroll th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.timing-ruler { font-size: .8rem; }
+.timing-ruler small, .timing-numbers { font-size: .74rem; font-variant-numeric: tabular-nums; }
+.timing-operation { display:flex; align-items:center; min-width:0; }
+.timing-operation button { min-width:0; padding:4px; text-align:left; display:block; }
+.timing-operation button span, .timing-operation button small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.timing-selected { background: #f1edff; }
+.timing-track { position:relative; height:24px; background:#f2f2f6; }
+.timing-bar, .timing-marker { position:absolute; top:5px; height:14px; }
+.timing-marker { width:2px; }
+.timing-failed { outline: 2px solid #ab264e; outline-offset: 1px; }
+.timing-parallel { position:absolute; right:4px; top:4px; padding-inline:4px; background:#fff; color:#513197; }
+.investigation-metrics { display:flex; gap:24px; margin-bottom:16px; flex-wrap:wrap; }
+.investigation-metrics strong { display:block; }
+.investigation-candidate { margin-bottom:12px; padding:12px; border:1px solid var(--line); border-radius:8px; }
+.investigation-candidate h3 { margin:6px 0; }
+.sampling-meter { width: min(100%, 420px); height:14px; }
+@media(max-width: 1050px) { .timing-layout { grid-template-columns:minmax(0,1fr); } }
+.timing-table-toggle { display: block; margin-bottom: 10px; }

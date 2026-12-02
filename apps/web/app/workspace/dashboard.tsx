@@ -2,15 +2,14 @@
 
 import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
-import { scaleLinear } from "d3-scale";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import SettingsForm from "./settings-form";
 import Intelligence, { analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
+import SpanTimeline, { TraceSummary } from "./trace-detail";
+import { traceTiming, type Detail, type Span } from "./trace-timing";
 
 type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
-type Span = { span_id: string; parent_id: string; service: string; operation: string; start_ns: string; end_ns: string; duration_ms: number; failed: boolean; attributes?: Record<string, string> };
-type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
 type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
 type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
@@ -331,61 +330,6 @@ function ServiceDependencies({ graph }: { graph?: Graph }) {
   </section>;
 }
 
-function TraceHeader({ detail, onBack }: { detail: Detail; onBack: () => void }) {
-  const [copyStatus, setCopyStatus] = useState("");
-  const root = detail.spans.find(span => !span.parent_id) ?? detail.spans[0];
-
-  async function copy(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus(`${label} copied`);
-    } catch {
-      setCopyStatus("Clipboard unavailable");
-    }
-  }
-
-  return <section className="panel trace-summary">
-    <div className="controls trace-header">
-      <button onClick={onBack}>All traces</button>
-      <button onClick={() => void copy(location.href, "Trace link")}>Copy trace link</button>
-      <small role="status">{copyStatus}</small>
-    </div>
-    <h2>{root?.operation ?? "Trace details"}</h2>
-    <p>{detail.spans.length.toLocaleString()} recorded {detail.spans.length === 1 ? "step" : "steps"}</p>
-    <details>
-      <summary>Trace reference</summary>
-      <div className="controls trace-reference"><code>{detail.trace_id}</code>
-        <button onClick={() => void copy(detail.trace_id, "Trace ID")}>Copy trace ID</button>
-      </div>
-    </details>
-  </section>;
-}
-
-function StepDetails({ span }: { span: Span }) {
-  const [copied, setCopied] = useState(false);
-  const failure = span.attributes?.["delivery.failure_reason"];
-  const failureLabel = failure?.replaceAll("_", " ").replace(/^./, character => character.toUpperCase());
-
-  return <section className="panel step-detail">
-    <h2>{span.operation}</h2>
-    <dl>
-      <div><dt>Service</dt><dd>{span.service}</dd></div>
-      <div><dt>Duration</dt><dd>{span.duration_ms.toFixed(2)} ms</dd></div>
-      <div><dt>Status</dt><dd className={span.failed ? "failed" : undefined}>{span.failed ? "Failed" : "No error recorded"}</dd></div>
-    </dl>
-    {span.failed && failureLabel && <p className="failed"><strong>Failure reason</strong> · {failureLabel}</p>}
-    <details><summary>Span attributes and identifiers</summary>
-      <div className="controls trace-reference"><code>{span.span_id}</code>
-        <button onClick={async () => {
-          try { await navigator.clipboard.writeText(span.span_id); setCopied(true); }
-          catch { setCopied(false); }
-        }}>{copied ? "Span ID copied" : "Copy span ID"}</button>
-      </div>
-      <pre>{JSON.stringify(span, null, 2)}</pre>
-    </details>
-  </section>;
-}
-
 function ActivityTrend({ buckets, width }: { buckets: TrendBucket[]; width: number }) {
   const [metric, setMetric] = useState<"traces" | "failed_traces" | "p95_ms">("traces");
   const [focused, setFocused] = useState<number>();
@@ -519,6 +463,8 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
   detail: Detail; selected?: Span; onSelect: (span: Span) => void; onBack: () => void; enabled: boolean;
 }) {
   const [result, setResult] = useState<Investigation>();
+  const [utc, setUtc] = useState(true);
+  const timing = useMemo(() => traceTiming(detail.spans, detail.truncated), [detail]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController>(null);
@@ -539,78 +485,19 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
   }
 
   return <div>
-    <TraceHeader detail={detail} onBack={onBack}/>
+    <TraceSummary detail={detail} timing={timing} utc={utc} setUtc={setUtc} onBack={onBack}
+      anomaly={result ? (result.anomaly_score === null ? "Model score unavailable" : result.anomaly_score < 0 ? "Flagged by Isolation Forest" : "No model anomaly") : undefined}/>
     {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
     {enabled && <section className="panel">
       <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
-    <Waterfall detail={detail} selected={selected} onSelect={onSelect} critical={result?.graph.critical_span_ids}/>
-    {selected && <StepDetails key={selected.span_id} span={selected}/>}
-    {result && <InvestigationPanel result={result} onSpan={id => {
+    <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} critical={result?.graph.critical_span_ids} utc={utc}/>
+    {result && <InvestigationPanel result={result} spans={timing.byId} timings={timing.timings} onSpan={id => {
       const match = detail.spans.find(span => span.span_id === id);
       if (match) onSelect(match);
     }}/>}
   </div>;
-}
-
-function Waterfall({ detail, selected, onSelect, critical }: { detail: Detail; selected?: Span; onSelect: (span: Span) => void; critical?: string[] }) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [zoom, setZoom] = useState(1);
-  const spans = new Map(detail.spans.map(span => [span.span_id, span]));
-  const children = new Map<string, Span[]>();
-  for (const span of detail.spans) {
-    const siblings = children.get(span.parent_id) ?? [];
-    siblings.push(span);
-    children.set(span.parent_id, siblings);
-  }
-  const visited = new Set<string>();
-  const rows: { span: Span; depth: number; hidden: boolean }[] = [];
-  function walk(root: Span) {
-    const queue = [{ span: root, depth: 0, hidden: false }];
-    while (queue.length) {
-      const row = queue.pop()!;
-      if (visited.has(row.span.span_id)) continue;
-      visited.add(row.span.span_id);
-      rows.push(row);
-      const descendants = children.get(row.span.span_id) ?? [];
-      for (let index = descendants.length - 1; index >= 0; index--) {
-        queue.push({span: descendants[index], depth: row.depth + 1, hidden: row.hidden || collapsed.has(row.span.span_id)});
-      }
-    }
-  }
-  for (const span of detail.spans) if (!spans.has(span.parent_id)) walk(span);
-  for (const span of detail.spans) walk(span);
-  const origin = BigInt(detail.spans[0]?.start_ns ?? "0");
-  const relative = (value: string) => Number(BigInt(value) - origin) / 1e6;
-  const extent = Math.max(0.01, ...detail.spans.map(span => relative(span.end_ns)));
-  const scale = scaleLinear().domain([0, extent]).range([0, 100]);
-  const services = [...new Set(detail.spans.map(span => span.service))];
-  const serviceColors = ["#7656d6", "#238b91", "#3975ba", "#9b6a2c", "#527a48"];
-  return <section className="panel waterfall">
-    <div className="controls"><h2>Trace timeline</h2><label>Zoom <input type="range" min="1" max="8" value={zoom}
-      onChange={event => setZoom(Number(event.target.value))}/></label></div>
-    <div className="timeline-scroll">
-      <div style={{width: `${zoom * 100}%`}}>
-        <div className="span-row"><strong>Operation</strong><div className="ruler">{[0,.25,.5,.75,1].map(fraction =>
-          <small key={fraction}>{(extent * fraction).toFixed(1)} ms</small>)}</div></div>
-        {rows.filter(row => !row.hidden).map(({span,depth}) => <div className={critical?.includes(span.span_id) ? "span-row critical-span" : "span-row"} key={span.span_id}>
-          <div className="span-label" style={{paddingLeft: Math.min(depth, 12) * 12}}>
-            {children.has(span.span_id) && <button aria-label={collapsed.has(span.span_id) ? "Expand nested steps" : "Collapse nested steps"}
-              aria-expanded={!collapsed.has(span.span_id)} onClick={() => {
-                const newCollapsed = new Set(collapsed);
-                if (newCollapsed.has(span.span_id)) newCollapsed.delete(span.span_id); else newCollapsed.add(span.span_id);
-                setCollapsed(newCollapsed);
-              }}>{collapsed.has(span.span_id) ? "+" : "−"}</button>}
-            <button aria-pressed={selected?.span_id === span.span_id} onClick={() => onSelect(span)} title={span.operation}>
-              {span.operation}<small>{span.service}{span.parent_id && !spans.has(span.parent_id) ? " · Previous step unavailable" : ""}</small></button>
-          </div>
-          <div className="track"><div className={span.failed ? "bar danger" : "bar"} title={`${span.duration_ms.toFixed(2)} ms`}
-            style={{left: `${scale(relative(span.start_ns))}%`, width: `${scale(span.duration_ms)}%`, backgroundColor: span.failed ? undefined : serviceColors[services.indexOf(span.service) % serviceColors.length]}}/></div>
-        </div>)}
-      </div>
-    </div>
-  </section>;
 }
 
 function SamplingLab() {

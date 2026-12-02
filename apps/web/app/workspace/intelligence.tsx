@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ms, type Span, type SpanTiming } from "./trace-timing";
 
 type Incident = {
   id: string; service: string; operation: string; severity: string; state: string;
@@ -25,6 +26,8 @@ type Overview = {
 };
 export type Investigation = {
   anomaly_score: number | null;
+  significant_issue?: boolean;
+  baseline?: {samples: number; p95: number | null};
   graph: {
     duration_ms: number; critical_span_ids: string[]; exclusive_ms: Record<string, number>; limitations: string[];
     parallel_parent_count: number;
@@ -48,23 +51,47 @@ export function analyzeTrace(traceId: string, signal: AbortSignal) {
   });
 }
 
-export function InvestigationPanel({ result, onSpan }: { result: Investigation; onSpan: (id: string) => void }) {
-  return <section className="panel">
+export function InvestigationPanel({ result, spans, timings, onSpan }: {
+  result: Investigation; spans: Map<string, Span>; timings: Map<string, SpanTiming>; onSpan: (id: string) => void;
+}) {
+  const significant = result.significant_issue ?? ([...spans.values()].some(span => span.failed) ||
+    (result.anomaly_score !== null && result.anomaly_score < 0));
+  const candidates = significant ? result.graph.candidate_ranking : [];
+  return <section className="panel investigation-report">
     <h2>Trace investigation</h2>
-    <p>Isolation Forest score {result.anomaly_score?.toFixed(3) ?? "unavailable"}. Negative scores flag unusual patterns. Ranking scores below measure heuristic evidence.</p>
-    <p>{result.graph.parallel_parent_count} parent spans with overlapping children. Highlighted spans form an observed timing lineage.</p>
-    <ol className="intelligence-list">{result.graph.candidate_ranking.map(candidate => <li key={candidate.span_id}>
-      <button type="button" onClick={() => onSpan(candidate.span_id)}>{candidate.service} · {candidate.operation}</button>
-      <p>{candidate.category} · {candidate.score.toFixed(1)} evidence points</p>
-      <ul>{candidate.evidence.map(item => <li key={item}>{item}</li>)}</ul>
-      {candidate.failure_chain.length > 1 && <div className="controls">
-        <span>Recorded failure chain</span>
-        {candidate.failure_chain.map(id => <button type="button" key={id} onClick={() => onSpan(id)}>{id}</button>)}
-      </div>}
-      <p>{candidate.investigate} {candidate.limitations.join(". ")}</p>
-    </li>)}</ol>
-    {result.related_incidents.length > 0 && <p>Related incidents {result.related_incidents.map(item => item.operation).join(", ")}</p>}
-    {result.report.map(item => <div key={item.title}><h3>{item.title}</h3><p>{item.text}</p></div>)}
+    {!significant && <p className="timing-badge">No significant issue detected</p>}
+    <div className="investigation-metrics">
+      <div><small>Isolation Forest score</small><strong>{result.anomaly_score?.toFixed(3) ?? "Unavailable"}</strong></div>
+      <div><small>Historical P95</small><strong>{result.baseline && result.baseline.samples >= 40 && result.baseline.p95 !== null ? `${result.baseline.p95.toFixed(2)} ms` : "Insufficient history"}</strong></div>
+      <div><small>Parallel parents</small><strong>{result.graph.parallel_parent_count}</strong></div>
+    </div>
+    {candidates.map((candidate, position) => {
+      const timing = timings.get(candidate.span_id);
+      return <article className="investigation-candidate" key={candidate.span_id}>
+        <small>{position === 0 ? (candidate.category === "origin candidate" ? "Primary suspected origin" : "Primary timing contributor") : "Alternative candidate"}</small>
+        <h3><button onClick={() => onSpan(candidate.span_id)}>{candidate.service} · {candidate.operation}</button></h3>
+        <p>{candidate.score.toFixed(1)} evidence points · Inclusive {ms(timing?.inclusive ?? null)} · Exclusive {ms(timing?.exclusive ?? null)}</p>
+        {candidate.failure_chain.length > 1 && <div className="controls">
+          <span>Recorded failure chain</span>
+          {candidate.failure_chain.map(id => {
+            const span = spans.get(id);
+            return span ? <button key={id} onClick={() => onSpan(id)}>{span.service} · {span.operation}</button> :
+              <span key={id}>Span unavailable</span>;
+          })}
+        </div>}
+        <details><summary>Supporting evidence</summary>
+          <ul>{candidate.evidence.map(item => <li key={item}>{item}</li>)}</ul>
+          <p>{candidate.investigate} {candidate.limitations.join(". ")}</p>
+        </details>
+      </article>;
+    })}
+    {significant && !candidates.length && <p>Evidence is insufficient to rank a contributor.</p>}
+    <details><summary>Diagnostic report and limitations</summary>
+      <p>Ranking points are heuristic evidence. Timestamp and parent relationships do not prove blocking or causation.</p>
+      {result.related_incidents.length > 0 && <p>Related incidents · {result.related_incidents.map(item => item.operation).join(", ")}</p>}
+      {result.report.filter(item => significant || item.title !== "Primary suspected contributor").map(item =>
+        <div key={item.title}><h3>{item.title}</h3><p>{item.text}</p></div>)}
+    </details>
   </section>;
 }
 
@@ -179,11 +206,15 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             <option value="">All severities</option><option value="high">High</option><option value="warning">Warning</option>
           </select>
         </div>
-        <ul className="intelligence-list">{data.incidents.filter(item => (!severity || item.severity === severity)
-          && `${item.service} ${item.operation}`.toLowerCase().includes(filter.toLowerCase())).map(item => <li key={item.id}>
-          <button onClick={() => setIncidentId(item.id)}>{item.service} · {item.operation}</button>
-          <small>{item.state} · {item.severity} · {item.retained_trace_count} traces</small>
-        </li>)}</ul>
+        {data.incidents.length > 0 && <div className="table"><table>
+          <thead><tr><th>Incident</th><th>Severity</th><th>State</th><th>Retained traces</th></tr></thead>
+          <tbody>{data.incidents.filter(item => (!severity || item.severity === severity)
+            && `${item.service} ${item.operation}`.toLowerCase().includes(filter.toLowerCase())).map(item => <tr key={item.id}>
+            <td><button onClick={() => setIncidentId(item.id)}>{item.service} · {item.operation}</button></td>
+            <td><span className={`severity-badge ${item.severity === "high" ? "severity-high" : ""}`}>{item.severity}</span></td>
+            <td>{item.state}</td><td>{item.retained_trace_count}</td>
+          </tr>)}</tbody>
+        </table></div>}
         {!data.incidents.length && <p>No clustered incidents yet.</p>}
       </section>
       <section className="panel">
@@ -208,9 +239,12 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <section className="panel">
         <h2>Recent investigations</h2>
         {!data.investigations.length && <p>Analyze a trace to start an investigation.</p>}
-        <ul className="intelligence-list">{data.investigations.map(item => <li key={item.trace_id}>
-          <button onClick={() => onTrace(item.trace_id)}>{item.trace_id}</button><small>{item.description}</small>
-        </li>)}</ul>
+        {!!data.investigations.length && <div className="table"><table>
+          <thead><tr><th>Trace</th><th>Finding</th></tr></thead>
+          <tbody>{data.investigations.map(item => <tr key={item.trace_id}>
+            <td><button onClick={() => onTrace(item.trace_id)}>{item.trace_id}</button></td><td>{item.description}</td>
+          </tr>)}</tbody>
+        </table></div>}
       </section>
       <section className="panel">
         <h2>Anomalous traces</h2>
@@ -255,6 +289,7 @@ export function SamplingRecommendations({ data }: { data?: Overview["sampling"] 
     {error && <p role="alert">{error}</p>}
     {recommendation && (recommendation.observed ? <>
       <p>Keep observed priority traces and sample {(recommendation.normal_ratio*100).toFixed(0)}% of normal traffic.</p>
+      <meter className="sampling-meter" aria-label="Estimated retained fraction" min={0} max={recommendation.observed} value={recommendation.estimated_retained}/>
       <p>Estimated retention {recommendation.estimated_retained} / {recommendation.observed}, a reduction of {((1-recommendation.estimated_retained/recommendation.observed)*100).toFixed(1)}%. Priority traces {recommendation.priority}, including {recommendation.anomalous} anomalies.</p>
       <small>{recommendation.assumptions}</small>
     </> : <p>Send retained telemetry before estimating a sampling policy.</p>)}
