@@ -104,3 +104,20 @@ def test_sustained_latency_needs_three_consecutive_elevated_buckets():
         "service": "api", "operation": "GET", "metric": "duration_ms",
         "historical_reference": 20, "elevated_buckets": 3,
     }
+
+
+@pytest.mark.parametrize(("rows", "origins"), [
+    ([span("gateway", "", 0, 300, True), span("payment", "gateway", 5, 290, True),
+      span("database", "payment", 10, 280, True)], {"database"}),
+    ([span("gateway", "", 0, 300, True), span("database", "gateway", 5, 290)], {"gateway"}),
+    ([span("gateway", "", 0, 300, True), span("database", "gateway", 10, 280, True),
+      span("external", "gateway", 12, 290, True)], {"database", "external"}),
+    ([span("gateway", "", 0, 300), span("database", "gateway", 10, 280)], set()),
+])
+def test_controlled_failure_origins_keep_independent_branches(rows, origins):
+    result = analyze_graph(rows)
+    assert set(result["origins"]) == origins
+    if origins:
+        ranked = [item["span_id"] for item in result["candidate_ranking"]]
+        assert ranked[0] in origins
+        assert origins <= set(ranked[:3])

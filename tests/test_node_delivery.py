@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 import uvicorn
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -18,6 +19,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+import accounts
 import diagnose_ingestion
 import native
 import setup_clickhouse as setup
@@ -217,6 +219,21 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 ingestion_health = api.get("/health/ingestion")
                 assert ingestion_health.status_code == 503
                 assert ingestion_health.json()["last_storage_failure"] is not None
+                monkeypatch.setenv("CLICKHOUSE_WRITER_PASSWORD", writer_password)
+                recovered = api.post("/v1/traces", headers=headers, content=payload)
+                assert recovered.status_code == 200
+                assert int(recovered.headers["X-TraceForge-Stored-Spans"]) > 0
+                assert all(api.get(f"/api/v1/traces/{trace_id}").status_code == 200 for trace_id in trace_ids)
+
+                digest = accounts.session_digest(api.cookies[accounts.COOKIE])
+                with psycopg.connect(disposable_postgres) as conn:
+                    conn.execute(
+                        "UPDATE traceforge_sessions SET expires_at = now() - interval '1 second' WHERE digest = %s",
+                        (digest,),
+                    )
+                assert api.get("/api/v1/auth/session").status_code == 401
+                assert api.get("/api/v1/traces").status_code == 401
+                assert api.get(cached_analysis).status_code == 401
         finally:
             server.should_exit = True
             thread.join(timeout=5)

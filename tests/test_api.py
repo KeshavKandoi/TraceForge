@@ -142,3 +142,41 @@ def test_http_and_attribute_filters_use_parameters():
     assert params["attribute_value"] == ""
     assert params["route"] == "/orders/{id}"
     assert params["method"] == "GET"
+
+
+def test_password_hash_capacity_stays_reserved_until_worker_finishes(monkeypatch):
+    import asyncio
+    import threading
+
+    import accounts
+    from fastapi import HTTPException
+
+    entered = threading.Event()
+    finish = threading.Event()
+
+    def hash_in_worker(*_):
+        entered.set()
+        assert finish.wait(5)
+        return "done"
+
+    async def run():
+        semaphore = asyncio.Semaphore(1)
+        monkeypatch.setattr(accounts, "password_slots", semaphore)
+        monkeypatch.setattr(accounts, "password_hash", hash_in_worker)
+        request = asyncio.create_task(accounts.hash_password("fixture", b"salt"))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+            with pytest.raises(HTTPException) as busy:
+                await accounts.hash_password("fixture", b"salt")
+            assert busy.value.status_code == 429
+        finally:
+            finish.set()
+        async with asyncio.timeout(3):
+            while semaphore.locked():
+                await asyncio.sleep(.01)
+        assert await accounts.hash_password("fixture", b"salt") == "done"
+
+    asyncio.run(run())
