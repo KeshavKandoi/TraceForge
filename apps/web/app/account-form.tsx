@@ -1,7 +1,5 @@
 "use client";
 
-import TraceRoutes from "./trace-routes";
-
 import Link from "next/link";
 import { Mail, UserRound, Workflow } from "lucide-react";
 import { FormEvent, useState } from "react";
@@ -39,11 +37,11 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
   }
 
   const alternate = signup ? "/login" : "/signup";
-  return <main className="account-page account-split">
+  return <main className="account-page account-static">
     <div className="account-form-column">
     <Link className="account-brand" href="/"><Workflow size={22} /> TraceForge</Link>
     <form className="panel login" onSubmit={submit}>
-      <h1>{signup ? "Create your account" : "Sign in"}</h1>
+      <h1>{signup ? "Create your account" : "Log in"}</h1>
       {signup && <>
         <label htmlFor="account-username">Username</label>
         <div className="account-field">
@@ -61,16 +59,11 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
         minLength={signup ? 12 : undefined} maxLength={128} required />
       {signup && <small>Use at least 12 characters.</small>}
       {error && <p role="alert">{error}</p>}
-      <button className="accent" disabled={busy}>{signup ? "Create account" : "Sign in"}</button>
+      <button className="accent" disabled={busy}>{signup ? "Create account" : "Log in"}</button>
       <Link href={`${alternate}?next=${encodeURIComponent(nextPath)}`}>
-        {signup ? "Already have an account? Sign in" : "Create an account"}
+        {signup ? "Already have an account? Log in" : "Don’t have an account? Sign up"}
       </Link>
     </form>
     </div>
-    <section className="account-preview" aria-labelledby="account-preview-title">
-      <h2 id="account-preview-title">Trace requests across services</h2>
-      <p>Find the span that failed or took the longest.</p>
-      <TraceRoutes />
-    </section>
   </main>;
 }
