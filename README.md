@@ -1,20 +1,61 @@
 # TraceForge
 
-TraceForge is an open-source OpenTelemetry tracing platform. Inspect request timelines, identify slow or failed spans, and follow observed dependencies across services.
+**Open-source distributed tracing and observability for OpenTelemetry applications.**
+
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![CI](https://github.com/KeshavKandoi/TraceForge/actions/workflows/ci.yml/badge.svg)](https://github.com/KeshavKandoi/TraceForge/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@traceforge-cloud/node)](https://www.npmjs.com/package/@traceforge-cloud/node)
+[![PyPI](https://img.shields.io/pypi/v/traceforge-observability)](https://pypi.org/project/traceforge-observability/)
 
 [Hosted workspace](https://traceforge-iixk.onrender.com/) · [Node.js on npm](https://www.npmjs.com/package/@traceforge-cloud/node) · [Python on PyPI](https://pypi.org/project/traceforge-observability/)
 
-## What you can do
+[Operations guide](docs/operations.md) · [Intelligence reference](docs/intelligence.md) · [Performance and testing](docs/hardening.md)
+
+## Product preview
+
+![Trace Explorer showing a five-span waterfall across three services](docs/images/trace-explorer.png)
+
+TraceForge running locally with a sanitized example trace.
+
+## What TraceForge helps you investigate
+
+A slow or failed request can cross several services, queues, and databases. TraceForge reconstructs the recorded timeline so you can see which calls ran in parallel, where errors first appeared, and how a trace compares with recent history.
+
+## Core features
 
 - Search retained traces by operation, service, duration, failure status, or trace ID.
 - Inspect nested spans and span attributes in a timeline.
 - View workspace activity and service dependencies derived from retained data.
 - Estimate the effect of sampling policies before configuring your SDK or Collector.
 - Send traces from a monolith or multiple services over OTLP.
+- Compare traces against historical statistics and Isolation Forest scores, and review groups of related traces identified by DBSCAN.
+
+## Architecture and data flow
+
+```mermaid
+flowchart LR
+    App[Instrumented applications] -->|OTLP| API[TraceForge API]
+    API -->|Lite ingestion| CH[(ClickHouse)]
+    API -->|Standard forwarding| Collector[OpenTelemetry Collector]
+    Collector --> CH
+    Prom[Prometheus] --> API
+    API <-->|Accounts and sessions| PG[(PostgreSQL)]
+    CH -->|Workspace-filtered queries| API
+    Web[Next.js workspace] --> API
+```
+
+The application uses a Next.js and TypeScript workspace with a FastAPI API. Docker Compose runs the self-hosted stack. Instrumentation emits spans and propagates trace context between supported operations. In multi-user mode the ingestion credential identifies the workspace. The API scopes reads to the workspace authenticated by the account session. ClickHouse stores trace data, and PostgreSQL stores accounts and sessions.
+
+### Lite and Standard modes
+
+| Mode | Trace storage and metrics |
+| --- | --- |
+| Lite | FastAPI writes OTLP traces directly to ClickHouse. Request metrics come from retained server spans. |
+| Standard | The Collector exports traces to ClickHouse. Prometheus supplies configured metrics. |
 
 ## Hosted quickstart
 
-Sign in and open **Workspace → Integrations**. Select a runtime, set a service name, and copy your workspace environment variables into your application’s server environment. Send a request to the application and open **Trace Explorer** to check delivery.
+Sign in to the hosted application and open **Workspace → Integrations**. Select a runtime, set a service name, and copy your workspace environment variables into your application’s server environment. Send a request to the application and open **Trace Explorer** to check delivery.
 
 ### Node.js
 
@@ -42,28 +83,23 @@ For a script, use `traceforge-run python app.py`. The launcher loads `.env` from
 
 Choose **OpenTelemetry** in Integrations and copy its OTLP settings. Use an initialized exporter that supports HTTP/protobuf, the traces endpoint, the Bearer authorization header, and uncompressed requests. Restart your application with these settings. No additional package is required.
 
-## Architecture
+## Waterfall and execution timing
 
-```mermaid
-flowchart LR
-    App[Instrumented applications] -->|OTLP| API[TraceForge API]
-    API -->|Lite ingestion| CH[(ClickHouse)]
-    API -->|Standard forwarding| Collector[OpenTelemetry Collector]
-    Collector --> CH
-    Prom[Prometheus] --> API
-    API <-->|Accounts and sessions| PG[(PostgreSQL)]
-    CH -->|Workspace-filtered queries| API
-    Web[Next.js workspace] --> API
-```
+Trace Explorer shows each retained span’s recorded start, duration, attributes, and parent relationship. Select a span to inspect its timing, or switch the display between UTC and local time. Exclusive duration subtracts the union of child intervals inside the parent’s bounds. Parallel spans can accumulate more exclusive work than the trace’s wall-clock duration.
 
-Instrumentation emits spans and propagates trace context between supported operations. In multi-user mode the ingestion credential identifies the workspace. The API scopes reads to the workspace authenticated by the account session. ClickHouse stores trace data, and PostgreSQL stores accounts and sessions.
+## Root cause analysis
 
-| Mode | Trace storage and metrics |
-| --- | --- |
-| Lite | FastAPI writes OTLP traces directly to ClickHouse. Request metrics come from retained server spans. |
-| Standard | The Collector exports traces to ClickHouse. Prometheus supplies configured metrics. |
+In an account-enabled workspace, select **Analyze trace** to rank suspected contributors using timing, failure origins, propagation, and comparable history. The graph ranks evidence from recorded spans. Application-level causality requires additional evidence, especially when spans are missing or clocks differ.
 
-### Sampling
+### Statistical and model-based anomaly detection
+
+TraceForge calculates historical percentiles and median absolute deviation from comparable retained traces. Isolation Forest scores trace features such as duration, errors, and recorded database time. When the model is cold, the trace investigation returns the graph and available historical baseline while a bounded background fit runs. The page checks for the score automatically. Models are cached per process for compatible workspace and historical windows. A process restart rebuilds models on demand.
+
+### Incident clustering
+
+DBSCAN groups related candidates using operation, root service, error presence, duration, span count, and temporal proximity. PostgreSQL retains incident records in account-enabled deployments. Clusters represent related observations and depend on the available sample. [Intelligence implementation and limits](docs/intelligence.md)
+
+## Head and tail sampling
 
 Compatible SDKs can apply head sampling with `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.10`. A Standard-mode Collector can apply a tail policy that keeps failures, slow traces, and a configurable share of other traces. Route every span of a trace to the same tail-sampling Collector. Sampling Studio estimates retention using the inputs shown and requires manual deployment of a policy. See [Collector tail sampling operations](docs/operations.md#collector-tail-sampling).
 
@@ -76,7 +112,33 @@ make demo
 curl --fail -X POST http://localhost:8001/demo/queue
 ```
 
-Search for the returned trace ID. Run `make up` for Standard mode without demo services. For Lite deployments, use the [provisioning, deployment, and backup guide](docs/operations.md).
+Search for the returned trace ID. Run `make up` for Standard mode without demo services. To run Lite against a configured ClickHouse instance, follow the operations guide to populate the root environment file, then run:
+
+```sh
+python3 scripts/setup_clickhouse.py
+make lite
+```
+
+The [operations guide](docs/operations.md) covers the ClickHouse permissions, Render deployment, backups, and password rotation.
+
+### Render keep-alive
+
+The **Render keep-alive** workflow sends a GET to the API's lightweight
+`/health/live` endpoint every ten minutes. Merge the workflow into the
+repository's default branch with GitHub Actions enabled. Open **Actions →
+Render keep-alive → Run workflow** for a manual check, then inspect the run
+for HTTP status and duration. Disable any other monitor pinging the service
+solely to keep it warm. The workflow runs on GitHub-hosted infrastructure.
+
+Render free web services spin down after 15 minutes without inbound traffic.
+An always-running service can consume up to 744 of the workspace's 750 free
+instance hours in a 31-day month. GitHub can delay or drop scheduled runs and
+disables schedules in inactive public repositories after 60 days. The workflow
+reduces idle spin-downs on a best-effort basis.
+[Render free limits](https://render.com/docs/free) ·
+[GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+## Environment variables
 
 | Configuration | Purpose |
 | --- | --- |
@@ -88,9 +150,13 @@ Search for the returned trace ID. Run `make up` for Standard mode without demo s
 | `TRACEFORGE_TOKEN`, `TRACEFORGE_INGESTION_KEY` | Self-hosted access and ingestion secrets. |
 | `CLICKHOUSE_*` | Self-hosted provisioning and runtime access. See [.env.example](.env.example). |
 
+## Security and privacy
+
 Keep DSNs and database credentials out of Git, browser bundles, and logs. Use TLS for remote export and separate ClickHouse administrative, reader, and writer permissions. Keep local development receivers private. Avoid capturing request bodies, credentials, user identifiers, or sensitive values in telemetry.
 
-## Development
+For a suspected vulnerability, use the repository owner’s private contact channel or GitHub’s **Report a vulnerability** option if available. Omit credentials and live customer telemetry from any report.
+
+## Repository structure
 
 | Directory | Contents |
 | --- | --- |
@@ -101,47 +167,38 @@ Keep DSNs and database credentials out of Git, browser bundles, and logs. Use TL
 | `services`, `examples` | Demo applications and usage examples |
 | `scripts`, `tests` | Provisioning, diagnostics, and regression tests |
 
+## Reproducible benchmarks
+
+Run the disposable Lite ingestion benchmark with Docker and the test dependencies below. It compares stored, queryable spans with successful ingestion acknowledgements.
+
+```sh
+TRACEFORGE_TEST_CLICKHOUSE=1 TRACEFORGE_TEST_LOAD=1 python3 -m pytest -s -q tests/test_local_load.py
+```
+
+The [performance report](docs/hardening.md) records controlled local workloads, hardware and test commands. Those results describe the test environment. Ingestion throughput and latency depend on storage, deployment resources, and request patterns.
+
+## Development and testing
+
+Use Python 3.12 and Node.js 22 to match CI. The database test suite also requires Docker.
+
 ```sh
 python3 -m pip install -r apps/api/requirements.txt pytest==8.4.0 PyYAML==6.0.2
 TRACEFORGE_TEST_CLICKHOUSE=1 python3 -m pytest -q tests
 (cd apps/web && npm ci && npm run typecheck && npm run build)
+node --test tests/test_trace_timing.cjs tests/test_live_refresh.cjs
 make test-node-runtime
 ```
 
-Docker integration tests create disposable ClickHouse and PostgreSQL instances. When contributing, describe the user-facing change, include verification steps, and document any configuration changes.
+Docker integration tests create disposable ClickHouse and PostgreSQL instances.
+
+## Contributing
+
+Open an issue for a reproducible bug or discuss substantial changes before submitting a pull request. Include the user-facing impact, reproduction or verification steps, and any configuration changes. Use synthetic trace fixtures when sharing examples.
 
 ## Current limitations
 
 Retained traces and derived metrics reflect sampling and buffering. The latest span timestamp indicates historical delivery. Framework and driver compatibility depends on the runtime and versions in use, and application-specific work may require custom spans. Dependency edges require recorded cross-service parent–child relationships.
 
-Licensed under [Apache 2.0](LICENSE).
+## License
 
-## Optional Intelligence
-
-Account-enabled workspaces can analyze retained traces with CPU-only historical
-baselines, Isolation Forest, timing-aware span graphs, and DBSCAN incident
-clustering. Open **Intelligence** or choose **Analyze trace** in Trace Explorer.
-See the [Intelligence architecture, API, and evaluation guide](docs/intelligence.md).
-
-### Reading trace timing
-
-Open a trace in **Trace Explorer** to see its full-width waterfall. Select a
-span to open the timing inspector below it. Switch between UTC and your local
-time zone in the trace header. Compact durations use adaptive units, and
-tooltips or technical details retain the recorded precision.
-
-The observed duration runs from the earliest recorded start to the latest
-recorded end. A span's exclusive duration excludes the union of its recorded
-child intervals within its own bounds. The execution breakdown sums exclusive
-work across spans. Parallel branches can contribute at the same instant, so
-that sum can exceed elapsed time. Missing spans and clock skew can affect
-these measurements. Recorded parent links and failure statuses support an
-investigation, while application-level causality requires additional evidence.
-
-Intelligence analyzes a bounded sample of retained traces. Historical
-comparisons depend on enough comparable telemetry. Sampling Studio estimates
-potential retention from the supplied inputs and leaves policy changes to
-the operator.
-
-For local performance measurements, supply-chain findings, and commands to
-reproduce the disposable load tests, see the [hardening report](docs/hardening.md).
+[Apache License 2.0](LICENSE).

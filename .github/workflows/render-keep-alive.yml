@@ -1,0 +1,42 @@
+name: Render keep-alive
+
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: render-keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Render liveness
+        shell: bash
+        env:
+          LIVENESS_URL: https://traceforge-api-in7e.onrender.com/health/live
+        run: |
+          for attempt in 1 2 3; do
+            exit_code=0
+            result=$(curl --silent --show-error --output /dev/null \
+              --connect-timeout 5 --max-time 20 \
+              --write-out '%{http_code} %{time_total}' "$LIVENESS_URL") || exit_code=$?
+            read -r status duration <<< "$result"
+            printf 'Attempt %s: HTTP %s in %ss (curl exit %s)\n' "$attempt" "$status" "$duration" "$exit_code"
+
+            case "$exit_code:$status" in
+              0:2??) exit 0 ;;
+              0:408|0:429|0:5??|6:000|7:000|28:*|52:000|55:*|56:*) ;;
+              *) exit 1 ;;
+            esac
+
+            if (( attempt < 3 )); then
+              sleep "$((attempt * 2))"
+            fi
+          done
+          exit 1

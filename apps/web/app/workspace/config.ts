@@ -12,7 +12,7 @@ export function ingestionEndpoint(host: string | null) {
       if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
         && url.pathname === "/v1/traces") endpoint = url.href;
     } catch {
-      // Show the setup instructions when the endpoint is invalid.
+      return "";
     }
   }
   return endpoint;

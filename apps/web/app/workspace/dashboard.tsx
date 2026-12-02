@@ -20,6 +20,22 @@ const workspacePages = [
   { name: "Service Map", icon: Network }, { name: "Sampling Studio", icon: SlidersHorizontal }, { name: "Integrations", icon: CircleHelp },
 ];
 
+const workspaceViews: Record<string, string> = {
+  "Trace Explorer": "traces", "Service Map": "services", "Sampling Studio": "sampling",
+  Integrations: "integrations", Intelligence: "intelligence",
+};
+
+type WorkspaceEntry = {
+  scroll: number;
+  fromExplorer?: boolean;
+  list?: {
+    minutes: string; search: string; query: string; serviceFilter: string; durationFilter: string;
+    appliedFilters: { service: string; duration: string };
+    traceSort: { column: "start" | "duration"; ascending: boolean };
+    cursorHistory: string[]; failures: boolean; paused: boolean;
+  };
+};
+
 export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, initialPage = "Overview" }: {
   ingestionEndpoint: string; localPreview: boolean; multiUser: boolean; initialPage?: string;
 }) {
@@ -109,11 +125,38 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     }
   }
 
+  const [scrollTarget, setScrollTarget] = useState<number>();
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const id = params.get("trace");
-    if (params.get("view") === "integrations") setPage("Integrations");
-    if (id && /^[0-9a-f]{32}$/.test(id)) { setTraceId(id); setPage("Trace Explorer"); }
+    function restore() {
+      const params = new URLSearchParams(location.search);
+      const id = params.get("trace") ?? "";
+      const validTrace = /^[0-9a-f]{32}$/.test(id) ? id : "";
+      const view = Object.keys(workspaceViews).find(name => workspaceViews[name] === params.get("view"));
+      const entry: WorkspaceEntry | undefined = history.state?.traceforgeWorkspace;
+      setPage(validTrace ? "Trace Explorer" : view === "Intelligence" && !multiUser ? "Overview" : view ?? (location.pathname === "/workspace/settings" ? "Settings" : "Overview"));
+      setTraceId(validTrace);
+      setDetail(previous => previous?.trace_id === validTrace ? previous : undefined);
+      setSelected(undefined);
+      setPalette(false);
+      const list = entry?.list;
+      if (list) {
+        setMinutes(list.minutes);
+        setSearch(list.search);
+        setQuery(list.query);
+        setServiceFilter(list.serviceFilter);
+        setDurationFilter(list.durationFilter);
+        setAppliedFilters(list.appliedFilters);
+        setTraceSort(list.traceSort);
+        setCursorHistory(list.cursorHistory);
+        setFailures(list.failures);
+        setPaused(list.paused);
+      }
+      setScrollTarget(entry?.scroll ?? 0);
+    }
+    const previousRestoration = history.scrollRestoration;
+    history.scrollRestoration = "manual";
+    restore();
+    window.addEventListener("popstate", restore);
     function keyboard(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -122,15 +165,40 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       if (event.key === "Escape") setPalette(false);
     }
     window.addEventListener("keydown", keyboard);
-    return () => window.removeEventListener("keydown", keyboard);
-  }, []);
+    return () => {
+      history.scrollRestoration = previousRestoration;
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("keydown", keyboard);
+    };
+  }, [initialPage, multiUser]);
+
+  useEffect(() => {
+    if (scrollTarget === undefined || loading || sessionLoading) return;
+    function restoreScroll() {
+      window.scrollTo(0, scrollTarget ?? 0);
+      if (Math.abs(window.scrollY - (scrollTarget ?? 0)) <= 1) setScrollTarget(undefined);
+    }
+    const observer = new ResizeObserver(restoreScroll);
+    observer.observe(document.body);
+    const frame = requestAnimationFrame(restoreScroll);
+    const timeout = setTimeout(() => setScrollTarget(undefined), 3000);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
+    };
+  }, [scrollTarget, loading, sessionLoading]);
 
   const [paused, setPaused] = useState(false);
   const [updated, setUpdated] = useState<number>();
   const [refreshError, setRefreshError] = useState("");
   const loadedPath = useRef("");
   const requestConfig = useRef<{path: string; revision: number; token: string}>(null);
-  useEffect(() => { setPaused(localStorage.getItem("traceforge-live-paused") === "1"); }, []);
+  useEffect(() => {
+    if (!history.state?.traceforgeWorkspace?.list) {
+      setPaused(localStorage.getItem("traceforge-live-paused") === "1");
+    }
+  }, []);
   useEffect(() => {
     if (!canView || !refreshIntervals[page] || page === "Integrations") return;
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
@@ -204,18 +272,33 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     });
   }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, paused]);
 
-  function openTrace(id: string) {
-    setPage("Trace Explorer");
+  function navigate(name: string, id = "") {
+    setPalette(false);
+    if (page === name && traceId === id) return;
+    const list = {
+      minutes, search, query, serviceFilter, durationFilter, appliedFilters, traceSort, cursorHistory, failures, paused,
+    };
+    const leaving: WorkspaceEntry = {...history.state?.traceforgeWorkspace, scroll: window.scrollY, list};
+    history.replaceState({...history.state, traceforgeWorkspace: leaving}, "");
+    const entering: WorkspaceEntry = {scroll: 0, fromExplorer: Boolean(id && page === "Trace Explorer" && !traceId)};
+    const view = workspaceViews[name];
+    const url = id ? `/workspace?trace=${id}` : name === "Settings" ? "/workspace/settings" :
+      view ? `/workspace?view=${view}` : "/workspace";
+    history.pushState({traceforgeWorkspace: entering}, "", url);
+    setPage(name);
     setTraceId(id);
     setDetail(undefined);
     setSelected(undefined);
-    history.replaceState(null, "", id ? `/workspace?trace=${id}` : "/workspace");
+    setScrollTarget(0);
   }
 
-  function navigate(name: string) {
-    openTrace("");
-    setPage(name);
-    setPalette(false);
+  function openTrace(id: string) {
+    navigate("Trace Explorer", id);
+  }
+
+  function allTraces() {
+    if (history.state?.traceforgeWorkspace?.fromExplorer) history.back();
+    else navigate("Trace Explorer");
   }
 
   function submit(event: FormEvent) {
@@ -291,8 +374,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 key.endsWith("_seconds") ? `${(value * 1000).toFixed(1)} ms` : value.toLocaleString(undefined, {maximumFractionDigits: 1});
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
-          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
-            onSelect={setSelected} onBack={() => openTrace("")} enabled={multiUser}/> : <>
+          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
+            onSelect={setSelected} onBack={allTraces} enabled={multiUser}/> : <>
             <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search operations or trace IDs"
               value={search} onChange={event => setSearch(event.target.value)}/>
               <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>

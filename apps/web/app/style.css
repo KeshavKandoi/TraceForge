@@ -415,3 +415,26 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .settings-section dd { margin: 0; overflow-wrap: anywhere; }
 .settings-section form { max-width: 400px; }
 .live-active::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: var(--success); }
+
+/* Keep the native select menu and reserve space for a single chevron. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 8px 38px 8px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m4 6 4 4 4-4' stroke='%236b637b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 13px center;
+  background-size: 16px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
+
+select:not([multiple]):not([size]):enabled:hover { border-color: var(--accent); }
+
+@media (forced-colors: active) {
+  select:not([multiple]):not([size]) {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
+  }
+}
