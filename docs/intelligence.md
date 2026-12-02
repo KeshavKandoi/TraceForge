@@ -78,11 +78,13 @@ the incident and model metadata tables using the existing account database role.
 
 The API admits two analyses per process and one per workspace. Trace
 investigations allow up to six seconds to retrieve recorded spans and build
-their graph. After that, optional history and model work has up to three
-seconds, and incident lookup runs concurrently with a 1.5-second budget.
+their graph. After that, optional history and model work uses the remaining deadline up to seven
+seconds, with one second reserved for metadata and the response. Incident
+lookup runs concurrently with a 1.5-second budget.
 The outer ten-second deadline remains in effect. Responses include
 `partial_reasons` when an optional stage cannot finish. A failed or missing
-graph returns an error. CPU workers retain their slots until they finish,
+graph returns an error. Model scoring derives its features from the recorded spans already retrieved.
+CPU workers retain their slots until they finish,
 including after a client or enrichment stage times out.
 
 Intelligence initializes its PostgreSQL tables lazily and once per API
