@@ -206,7 +206,9 @@ def test_timed_out_training_keeps_cpu_admission_bounded(monkeypatch):
     monkeypatch.setattr(intelligence.accounts, "database", database)
 
     async def query(_request, sql, **_params):
-        return [span()] if sql == intelligence.GRAPH_SPAN_QUERY else []
+        if sql == intelligence.GRAPH_SPAN_QUERY:
+            return [span()]
+        return [history_sample(i, _params["end"]) for i in range(45)]
 
     async def run():
         async with application(query) as client:
@@ -214,9 +216,8 @@ def test_timed_out_training_keeps_cpu_admission_bounded(monkeypatch):
                 for workspace in ("one", "one", "two"):
                     response = await client.post(PATH, headers={"fixture-workspace": workspace})
                     assert response.status_code == 200
-                    assert response.json()["partial_reasons"]
-                assert started.is_set() and calls == 2
-                assert (await client.post(PATH, headers={"fixture-workspace": "third"})).status_code == 429
+                    assert response.json()["model"]["state"] == "preparing"
+                assert started.is_set() and calls == 1
             finally:
                 finished.set()
 
@@ -254,24 +255,42 @@ def test_cold_history_completes_and_warm_history_is_reused(monkeypatch):
             return [span(failed=False)]
         await asyncio.sleep(.05)
         assert params["end"] <= START // 1_000_000
-        return [dict(trace_id="2" * 32, start_ms=START // 1_000_000 - 600000,
-                     service="test-service", operation="GET", duration_ms=1,
-                     spans=1, services=1, errors=0, external_ms=0, database_ms=0)]
+        return [history_sample(i, params["end"]) for i in range(45)]
 
     async def run():
         async with application(query) as client:
-            for _ in range(2):
-                response = await client.post(PATH)
-                assert response.status_code == 200
-                assert response.json()["anomaly_score"] == .25
-                assert response.json()["partial_reasons"] == []
-        assert calls == [intelligence.GRAPH_SPAN_QUERY, intelligence.FEATURE_QUERY, intelligence.GRAPH_SPAN_QUERY]
+            initial = await client.post(PATH)
+            assert initial.json()["model"]["state"] == "preparing"
+            await wait_for_model(client)
+            response = await client.post(PATH)
+            assert response.json()["anomaly_score"] == .25
+            assert response.json()["partial_reasons"] == []
+        assert calls.count(intelligence.FEATURE_QUERY) == 1
 
     asyncio.run(run())
 
 
-def test_completed_training_survives_waiter_timeout_with_baseline(monkeypatch):
+def test_training_over_ten_seconds_returns_baseline_and_reuses_model(monkeypatch):
     import threading
+
+    import native
+    from main import app as ingestion_app
+    from test_native import batch
+
+    key = "k" * 48
+    for name, value in {
+        "TRACEFORGE_MODE": "lite", "TRACEFORGE_MULTI_USER": "0", "TRACEFORGE_SAMPLING_RATIO": "1",
+        "TRACEFORGE_TOKEN": "t" * 48, "TRACEFORGE_INGESTION_KEY": key,
+        "CLICKHOUSE_URL": "http://localhost:8123", "CLICKHOUSE_READER_PASSWORD": "reader",
+        "CLICKHOUSE_WRITER_PASSWORD": "writer",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    async def confirm_write(_client, payload, _stats):
+        assert payload
+        return True
+
+    monkeypatch.setattr(native, "write_batch", confirm_write)
 
     release = threading.Event()
     fits = []
@@ -280,7 +299,7 @@ def test_completed_training_survives_waiter_timeout_with_baseline(monkeypatch):
 
     def delayed_fit(history, _features):
         fits.append(len(history))
-        assert release.wait(3)
+        assert release.wait(20)
         return model
 
     monkeypatch.setattr(intelligence, "fit", delayed_fit)
@@ -314,14 +333,134 @@ def test_completed_training_survives_waiter_timeout_with_baseline(monkeypatch):
                     first = (await client.post(PATH)).json()
                     assert first["baseline"]["p95"] == 23
                     assert first["anomaly_score"] is None
-                    assert "Model training reached its time limit." in first["partial_reasons"]
+                    assert first["model"]["state"] == "preparing"
+                    assert not first["partial_reasons"]
                 assert fits == [45] and len(queries) == 1
+                async with ingestion_app.router.lifespan_context(ingestion_app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=ingestion_app), base_url="http://fixture",
+                ) as ingest:
+                    response = await ingest.post("/v1/traces", content=batch().SerializeToString(), headers={
+                        "content-type": "application/x-protobuf", "authorization": f"Bearer {key}",
+                    })
+                    assert response.status_code == 200
+                    assert response.headers["X-TraceForge-Stored-Spans"] == "1"
+                    assert not release.is_set()
+                await asyncio.sleep(10.1)
+                assert (await client.post(PATH)).json()["model"]["state"] == "preparing"
             finally:
                 release.set()
             for _ in range(2):
-                later = (await client.post(PATH)).json()
+                later = await wait_for_model(client)
                 assert later["anomaly_score"] == .25 and not later["partial_reasons"]
             assert fits == [45] and len(queries) == 1
             assert queries[0]["end"] <= START // 1_000_000
+
+    asyncio.run(run())
+
+
+def history_sample(index, end):
+    return dict(trace_id=f"{index + 2:032x}", start_ms=end - index - 1,
+                service="test-service", operation="GET", duration_ms=23,
+                spans=1, services=1, errors=0, external_ms=0, database_ms=0)
+
+
+async def wait_for_model(client):
+    async with asyncio.timeout(3):
+        while True:
+            response = await client.post(PATH)
+            assert response.status_code == 200
+            result = response.json()
+            if result["model"]["state"] != "preparing":
+                return result
+            await asyncio.sleep(.01)
+
+
+def test_failed_training_retains_baseline_and_can_recover(monkeypatch):
+    attempts = []
+
+    def fit(_rows, _features):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise RuntimeError("fixture fit failed")
+        return SimpleNamespace(decision_function=lambda _values: [.25])
+
+    @asynccontextmanager
+    async def skip_storage(*_args):
+        raise intelligence.HTTPException(503, "fixture storage unavailable")
+        yield
+
+    monkeypatch.setattr(intelligence, "fit", fit)
+    monkeypatch.setattr(intelligence.accounts, "database", skip_storage)
+
+    async def query(_request, sql, **params):
+        if sql == intelligence.GRAPH_SPAN_QUERY:
+            return [span(failed=False)]
+        return [history_sample(index, params["end"]) for index in range(45)]
+
+    async def run():
+        async with application(query) as client:
+            assert (await client.post(PATH)).json()["model"]["state"] == "preparing"
+            failed = await wait_for_model(client)
+            assert failed["model"]["state"] == "training_failed"
+            assert failed["baseline"]["p95"] == 23
+            assert (await client.post(PATH)).json()["model"]["state"] == "training_failed"
+            assert len(attempts) == 1
+            monkeypatch.setattr(intelligence, "TRAIN_RETRY_SECONDS", 0)
+            assert (await client.post(PATH)).json()["model"]["state"] == "preparing"
+            assert (await wait_for_model(client))["anomaly_score"] == .25
+            assert len(attempts) == 2
+
+    asyncio.run(run())
+
+
+def test_expired_model_scores_while_refreshing_but_never_for_older_cutoff(monkeypatch):
+    import threading
+
+    clock = [0.0]
+    fits = []
+    refresh = threading.Event()
+    real_monotonic = intelligence.time.monotonic
+
+    def fit(rows, _features):
+        fits.append(rows[-1]["start_ms"])
+        if len(fits) > 1:
+            assert refresh.wait(3)
+        return SimpleNamespace(decision_function=lambda _values: [.25])
+
+    @asynccontextmanager
+    async def skip_storage():
+        raise intelligence.HTTPException(503, "fixture storage unavailable")
+        yield
+
+    monkeypatch.setattr(intelligence, "fit", fit)
+    monkeypatch.setattr(intelligence, "time", SimpleNamespace(monotonic=lambda: real_monotonic() + clock[0]))
+    monkeypatch.setattr(intelligence.accounts, "database", skip_storage)
+
+    async def query(request, sql, **params):
+        if sql == intelligence.GRAPH_SPAN_QUERY:
+            row = span(failed=False)
+            if request.url.path.endswith(f"/{'2' * 32}/analyze"):
+                offset = intelligence.CACHE_SECONDS * 1_000_000_000
+                for key in ("start_ns", "end_ns"):
+                    row[key] = str(int(row[key]) - offset)
+            return [row]
+        return [history_sample(index, params["end"]) for index in range(45)]
+
+    async def run():
+        async with application(query) as client:
+            await client.post(PATH)
+            assert (await wait_for_model(client))["anomaly_score"] == .25
+            clock[0] = intelligence.CACHE_SECONDS + 1
+            try:
+                stale = (await client.post(PATH)).json()
+                assert stale["model"]["state"] == "preparing"
+                assert stale["anomaly_score"] == .25
+                older = (await client.post(PATH.replace(TRACE, "2" * 32))).json()
+                assert older["model"]["state"] == "preparing"
+                assert older["anomaly_score"] is None
+            finally:
+                refresh.set()
+            assert (await wait_for_model(client))["model"]["state"] == "ready"
+            assert len(fits) == 2
 
     asyncio.run(run())

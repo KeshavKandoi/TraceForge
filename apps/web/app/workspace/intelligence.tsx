@@ -41,10 +41,14 @@ export type Investigation = {
   related_incidents: Incident[];
 };
 
+export class AnalysisRequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function intelligence<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/intelligence/${path}`, { cache: "no-store", ...options });
   const data = await response.json();
-  if (!response.ok) throw new Error(response.status === 429
+  if (!response.ok) throw new AnalysisRequestError(response.status, response.status === 429
     ? "Analysis is busy. Wait a moment and retry."
     : typeof data.detail === "string" ? data.detail : "Analysis is temporarily unavailable. Retry shortly.");
   return data;
@@ -70,6 +74,9 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
       <strong>Partial analysis</strong>
       <ul>{result.partial_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
+    {result.model?.state === "preparing" && <p role="status">Preparing model. Recorded span findings and available historical data are shown below.</p>}
+    {result.model?.state === "training_failed" && <p role="alert">Model training failed. Recorded findings are available. Retry analysis shortly.</p>}
+    {result.model?.state === "ready" && result.anomaly_score !== null && <p>Model ready</p>}
     {result.model?.state === "insufficient_data" && <p>There are too few historical samples for a model score. Recorded span findings are available below.</p>}
     {!significant && <p className="timing-badge">{result.historical_incomplete ? "No recorded failure detected. Historical anomaly assessment is incomplete." : "No significant issue detected"}</p>}
     <div className="investigation-metrics">
