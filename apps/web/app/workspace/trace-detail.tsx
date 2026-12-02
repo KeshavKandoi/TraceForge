@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronsDown, ChevronsUp, Columns3, Ellipsis, GitFork, Maximize, Minimize, ScanLine, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { absoluteTime, compactTimestamp, durationLabel, timelineTicks, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
 
@@ -192,7 +193,11 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
   const timelineWidth = 430 * zoom;
   const matches = (span: Span) => `${span.operation} ${span.service} ${span.span_id}`.toLowerCase().includes(search.trim().toLowerCase());
   const services = useMemo(() => [...new Set([...timing.byId.values()].map(span => span.service))], [timing]);
-  const palette = new Map(services.map((name, i) => [name, colors[i % colors.length]]));
+  const palette = new Map(services.map(name => {
+    let hash = 0;
+    for (const letter of name) hash = (31 * hash + letter.charCodeAt(0)) >>> 0;
+    return [name, colors[hash % colors.length]];
+  }));
   const marked = new Set(critical);
   const percent = (value: bigint | null) => value !== null && timing.duration ? Number(value) / Number(timing.duration) * 100 : 0;
   const opened = new Set<string>();
@@ -207,6 +212,26 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
     if (concealed) hidden.add(row.id);
     return search.trim() ? matches(timing.byId.get(row.id)!) : !concealed;
   });
+  const hierarchy = new Map(rows.map(row => [row.id, row]));
+  const lastChild = new Map(rows.map(row => [row.parent, row.id]));
+  const ticks = timelineTicks(timing.duration, timelineWidth);
+  const grid = ticks.slice(1).flatMap(tick => {
+    const position = percent(tick) + "%";
+    return percent(tick) < 100 ? ["transparent " + position, "var(--line) " + position,
+      "var(--line) calc(" + position + " + 1px)", "transparent calc(" + position + " + 1px)"] : [];
+  });
+  const gridBackground = grid.length ? "linear-gradient(to right, " + grid.join(",") + ")" : undefined;
+  function connector(id: string, depth: number, parentId: string) {
+    const x = Math.min(depth - 1, 4) * 9 + 5;
+    let path = `M${x},0 V50 M${x},50 H46`;
+    if (lastChild.get(parentId) !== id) path += ` M${x},50 V100`;
+    let ancestor = hierarchy.get(parentId);
+    for (let lane = Math.min(depth - 2, 3); lane >= 0 && ancestor?.parent; lane--) {
+      if (lastChild.get(ancestor.parent) !== ancestor.id) path += ` M${lane * 9 + 5},0 V100`;
+      ancestor = hierarchy.get(ancestor.parent);
+    }
+    return path;
+  }
   const columns = ["Service", "Operation", "Kind", "Absolute start", "Absolute end", "Start offset", "End offset", "Inclusive", "Exclusive", "Status", ...(relationships ? ["Parent delay", "Sibling gap", "Sibling overlap"] : [])];
   const raw = (e: SpanTiming) => [e.span.service, e.span.operation, e.span.kind ?? "", e.range?.start, e.range?.end, e.startOffset, e.endOffset, e.inclusive, e.exclusive, e.span.failed ? "Failed" : "No error recorded", e.parentDelay, e.gap, e.overlap];
   const filtered = view === "table" ? [...timing.timings.values()].filter(({span}) =>
@@ -219,6 +244,11 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
     return sort.descending ? -result : result;
   }) : [];
   const picked = selected && timing.timings.get(selected.span_id);
+  function hideBranches(collapse: boolean) {
+    if (collapse) onDismiss();
+    setSearch("");
+    setClosed(collapse ? new Set(timing.timings.keys()) : new Set());
+  }
 
   return <div className="timing-layout">
     <section className={`panel timeline-panel${full ? " expanded-timeline" : ""}`} onKeyDown={event => { if (event.key === "Escape") setFull(false); }}>
@@ -227,33 +257,51 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
         <button aria-pressed={view === "waterfall"} onClick={() => setView("waterfall")}>Waterfall</button>
         <button aria-pressed={view === "table"} onClick={() => setView("table")}>Span table</button>
       </div>
-      {timing.parallel > 0 && <p className="timing-badge">{timing.parallel} parent spans with overlapping branches</p>}
+      {timing.parallel > 0 && <p className="timing-badge">{timing.parallel} {timing.parallel === 1 ? "parent span" : "parent spans"} with overlapping branches</p>}
       {view === "waterfall" ? <>
-        <div className="controls timeline-controls">
-          <button disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value / 2))}>Zoom out</button>
-          <button disabled={zoom >= 16} onClick={() => setZoom(value => Math.min(16, value * 2))}>Zoom in</button>
-          <button onClick={() => {setZoom(1); viewport.current?.scrollTo({left:0, top:0});}}>Fit to trace</button>
-          <button onClick={() => { setClosed(new Set()); setSearch(""); }}>Expand all</button>
-          <button onClick={() => { onDismiss(); setSearch(""); setClosed(new Set(timing.timings.keys())); }}>Collapse all</button>
-          <button aria-pressed={extra} onClick={() => setExtra(value => !value)}>Timing columns</button>
-          <button aria-pressed={full} onClick={() => setFull(value => !value)}>{full ? "Exit fullscreen" : "Fullscreen"}</button>
-          <input aria-label="Find spans in waterfall" placeholder="Find spans" value={search} onChange={event => setSearch(event.target.value)}/>
-          <span aria-live="polite">{zoom}×</span>
+        <div className="waterfall-toolbar" aria-label="Waterfall controls">
+          <label className="waterfall-search"><Search size={15} aria-hidden="true"/>
+            <input aria-label="Find spans in waterfall" placeholder="Find spans" value={search} onChange={event => setSearch(event.target.value)}/>
+          </label>
+          <div className="waterfall-group" role="group" aria-label="Timeline zoom">
+            <button aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value / 2))}><ZoomOut size={16}/></button>
+            <span className="waterfall-zoom" aria-live="polite">{zoom}×</span>
+            <button aria-label="Zoom in" title="Zoom in" disabled={zoom >= 16} onClick={() => setZoom(value => Math.min(16, value * 2))}><ZoomIn size={16}/></button>
+            <button aria-label="Fit to trace" title="Fit to trace" onClick={() => {setZoom(1); viewport.current?.scrollTo({left:0, top:0});}}><ScanLine size={16}/></button>
+          </div>
+          <div className="waterfall-group waterfall-hierarchy-controls" role="group" aria-label="Span hierarchy">
+            <button aria-label="Expand all" title="Expand all" onClick={() => hideBranches(false)}><ChevronsDown size={16}/></button>
+            <button aria-label="Collapse all" title="Collapse all" onClick={() => hideBranches(true)}><ChevronsUp size={16}/></button>
+          </div>
+          <button className="waterfall-columns" aria-label="Timing columns" title="Toggle timing columns" aria-pressed={extra} onClick={() => setExtra(value => !value)}><Columns3 size={16}/></button>
+          <button aria-label={full ? "Exit fullscreen" : "Fullscreen"} title={full ? "Exit fullscreen" : "Fullscreen"} aria-pressed={full} onClick={() => setFull(value => !value)}>{full ? <Minimize size={16}/> : <Maximize size={16}/>}</button>
+          <details className="waterfall-overflow">
+            <summary aria-label="More waterfall controls" title="More waterfall controls"><Ellipsis size={17}/></summary>
+            <div>
+              <button onClick={() => hideBranches(false)}>Expand all</button>
+              <button onClick={() => hideBranches(true)}>Collapse all</button>
+              <button aria-pressed={extra} onClick={() => setExtra(value => !value)}>Timing columns</button>
+            </div>
+          </details>
         </div>
         <ul className="timeline-legend" aria-label="Service colors">{services.map(name => <li key={name}><i style={{background:palette.get(name)}}/>{name}</li>)}</ul>
+        <p className="waterfall-scroll-hint">Scroll sideways to see durations and the timeline.</p>
         <div className={`timing-scroll${extra ? " with-offsets" : ""}`} ref={viewport} tabIndex={0} aria-label="Scrollable span timeline">
-          <div style={{ minWidth: `${420 + timelineWidth + (extra ? 110 : 0)}px` }}>
+          <div style={{ minWidth: "calc(var(--waterfall-fixed) + " + (timelineWidth + (extra ? 110 : 0)) + "px)" }}>
             <div className="timing-row timing-ruler">
-              <strong className="timing-operation">Operation</strong><strong>Duration</strong>{extra && <strong>Start / end</strong>}
-              <div className="ruler">{timelineTicks(timing.duration, timelineWidth).map(step =>
+              <span aria-hidden="true"/><strong>Operation</strong><strong>Duration</strong>{extra && <strong>Start / end</strong>}
+              <div className="ruler">{ticks.map(step =>
                 <small key={String(step)} style={{left:`${percent(step)}%`}}>{step === 0n ? "0 ms" : durationLabel(step)}</small>)}</div>
             </div>
-            {rows.map(({id, depth}, index) => {
+            {rows.map(({id, depth, parent}, index) => {
               const entry = timing.timings.get(id)!;
               const {span} = entry;
               const left = percent(entry.startOffset), width = percent(entry.inclusive);
               return <div key={id} className={`timing-row${selected?.span_id === id ? " timing-selected" : ""}${marked.has(id) ? " critical-span" : ""}`}>
-                <div className="timing-operation" style={{ paddingInlineStart: Math.min(depth, 8) * 9 }}>
+                <div className="waterfall-tree" title={parent ? `Depth ${depth} · Parent ${timing.byId.get(parent)?.operation ?? "unavailable"}` : "Root branch"}>
+                  {parent && <svg aria-hidden="true" viewBox="0 0 70 100" preserveAspectRatio="none">
+                    <path d={connector(id, depth, parent)} vectorEffect="non-scaling-stroke"/>
+                  </svg>}
                   {entry.children.length > 0 && <button aria-label={closed.has(id) && !opened.has(id) ? "Expand children" : "Collapse children"}
                     aria-expanded={!closed.has(id) || opened.has(id)} onClick={() => {
                       const next = new Set(closed);
@@ -264,7 +312,9 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
                       }
                       setClosed(next);
                     }}>{closed.has(id) && !opened.has(id) ? "+" : "−"}</button>}
-                  <button data-index={index} aria-pressed={selected?.span_id === id} onClick={() => onSelect(span)}
+                </div>
+                <div className="timing-operation">
+                  <button data-index={index} title={span.operation + " · " + span.service} aria-pressed={selected?.span_id === id} onClick={() => onSelect(span)}
                     onKeyDown={event => {
                       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
                       event.preventDefault();
@@ -272,17 +322,21 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
                       viewport.current?.querySelector<HTMLButtonElement>(`[data-index="${next}"]`)?.focus();
                     }}>
                     <span>{span.operation}</span>
-                    <small>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}{span.failed ? " · Failed" : " · No error"}</small>
+                    <small className="waterfall-metadata">
+                      <span className="waterfall-service"><i style={{background:palette.get(span.service)}}/>{span.service}</span>
+                      <span className="waterfall-kind">{span.kind?.toUpperCase() || "—"}</span>
+                      {Boolean(span.failed) && <span className="failed waterfall-failure">Failed</span>}
+                      {entry.parallel && <span className="waterfall-parallel" title="Overlapping children"><GitFork size={13} aria-hidden="true"/> <span>Parallel</span></span>}
+                    </small>
                   </button>
                 </div>
                 <div className="timing-numbers"><Duration value={entry.inclusive}/>{extra && <small>Exclusive <Duration value={entry.exclusive}/></small>}</div>
                 {extra && <div className="timing-numbers"><Duration value={entry.startOffset}/><br/><Duration value={entry.endOffset}/></div>}
-                <div className="timing-track" title={`${span.operation} · ${ms(entry.inclusive)} inclusive · ${ms(entry.exclusive)} exclusive`}>
+                <div className="timing-track" style={{backgroundImage:gridBackground}} title={`${span.operation} · ${ms(entry.inclusive)} inclusive · ${ms(entry.exclusive)} exclusive`}>
                   {entry.range && (width > 0 ?
                     <div className={`timing-bar${span.failed ? " timing-failed" : ""}`}
-                      style={{left:`${left}%`, width:`${width}%`, backgroundColor:palette.get(span.service)}}/> :
+                      style={{left:`${left}%`, width:`${width}%`, backgroundColor:palette.get(span.service)}}><span>{durationLabel(entry.inclusive)}</span></div> :
                     <div className="timing-marker" aria-label="Zero duration marker" style={{left:`${left}%`, backgroundColor:palette.get(span.service)}}/>)}
-                  {entry.parallel && <small className="timing-parallel">Overlapping children</small>}
                 </div>
               </div>;
             })}

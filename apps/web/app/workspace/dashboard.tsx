@@ -197,10 +197,6 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     setTraceSort(previous => ({ column, ascending: previous.column === column && !previous.ascending }));
   };
 
-  const parts = (username || email.split("@")[0]).match(/[\p{L}\p{N}]+/gu) ?? [];
-  const initials = (parts.length > 1 ? parts.slice(0, 2).map(part => Array.from(part)[0]).join("")
-    : Array.from(parts[0] ?? "TF").slice(0, 2).join("")).toUpperCase();
-
   return <div className="shell" data-collapsed={sidebarCollapsed}>
     <aside>
       <Link className="brand" href="/"><Workflow size={22}/><strong>TraceForge</strong></Link>
@@ -210,9 +206,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           aria-label={name} title={name} onClick={() => navigate(name)}><Icon size={17}/><span>{name}</span></button>)}
       {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/><span>Settings</span></Link>}
       </nav>
-      {signedIn ? <Link className="workspace-avatar" href="/workspace/settings" aria-label="Account settings" title={username || email}>
-        {initials}
-      </Link> : <Link className="workspace-home" href="/">Back to homepage</Link>}
+      {!signedIn && <Link className="workspace-home" href="/">Back to homepage</Link>}
     </aside>
     <main>
       <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
