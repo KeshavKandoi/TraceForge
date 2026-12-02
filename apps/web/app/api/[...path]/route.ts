@@ -21,6 +21,8 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
     const outgoing = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
     const cookie = upstream.headers.get("set-cookie");
     if (cookie) outgoing.set("Set-Cookie", cookie);
+    const retryAfter = upstream.headers.get("retry-after");
+    if (retryAfter) outgoing.set("Retry-After", retryAfter);
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch {
     return Response.json({ detail: "TraceForge API unavailable" }, { status: 503 });

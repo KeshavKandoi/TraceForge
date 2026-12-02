@@ -1,8 +1,9 @@
 "use client";
 
-import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
+import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, RefreshCw, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
 import Intelligence, { analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
@@ -124,9 +125,14 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     return () => window.removeEventListener("keydown", keyboard);
   }, []);
 
+  const [paused, setPaused] = useState(false);
+  const [updated, setUpdated] = useState<number>();
+  const [refreshError, setRefreshError] = useState("");
+  const loadedPath = useRef("");
+  const requestConfig = useRef<{path: string; revision: number; token: string}>(null);
+  useEffect(() => { setPaused(localStorage.getItem("traceforge-live-paused") === "1"); }, []);
   useEffect(() => {
-    if (!canView || page === "Integrations" || page === "Sampling Studio" || page === "Settings" || page === "Intelligence") return;
-    const controller = new AbortController();
+    if (!canView || !refreshIntervals[page] || page === "Integrations") return;
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
     if (appliedFilters.service) path += `&service=${encodeURIComponent(appliedFilters.service)}`;
     if (appliedFilters.duration) path += `&minimum_ms=${encodeURIComponent(appliedFilters.duration)}`;
@@ -135,40 +141,68 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     if (page === "Overview") path = `${multiUser ? "overview" : "metrics"}?minutes=${minutes}`;
     if (page === "Service Map") path = `services/graph?minutes=${minutes}`;
     if (page === "Trace Explorer" && traceId) path = `traces/${traceId}`;
-    setLoading(true);
-    setError("");
-    setWriterUnavailable(false);
-    fetch(`/api/${path}`, { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal: controller.signal })
-      .then(async response => {
+    const initial = loadedPath.current !== path;
+    const prior = requestConfig.current;
+    requestConfig.current = {path, revision, token};
+    if (paused && !initial && prior?.path === path && prior.revision === revision && prior.token === token) return;
+    if (initial) {
+      setLoading(true);
+      setError("");
+      setUpdated(undefined);
+      setWriterUnavailable(false);
+    }
+    setRefreshError("");
+    let checkStorage = initial;
+    return liveRefresh(paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 : refreshIntervals[page], async signal => {
+      try {
+        const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
+        const response = await fetch(`/api/${path}`, options);
+        if (response.status === 401 && multiUser && !signal.aborted) signInAgain();
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new RefreshError(response, typeof result?.detail === "string" ? result.detail : "Request failed");
+        }
         const result = await response.json();
-        if (response.status === 401 && multiUser && !controller.signal.aborted) signInAgain();
-        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Request failed");
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
+        loadedPath.current = path;
         if (page === "Overview" && multiUser) setOverview(result);
         else if (page === "Overview") setMetrics(result);
         else if (page === "Service Map") setGraph(result);
         else if (traceId) {
           const trace: Detail = result;
           setDetail(trace);
-          setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id)
-            );
-        }
-        else {
-          setRows(result.items);
+          setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id) ?? previous);
+        } else {
+          const unique = [...new Map<string, Trace>(result.items.map((trace: Trace) => [trace.trace_id, trace])).values()];
+          setRows(unique);
           setNext(result.next_cursor ?? "");
-          if (!result.items.length && !cursor && !query && !failures && !appliedFilters.service && !appliedFilters.duration) {
-            void fetch("/api/ingestion/status", { signal: controller.signal, cache: "no-store" })
-              .then(response => response.json())
-              .then(status => {
-                if (!controller.signal.aborted) setWriterUnavailable(status.writerUnavailable === true);
-              }).catch(() => {});
+          if (unique.length) setWriterUnavailable(false);
+          else if (checkStorage && !cursor && !query && !failures && !appliedFilters.service && !appliedFilters.duration) {
+            checkStorage = false;
+            const status = await fetch("/api/ingestion/status", { signal, cache: "no-store" })
+              .then(reply => reply.json()).catch(() => null);
+            if (!signal.aborted) setWriterUnavailable(status?.writerUnavailable === true);
           }
         }
-      })
-      .catch(reason => { if (!controller.signal.aborted) setError(String(reason.message)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters]);
+        if (!signal.aborted) {
+          setUpdated(Date.now());
+          setError("");
+          setRefreshError("");
+        }
+      } catch (reason) {
+        if (!signal.aborted) {
+          const message = reason instanceof RefreshError
+            ? reason.status === 429 ? "Rate limited" : reason.status === 401 ? "Session expired" : "Refresh failed"
+            : "Connection unavailable";
+          setRefreshError(message);
+          if (loadedPath.current !== path) setError(reason instanceof Error ? reason.message : message);
+        }
+        throw reason;
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    });
+  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, paused]);
 
   function openTrace(id: string) {
     setPage("Trace Explorer");
@@ -193,9 +227,6 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
 
   const sortedRows = traceSort.column === "start" ? (traceSort.ascending ? [...rows].reverse() : rows) :
     [...rows].sort((a, b) => (a.duration_ms - b.duration_ms) * (traceSort.ascending ? 1 : -1));
-  const changeTraceSort = (column: "start" | "duration") => {
-    setTraceSort(previous => ({ column, ascending: previous.column === column && !previous.ascending }));
-  };
 
   return <div className="shell" data-collapsed={sidebarCollapsed}>
     <aside>
@@ -225,7 +256,16 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             onChange={event => { setMinutes(event.target.value); setCursorHistory([""]); }}>
             <option value="15">Last 15 minutes</option><option value="60">Last hour</option>
             <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
-          </select><button onClick={() => setRevision(value => value + 1)}>Refresh</button></div>}
+          </select><button type="button" title="Refresh now" aria-label="Refresh now" onClick={() => setRevision(value => value + 1)}><RefreshCw size={16}/></button>
+            <button type="button" className="live-toggle" aria-pressed={!paused} onClick={() => {
+              localStorage.setItem("traceforge-live-paused", paused ? "0" : "1");
+              setPaused(!paused);
+            }}>{paused ? "Resume live" : "Pause live"}</button>
+            <small role="status" className={updated && !paused && !refreshError && !(cursor && !traceId && page === "Trace Explorer") ? "live-active" : ""}>
+              {refreshError || (paused ? "Paused" : cursor && !traceId && page === "Trace Explorer" ? "Live on first page" : updated ? "Live" : "Connecting")}
+              {updated && ` · ${new Date(updated).toLocaleTimeString()}`}
+            </small></div>}
+          {page === "Settings" && signedIn && <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>}
         </div>
         {palette && <form className="panel search" onSubmit={submit}>
           <input autoFocus aria-label="Search traces" placeholder="Search traces" value={search} onChange={event => setSearch(event.target.value)}/>
@@ -235,7 +275,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         {authError && <p role="alert">{authError}</p>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email} username={username} signingOut={authBusy} onSignOut={() => void signOut()}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>
@@ -253,20 +293,28 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             })}
           </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
             onSelect={setSelected} onBack={() => openTrace("")} enabled={multiUser}/> : <>
-            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search traces"
+            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search operations or trace IDs"
               value={search} onChange={event => setSearch(event.target.value)}/>
               <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
               <input aria-label="Minimum duration in milliseconds" placeholder="Min duration (ms)" type="number" min="0" max="31536000000" step="any" value={durationFilter} onChange={event => setDurationFilter(event.target.value)}/>
               <button>Apply filters</button>
+              <button type="button" onClick={() => {
+                setSearch(""); setQuery(""); setServiceFilter(""); setDurationFilter("");
+                setAppliedFilters({service: "", duration: ""}); setFailures(false); setCursorHistory([""]);
+              }}>Clear filters</button>
+              <label>Sort this page <select aria-label="Sort this page"
+                value={`${traceSort.column}:${traceSort.ascending}`} onChange={event => {
+                  const [column, ascending] = event.target.value.split(":");
+                  setTraceSort({column: column === "duration" ? "duration" : "start", ascending: ascending === "true"});
+                }}>
+                <option value="start:false">Newest first</option><option value="start:true">Oldest first</option>
+                <option value="duration:false">Slowest first</option><option value="duration:true">Fastest first</option>
+              </select></label>
               <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label></form>
             <div className="panel table">
               <table className="trace-results"><thead><tr><th>Operation</th><th>Root service</th><th>Services</th>
-                {(["start", "duration"] as const).map(column => <th key={column} aria-sort={traceSort.column === column ?
-                  (traceSort.ascending ? "ascending" : "descending") : "none"}>
-                  <button title="Sort the current page" onClick={() => changeTraceSort(column)}>
-                    {column === "start" ? "Start" : "Duration"} {traceSort.column === column && (traceSort.ascending ? "↑" : "↓")}
-                  </button>
-                </th>)}
+                <th aria-sort={traceSort.column === "start" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Start</th>
+                <th aria-sort={traceSort.column === "duration" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Duration</th>
                 <th>Spans</th><th>Status</th></tr></thead>
                 <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
                   <td><TraceTime nanos={row.start_ns}/></td><td>{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
