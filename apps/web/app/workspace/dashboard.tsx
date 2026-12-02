@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
-import Intelligence, { analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
+import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
 import SpanTimeline, { TraceSummary } from "./trace-detail";
 import { absoluteTime, durationLabel, traceTiming, type Detail, type Span } from "./trace-timing";
@@ -585,14 +585,44 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
   useEffect(() => () => pending.current?.abort(), []);
 
   async function run() {
+    pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setError("");
+    const pollingEnded = "Automatic updates ended while the model was still preparing. Retry analysis to check again.";
     try {
-      setResult(await analyzeTrace(detail.trace_id, controller.signal));
+      let current = await analyzeTrace(detail.trace_id, controller.signal);
+      if (controller.signal.aborted) return;
+      setResult(current);
+      setBusy(false);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
+      for (let attempt = 0; current.model?.state === "preparing" && attempt < 8; attempt++) {
+        await new Promise<void>((resolve, reject) => {
+          function abort() { clearTimeout(timer); reject(signal.reason); }
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          }, Math.min(8000, 1000 * 2 ** attempt));
+          if (signal.aborted) abort();
+          else signal.addEventListener("abort", abort, {once: true});
+        });
+        try {
+          current = await analyzeTrace(detail.trace_id, signal);
+          if (!signal.aborted) setResult(current);
+        } catch (reason) {
+          if (!(reason instanceof AnalysisRequestError) || reason.status !== 429) throw reason;
+        }
+      }
+      if (current.model?.state === "preparing" && !controller.signal.aborted) {
+        setError(pollingEnded);
+      }
     } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Analysis unavailable.");
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error && reason.name === "TimeoutError"
+          ? pollingEnded
+          : reason instanceof Error ? reason.message : "Analysis unavailable.");
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -600,10 +630,10 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
 
   return <div>
     <TraceSummary detail={detail} timing={timing} utc={utc} setUtc={setUtc} onBack={onBack}
-      anomaly={result ? (result.anomaly_score === null ? "Model score unavailable" : result.anomaly_score < 0 ? "Flagged by Isolation Forest" : "No model anomaly") : undefined}/>
+      anomaly={result ? (result.anomaly_score === null ? (result.model?.state === "preparing" ? "Preparing model" : "Model score unavailable") : result.anomaly_score < 0 ? "Flagged by Isolation Forest" : "No model anomaly") : undefined}/>
     {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
     {enabled && <section className="panel">
-      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : error || result?.partial_reasons?.length ? "Retry analysis" : "Analyze trace"}</button>
+      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : error || result?.partial_reasons?.length || result?.model?.state === "training_failed" ? "Retry analysis" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
     <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} onDismiss={() => onSelect(undefined)} critical={result?.graph.critical_span_ids} utc={utc}/>

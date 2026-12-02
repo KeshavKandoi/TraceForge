@@ -7,7 +7,6 @@ import time
 import uuid
 from collections import Counter, OrderedDict
 from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -15,15 +14,15 @@ from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 import accounts
-from intelligence import FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit, incident_groups, safe_label, summarize, utc_now, vector
+from intelligence import ANALYSIS_RUN, FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit, incident_groups, safe_label, summarize, utc_now, vector
 from queries import DURATION, ERROR, STAMP, TRACE_END, TRACE_ID, WORKSPACE_FILTER
 
 LOG = logging.getLogger("uvicorn.error.intelligence")
-ANALYSIS_RUN = ContextVar("intelligence_run", default="-")
 TRAIN_LIMIT = 1200
 WINDOW_LIMIT = 300
 CACHE_LIMIT = 8
 CACHE_SECONDS = 300
+TRAIN_RETRY_SECONDS = 15
 MAX_SPANS = 1000
 ANALYSIS_SECONDS = 10
 ESSENTIAL_SECONDS = 6
@@ -175,6 +174,7 @@ def create_router(authorize, query):
     active = set()
     cpu_slots = asyncio.Semaphore(2)
     training = {}
+    training_failures = OrderedDict()
     histories = OrderedDict()
     storage_lock = asyncio.Lock()
     storage_ready = False
@@ -195,7 +195,15 @@ def create_router(authorize, query):
         if cpu_slots.locked():
             raise HTTPException(429, "Analysis CPU capacity is busy. Try again shortly")
         await cpu_slots.acquire()
-        task = asyncio.create_task(asyncio.to_thread(operation, *args))
+        scheduled = time.monotonic()
+
+        def invoke():
+            if operation is fit:
+                LOG.info("intelligence_stage run=%s stage=model_worker_schedule outcome=ok duration_ms=%.1f",
+                         ANALYSIS_RUN.get(), (time.monotonic() - scheduled) * 1000)
+            return operation(*args)
+
+        task = asyncio.create_task(asyncio.to_thread(invoke))
 
         def release_cpu(finished):
             cpu_slots.release()
@@ -271,7 +279,7 @@ def create_router(authorize, query):
             else:
                 cache.popitem(last=False)
 
-    async def trained(request, cutoff, days, stage=None, on_history=None):
+    async def trained(request, cutoff, days, stage=None, on_history=None, *, wait=True):
         workspace = request.state.workspace
         feature_names = tuple(name for name in FEATURES if name in
                               os.getenv("TRACEFORGE_INTELLIGENCE_FEATURES", ",".join(FEATURES)).split(",")) or FEATURES
@@ -288,8 +296,17 @@ def create_router(authorize, query):
                 on_history(item[1])
             return (*item[1:], False)
 
+        stale = item if item and item[2] is not None and time.monotonic() - item[0] < 2 * CACHE_SECONDS else None
         start = cutoff - days * 86400000
+        failed_at = training_failures.get(key)
         saved = histories.get(key)
+        if not wait and failed_at is not None and time.monotonic() - failed_at < TRAIN_RETRY_SECONDS:
+            history = saved[1] if saved else (stale[1] if stale else [])
+            if on_history:
+                on_history(history)
+            if stale:
+                return history, stale[2], {**stale[3], "state": "training_failed"}, False
+            return history, None, {"state": "training_failed", "samples": len(history)}, False
         flight = training.get(key)
         if flight is not None:
             history, task = flight
@@ -303,13 +320,17 @@ def create_router(authorize, query):
                 history = saved[1]
             else:
                 history = await measured("history_query", extract, request, start, cutoff, TRAIN_LIMIT)
-                histories[key] = (time.monotonic(), history)
-                histories.move_to_end(key)
-                trim_model_cache()
+                if stale is None:
+                    histories[key] = (time.monotonic(), history)
+                    histories.move_to_end(key)
+                    trim_model_cache()
             task = None
         if on_history:
             on_history(history)
-        if stage:
+        if not wait and len(history) < MIN_SAMPLES:
+            return history, None, {"state": "insufficient_data", "samples": len(history),
+                                    "minimum_samples": MIN_SAMPLES}, False
+        if stage and wait:
             stage("Model training")
 
         async def fit_and_cache():
@@ -324,24 +345,37 @@ def create_router(authorize, query):
             cache.move_to_end(key)
             histories.pop(key, None)
             trim_model_cache()
+            await store_model(workspace, status)
             return history, model, status
 
         fresh = task is None
         if fresh:
-            if len(training) >= 2 or cpu_slots.locked():
+            if len(training) >= 1 or cpu_slots.locked():
+                if not wait:
+                    if stale:
+                        return history, stale[2], {**stale[3], "state": "preparing"}, False
+                    return history, None, {"state": "preparing", "samples": len(history)}, False
                 raise HTTPException(429, "Analysis CPU capacity is busy. Try again shortly")
             task = asyncio.create_task(fit_and_cache())
             training[key] = (history, task)
 
             def finish(completed):
                 training.pop(key, None)
-                if not completed.cancelled():
-                    completed.exception()
+                if not completed.cancelled() and completed.exception() is not None:
+                    training_failures[key] = time.monotonic()
+                    training_failures.move_to_end(key)
+                    while len(training_failures) > CACHE_LIMIT:
+                        training_failures.popitem(last=False)
+                    LOG.warning("intelligence_model_training_failed run=%s", ANALYSIS_RUN.get())
+                else:
+                    training_failures.pop(key, None)
 
             task.add_done_callback(finish)
+        if not wait:
+            if stale:
+                return history, stale[2], {**stale[3], "state": "preparing"}, False
+            return history, None, {"state": "preparing", "samples": len(history)}, False
         history, model, status = await asyncio.shield(task)
-        if fresh and stage is None:
-            await store_model(workspace, status)
         return history, model, status, fresh
 
     async def store_model(workspace, status):
@@ -475,10 +509,9 @@ def create_router(authorize, query):
             historical, status, score, incidents = baseline([]), {"state": "unavailable"}, None, []
             partial = []
             historical_incomplete = False
-            fresh = False
 
             async def enrich_model():
-                nonlocal historical, status, score, graph, fresh, historical_incomplete
+                nonlocal historical, status, score, graph, historical_incomplete
                 stage = "Historical query"
 
                 def update_stage(value):
@@ -495,7 +528,8 @@ def create_router(authorize, query):
                 try:
                     # Reserve time for optional model metadata and the response.
                     async with asyncio.timeout_at(min(deadline - 1, asyncio.get_running_loop().time() + ENRICHMENT_SECONDS)):
-                        _, model, status, fresh = await trained(request, span_start, 7, update_stage, use_history)
+                        _, model, status, _ = await trained(request, span_start, 7, update_stage, use_history, wait=False)
+                        historical_incomplete = status["state"] in {"preparing", "training_failed"}
                         if model is not None:
                             stage = "Model scoring"
                             if len(rows) <= MAX_SPANS and max(int(row["end_ns"]) for row in rows) // 1000000 + 1 - span_start <= 86400000:
@@ -528,8 +562,6 @@ def create_router(authorize, query):
                     partial.append("Related incident storage is temporarily unavailable.")
 
             await asyncio.gather(enrich_model(), enrich_incidents())
-            if fresh:
-                await store_model(workspace, status)
             candidates = [item for item in graph["candidate_ranking"] if item["score"] > 0 and item["evidence"]]
             root_duration = (int(root["end_ns"]) - int(root["start_ns"])) / 1e6
             significant_issue = any(row["failed"] for row in rows) or (score is not None and score < 0) or (

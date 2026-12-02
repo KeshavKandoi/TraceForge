@@ -1,11 +1,15 @@
 """Bounded, deterministic analysis of retained telemetry."""
 from bisect import bisect_right
 from collections import Counter, defaultdict
+import logging
 import re
+import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from math import log1p
 from statistics import median, variance
 
+ANALYSIS_RUN = ContextVar("intelligence_run", default="-")
 MIN_SAMPLES = 40
 FEATURES = ("duration_ms", "spans", "services", "errors", "database_ms", "external_ms")
 SCHEMA_VERSION = 1
@@ -197,10 +201,19 @@ def vector(row, features=FEATURES):
 def fit(rows, features=FEATURES):
     if len(rows) < MIN_SAMPLES:
         return None
+    started = time.perf_counter()
     from sklearn.ensemble import IsolationForest
+    imported = time.perf_counter()
+    features_matrix = [vector(row, features) for row in rows]
+    extracted = time.perf_counter()
 
     model = IsolationForest(n_estimators=48, max_samples=min(256, len(rows)), random_state=11, contamination=.05, n_jobs=1)
-    model.fit([vector(row, features) for row in rows])
+    model.fit(features_matrix)
+    logging.getLogger("uvicorn.error.intelligence").info(
+        "intelligence_fit_profile run=%s samples=%s import_ms=%.1f features_ms=%.1f estimator_ms=%.1f",
+        ANALYSIS_RUN.get(), len(rows), (imported - started) * 1000, (extracted - imported) * 1000,
+        (time.perf_counter() - extracted) * 1000,
+    )
     return model
 
 

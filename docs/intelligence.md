@@ -78,8 +78,9 @@ the incident and model metadata tables using the existing account database role.
 
 The API admits two analyses per process and one per workspace. Trace
 investigations allow up to six seconds to retrieve recorded spans and build
-their graph. After that, optional history and model work uses the remaining deadline up to seven
-seconds, with one second reserved for metadata and the response. Incident
+their graph. History lookup has a separate bounded budget. A cold trace
+investigation returns the graph and any available historical baseline while
+the model fits in the background. Incident
 lookup runs concurrently with a 1.5-second budget.
 The outer ten-second deadline remains in effect. Responses include
 `partial_reasons` when an optional stage cannot finish. A failed or missing
@@ -97,14 +98,18 @@ the connection-stage measurements dominate after deployment.
 Uvicorn logs `intelligence_stage` records with an opaque run ID, stage,
 outcome and elapsed milliseconds. Correlate trace retrieval, history
 retrieval, model fit and scoring, graph work, PostgreSQL checkout,
-initialization, and incident lookup by run ID. These records omit workspace
+initialization, and incident lookup by run ID. The fit logs also distinguish
+worker scheduling, scikit-learn import, feature extraction, and estimator
+fitting. These records omit workspace
 and trace IDs, SQL, and credentials.
 
 The combined model and history cache holds eight entries for five minutes.
 Training for the same workspace, cutoff bucket, history window and feature
-set shares one task. A timed-out waiter leaves bounded training running,
-and a successful worker publishes its model for the next investigation.
-Historical comparisons use retrieved history while model fitting is pending.
+set shares one task. One fit per process can run at a time. A successful
+worker publishes its model independently of the request that started it.
+During refresh, an expired model for the exact same key can still score
+traces for up to five additional minutes. The trace view checks for enrichment
+with backoff for up to eight attempts or 60 seconds and cancels on navigation.
 The cutoff is rounded down to the existing bucket, so the trace being
 evaluated stays outside the training window.
 A restart refits from ClickHouse on the next request using the deterministic
