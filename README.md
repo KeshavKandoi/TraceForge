@@ -115,3 +115,10 @@ Docker integration tests create disposable ClickHouse and PostgreSQL instances. 
 Retained traces and derived metrics reflect sampling and buffering. The latest span timestamp indicates historical delivery. Framework and driver compatibility depends on the runtime and versions in use, and application-specific work may require custom spans. Dependency edges require recorded cross-service parent–child relationships.
 
 Licensed under [Apache 2.0](LICENSE).
+
+## Optional Intelligence
+
+Account-enabled workspaces can analyze retained traces with CPU-only historical
+baselines, Isolation Forest, timing-aware span graphs, and DBSCAN incident
+clustering. Open **Intelligence** or choose **Analyze trace** in Trace Explorer.
+See the [Intelligence architecture, API, and evaluation guide](docs/intelligence.md).
