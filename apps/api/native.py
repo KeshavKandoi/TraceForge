@@ -118,7 +118,8 @@ def timestamp(ns):
     if not 0 < ns <= 2**63 - 1:
         raise ValueError("Invalid timestamp")
     seconds, nanos = divmod(ns, 1_000_000_000)
-    return f"{datetime.fromtimestamp(seconds, timezone.utc):%Y-%m-%d %H:%M:%S}.{nanos:09d}"
+    whole_second = datetime.fromtimestamp(seconds, timezone.utc).isoformat(" ", timespec="seconds")[:-6]
+    return f"{whole_second}.{nanos:09d}"
 
 
 def identifier(value, length):

@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
     if app.state.mode == "lite":
         native.validate_config()
         app.state.sampling_ratio = native.sampling_ratio()
-        app.state.ingestion_slots = asyncio.Semaphore(4)
+    app.state.ingestion_slots = asyncio.Semaphore(4)
     token = os.environ.get("TRACEFORGE_TOKEN", "")
     if len(token) < 32 or token.startswith("replace-with-"):
         raise RuntimeError("Set TRACEFORGE_TOKEN to a random secret of at least 32 characters")
@@ -208,12 +208,24 @@ async def receive_traces(request: Request, lite: bool):
         raise HTTPException(415, message)
     if lite:
         return await native.ingest(request, workspace)
+    slots = request.app.state.ingestion_slots
+    if slots.locked():
+        raise HTTPException(429, "Ingestion capacity reached")
+    async with slots:
+        return await forward_standard_traces(request, workspace, content_type)
+
+
+async def forward_standard_traces(request, workspace, content_type):
     multi_user = request.app.state.multi_user
     payload = bytearray()
-    async for chunk in request.stream():
-        if len(payload) + len(chunk) > 4 * 1024 * 1024:
-            raise HTTPException(413, "Trace batch exceeds 4 MiB")
-        payload.extend(chunk)
+    try:
+        async with asyncio.timeout(10):
+            async for chunk in request.stream():
+                if len(payload) + len(chunk) > native.MAX_BYTES:
+                    raise HTTPException(413, "Trace batch exceeds 4 MiB")
+                payload.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(503, "Trace upload timed out") from None
     if multi_user:
         batch = ExportTraceServiceRequest()
         try:

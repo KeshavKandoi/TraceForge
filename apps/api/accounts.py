@@ -70,8 +70,20 @@ def password_hash(password, salt):
 
 
 async def hash_password(password, salt):
-    async with password_slots:
-        return await asyncio.to_thread(password_hash, password, salt)
+    if password_slots.locked():
+        raise HTTPException(429, "Authentication capacity is busy. Try again shortly",
+                            headers={"Retry-After": "1"})
+    await password_slots.acquire()
+    task = asyncio.create_task(asyncio.to_thread(password_hash, password, salt))
+
+    def release(finished):
+        password_slots.release()
+        if not finished.cancelled():
+            finished.exception()
+
+    # Cancelling the client cannot stop scrypt in its worker thread.
+    task.add_done_callback(release)
+    return await asyncio.shield(task)
 
 
 def enabled(request):
