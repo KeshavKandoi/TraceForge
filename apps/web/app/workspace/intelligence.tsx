@@ -16,7 +16,7 @@ type Model = {
 };
 type Finding = {
   trace_id: string; service: string; operation: string; start_ms: number; duration_ms: number;
-  method: string; anomaly_score: number | null;
+  method: string; anomaly_score: number | null; errors?: number; baseline?: {samples: number; p95: number | null} | null;
 };
 type Overview = {
   model: Model; anomaly_trend: { start_ms: number; count: number }[]; investigations: { trace_id: string; description: string }[]; incidents: Incident[]; anomalies: Finding[];
@@ -75,7 +75,7 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
           <span>Recorded failure chain</span>
           {candidate.failure_chain.map(id => {
             const span = spans.get(id);
-            return span ? <button key={id} onClick={() => onSpan(id)}>{span.service} · {span.operation}</button> :
+            return span ? <button className="failure-chain-node" key={id} onClick={() => onSpan(id)}>{span.service} · {span.operation}<small>{span.kind?.toUpperCase()} · {span.failed ? "Failed" : "No error"}</small></button> :
               <span key={id}>Span unavailable</span>;
           })}
         </div>}
@@ -102,6 +102,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
   const [incidentId, setIncidentId] = useState("");
   const [incident, setIncident] = useState<Incident>();
   const [filter, setFilter] = useState("");
+  const [incidentState, setIncidentState] = useState("");
   const [severity, setSeverity] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -191,6 +192,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
           ["Sustained regressions", data.regressions.length],
         ].map(([label, value]) => <section className="panel metric" key={label}><span>{label}</span><strong>{value}</strong></section>)}
       </div>
+      <div className="intelligence-grid">
       <section className="panel">
         <h2>Model readiness</h2>
         <p>Isolation Forest · {data.model.samples} historical samples · {data.model.operation_baselines ?? 0} operation baselines ready</p>
@@ -198,21 +200,24 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
           <p>At least {data.model.additional_samples} more historical samples are needed to train this model.</p>}
         <small>{data.model.features.join(" · ")} · Clustering uses DBSCAN. Cold-start findings require observed failures or adequate statistical history.</small>
       </section>
-      <section className="panel">
+      <section className="panel wide-panel">
         <h2>Incidents</h2>
         <div className="controls">
           <input aria-label="Search incidents" placeholder="Search service or operation" value={filter} onChange={event => setFilter(event.target.value)}/>
+          <select aria-label="Incident status" value={incidentState} onChange={event => setIncidentState(event.target.value)}>
+            <option value="">All statuses</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option>
+          </select>
           <select aria-label="Incident severity" value={severity} onChange={event => setSeverity(event.target.value)}>
             <option value="">All severities</option><option value="high">High</option><option value="warning">Warning</option>
           </select>
         </div>
         {data.incidents.length > 0 && <div className="table"><table>
-          <thead><tr><th>Incident</th><th>Severity</th><th>State</th><th>Retained traces</th></tr></thead>
-          <tbody>{data.incidents.filter(item => (!severity || item.severity === severity)
+          <thead><tr><th>Incident</th><th>Severity</th><th>Status</th><th>Retained traces</th><th>First observed</th><th>Last observed</th></tr></thead>
+          <tbody>{data.incidents.filter(item => (!severity || item.severity === severity) && (!incidentState || item.state === incidentState)
             && `${item.service} ${item.operation}`.toLowerCase().includes(filter.toLowerCase())).map(item => <tr key={item.id}>
             <td><button onClick={() => setIncidentId(item.id)}>{item.service} · {item.operation}</button></td>
             <td><span className={`severity-badge ${item.severity === "high" ? "severity-high" : ""}`}>{item.severity}</span></td>
-            <td>{item.state}</td><td>{item.retained_trace_count}</td>
+            <td>{item.state}</td><td>{item.retained_trace_count}</td><td>{new Date(item.first_ms).toLocaleString()}</td><td>{new Date(item.last_ms).toLocaleString()}</td>
           </tr>)}</tbody>
         </table></div>}
         {!data.incidents.length && <p>No clustered incidents yet.</p>}
@@ -249,9 +254,15 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <section className="panel">
         <h2>Anomalous traces</h2>
         {!data.anomalies.length && <p>No anomalies were detected in the retained analysis sample.</p>}
-        <ul className="intelligence-list">{data.anomalies.slice(0, 24).map(item =>
-          <li key={item.trace_id}><button onClick={() => onTrace(item.trace_id)}>{item.service} · {item.operation}</button>
-            <small>{item.duration_ms.toFixed(1)} ms · {item.method.replaceAll("_", " ")}</small></li>)}</ul>
+        {!!data.anomalies.length && <div className="table"><table>
+          <thead><tr><th>Operation</th><th>Observed</th><th>Historical P95</th><th>Detection</th><th>Recorded status</th></tr></thead>
+          <tbody>{data.anomalies.slice(0, 24).map(item => <tr key={item.trace_id}>
+            <td><button onClick={() => onTrace(item.trace_id)}>{item.operation}</button><small>{item.service}</small></td>
+            <td>{item.duration_ms.toFixed(2)} ms</td>
+            <td>{item.baseline && item.baseline.samples >= 40 && item.baseline.p95 !== null ? `${item.baseline.p95.toFixed(2)} ms` : "Insufficient history"}</td>
+            <td>{item.method.replaceAll("_", " ")}{item.anomaly_score != null && <small>Score {item.anomaly_score.toFixed(3)}</small>}</td>
+            <td>{item.errors == null ? "Unavailable" : item.errors ? "Failed" : "No error"}</td>
+          </tr>)}</tbody></table></div>}
       </section>
       <section className="panel">
         <h2>Sustained performance changes</h2>
@@ -263,6 +274,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
         </li>)}</ul>
       </section>
       <SamplingRecommendations data={data.sampling}/>
+      </div>
     </>}
   </>;
 }

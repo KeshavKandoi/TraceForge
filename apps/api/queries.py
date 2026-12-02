@@ -52,6 +52,7 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
     sql = f"""
         SELECT TraceId AS trace_id, min({STAMP}) AS start_ns,
           argMin(toString(SpanName), (not empty(ParentSpanId), Timestamp, SpanId)) AS operation,
+          argMinIf(toString(ServiceName), (Timestamp, SpanId), empty(ParentSpanId)) AS root_service,
           arraySort(groupUniqArray(ServiceName)) AS services,
           (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms,
           uniqExact(SpanId) AS span_count, max({ERROR}) AS failed

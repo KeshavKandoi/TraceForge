@@ -1,15 +1,16 @@
 "use client";
 
 import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
+import ThemeToggle from "../theme-toggle";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import SettingsForm from "./settings-form";
 import Intelligence, { analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
 import SpanTimeline, { TraceSummary } from "./trace-detail";
-import { traceTiming, type Detail, type Span } from "./trace-timing";
+import { absoluteTime, durationLabel, traceTiming, type Detail, type Span } from "./trace-timing";
 
-type Trace = { trace_id: string; start_ns: string; operation: string; services: string[]; duration_ms: number; span_count: number; failed: boolean };
+type Trace = { trace_id: string; start_ns: string; operation: string; root_service?: string | null; services: string[]; duration_ms: number; span_count: number; failed: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
 type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
 type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
@@ -151,7 +152,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           const trace: Detail = result;
           setDetail(trace);
           setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id)
-            ?? trace.spans.find(span => span.failed) ?? trace.spans[0]);
+            );
         }
         else {
           setRows(result.items);
@@ -217,6 +218,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     <main>
       <header><button type="button" className="sidebar-toggle" onClick={() => setSidebarCollapsed(value => !value)}
         aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed}><PanelLeft size={17}/></button><span>Workspace <ChevronRight size={13}/> <strong>{page}</strong></span>
+        <ThemeToggle/>
         <button onClick={() => setPalette(!palette)}><Search size={15}/> Search <kbd>⌘ K</kbd></button>
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
       </header>
@@ -266,7 +268,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
               <button>Apply filters</button>
               <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label></form>
             <div className="panel table">
-              <table><thead><tr><th>Operation</th><th>Services</th>
+              <table className="trace-results"><thead><tr><th>Operation</th><th>Root service</th><th>Services</th>
                 {(["start", "duration"] as const).map(column => <th key={column} aria-sort={traceSort.column === column ?
                   (traceSort.ascending ? "ascending" : "descending") : "none"}>
                   <button title="Sort the current page" onClick={() => changeTraceSort(column)}>
@@ -274,9 +276,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                   </button>
                 </th>)}
                 <th>Spans</th><th>Status</th></tr></thead>
-                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.services.join(", ")}</td>
-                  <td><TraceTime nanos={row.start_ns}/></td><td>{row.duration_ms.toFixed(2)} ms</td>
-                  <td>{row.span_count}</td><td className={row.failed ? "failed" : ""}>{row.failed ? "Error" : "No error recorded"}</td></tr>)}</tbody></table>
+                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
+                  <td><TraceTime nanos={row.start_ns}/></td><td>{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
+                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed ? "is-failed" : ""}`}>{row.failed ? "Failed" : "No error"}</span></td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
                 ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
                 : <p>No retained traces match these filters.</p>)}
@@ -295,7 +297,78 @@ function TraceTime({ nanos }: { nanos: string }) {
   const minutes = Math.round((started.getTime() - Date.now()) / 60000);
   const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" })
     .format(Math.abs(minutes) < 60 ? minutes : Math.round(minutes / 60), Math.abs(minutes) < 60 ? "minute" : "hour");
-  return <time dateTime={started.toISOString()} title={started.toLocaleString()}>{relative}</time>;
+  return <time dateTime={started.toISOString()} title={absoluteTime(BigInt(nanos), false)}>{relative}</time>;
+}
+
+function DependencyDiagram({graph, selected, onSelect}: {graph: Graph; selected?: string; onSelect: (service: string) => void}) {
+  const [zoom, setZoom] = useState(100);
+  const [full, setFull] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const positions = new Map<string, {x: number; y: number}>();
+  const incoming = new Map(graph.nodes.map(({service}) => [service, 0]));
+  const outgoing = new Map<string, string[]>();
+  const levels = new Map<string, number>();
+  for (const {source, target} of graph.edges) {
+    if (!incoming.has(source) || !incoming.has(target) || source === target) continue;
+    incoming.set(target, (incoming.get(target) ?? 0) + 1);
+    const targets = outgoing.get(source) ?? [];
+    targets.push(target);
+    outgoing.set(source, targets);
+  }
+  const pending = [...incoming].filter(([, count]) => count === 0).map(([service]) => service);
+  for (let index = 0; index < pending.length; index++) {
+    const source = pending[index];
+    for (const target of outgoing.get(source) ?? []) {
+      levels.set(target, Math.max(levels.get(target) ?? 0, (levels.get(source) ?? 0) + 1));
+      const remaining = (incoming.get(target) ?? 1) - 1;
+      incoming.set(target, remaining);
+      if (remaining === 0) pending.push(target);
+    }
+  }
+  const rowsByLevel = new Map<number, number>();
+  for (const {service} of graph.nodes) {
+    const level = levels.get(service) ?? 0;
+    const row = rowsByLevel.get(level) ?? 0;
+    positions.set(service, {x: level * 240 + 32, y: row * 98 + 30});
+    rowsByLevel.set(level, row + 1);
+  }
+  const width = (Math.max(0, ...rowsByLevel.keys()) + 1) * 240;
+  const height = Math.max(1, ...rowsByLevel.values()) * 98;
+  return <div className={full ? "dependency-diagram expanded-timeline panel" : "dependency-diagram"}
+    onKeyDown={event => { if (event.key === "Escape") setFull(false); }}>
+    <div className="controls">
+      <button onClick={() => setZoom(value => Math.max(40, value - 20))}>Zoom out</button>
+      <button onClick={() => setZoom(value => Math.min(200, value + 20))}>Zoom in</button>
+      <button onClick={() => { setZoom(Math.max(40, Math.min(100, Math.floor((viewport.current?.clientWidth ?? width) * 100 / width)))); viewport.current?.scrollTo(0, 0); }}>Fit graph</button>
+      <button aria-pressed={full} onClick={() => setFull(value => !value)}>{full ? "Exit fullscreen" : "Fullscreen"}</button>
+    </div>
+    <div ref={viewport} className="dependency-viewport" tabIndex={0} aria-label="Scrollable service graph">
+      <svg width={width * zoom / 100} height={height * zoom / 100} viewBox={`0 0 ${width} ${height}`} aria-label="Observed service connections">
+        <defs><marker id="dependency-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 Z" fill="context-stroke"/>
+        </marker></defs>
+        {graph.edges.map(edge => {
+          const from = positions.get(edge.source), to = positions.get(edge.target);
+          if (!from || !to) return null;
+          const right = to.x > from.x;
+          const x1 = from.x + (right ? 180 : 0), x2 = to.x + (right ? 0 : 180);
+          const y1 = from.y + 19, y2 = to.y + 19;
+          const bend = Math.max(24, Math.abs(x2-x1)/2);
+          const direction = right ? 1 : -1;
+          return <path key={JSON.stringify([edge.source, edge.target])} className={Number(edge.failed_calls) > 0 ? "dependency-failed" : ""}
+            markerEnd="url(#dependency-arrow)" d={`M${x1},${y1} C${x1+bend*direction},${y1} ${x2-bend*direction},${y2} ${x2},${y2}`}>
+            <title>{edge.source} → {edge.target} · {edge.retained_calls} retained calls</title>
+          </path>;
+        })}
+        {graph.nodes.map(({service}) => {
+          const {x,y} = positions.get(service)!;
+          return <foreignObject key={service} x={x} y={y} width={180} height={38}>
+            <button aria-pressed={selected === service} title={service} onClick={() => onSelect(service)}>{service}</button>
+          </foreignObject>;
+        })}
+      </svg>
+    </div>
+  </div>;
 }
 
 function ServiceDependencies({ graph }: { graph?: Graph }) {
@@ -314,6 +387,7 @@ function ServiceDependencies({ graph }: { graph?: Graph }) {
         {edges.length > 0 && <label>Zoom <input type="range" min="100" max="200" value={zoom}
           onChange={event => setZoom(Number(event.target.value))}/></label>}
       </div>
+      {graph && <DependencyDiagram graph={graph} selected={service} onSelect={setSelected}/>}
       <p>Showing direct dependencies from retained parent and child spans.</p>
       {edges.length ? <div className="dependency-scroll" tabIndex={0} aria-label="Dependency diagram">
         <ul style={{ minWidth: `${zoom}%` }}>{edges.map(edge => <li key={JSON.stringify([edge.source, edge.target])}>
@@ -460,7 +534,7 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
 }
 
 function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
-  detail: Detail; selected?: Span; onSelect: (span: Span) => void; onBack: () => void; enabled: boolean;
+  detail: Detail; selected?: Span; onSelect: (span: Span | undefined) => void; onBack: () => void; enabled: boolean;
 }) {
   const [result, setResult] = useState<Investigation>();
   const [utc, setUtc] = useState(true);
@@ -492,7 +566,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
       <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
-    <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} critical={result?.graph.critical_span_ids} utc={utc}/>
+    <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} onDismiss={() => onSelect(undefined)} critical={result?.graph.critical_span_ids} utc={utc}/>
     {result && <InvestigationPanel result={result} spans={timing.byId} timings={timing.timings} onSpan={id => {
       const match = detail.spans.find(span => span.span_id === id);
       if (match) onSelect(match);
