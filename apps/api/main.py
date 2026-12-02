@@ -18,6 +18,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 
 import accounts
 import native
+from intelligence_api import create_router
 
 from queries import (
     GRAPH_QUERY, LITE_METRICS_QUERY, OVERVIEW_OPERATIONS_QUERY, OVERVIEW_QUERY,
@@ -238,6 +239,9 @@ async def receive_traces(request: Request, lite: bool):
     if upstream.status_code != 200:
         raise HTTPException(503, "Trace ingestion temporarily unavailable")
     return Response(content=upstream.content, media_type="application/x-protobuf")
+
+
+app.include_router(create_router(authorize, clickhouse))
 
 
 @app.get("/health")
