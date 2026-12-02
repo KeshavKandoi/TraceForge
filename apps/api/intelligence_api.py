@@ -366,7 +366,14 @@ def create_router(authorize, query):
         record = analyses.get((request.state.workspace, trace_id))
         if not record or time.monotonic()-record[0] >= CACHE_SECONDS:
             raise HTTPException(404, "No recent analysis for this trace")
-        return record[1]
+        result = record[1]
+        incidents = [item for item in await persist(request.state.workspace, []) if trace_id in item["traces"]]
+        report = [
+            {**section, "text": f"{len(incidents)} incident records include this trace."}
+            if section["title"] == "Related incidents" else section
+            for section in result["report"]
+        ]
+        return {**result, "related_incidents": incidents, "report": report}
 
     @router.get("/incidents/{incident_id}")
     async def incident(incident_id: str, request: Request, response: Response):

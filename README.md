@@ -122,3 +122,23 @@ Account-enabled workspaces can analyze retained traces with CPU-only historical
 baselines, Isolation Forest, timing-aware span graphs, and DBSCAN incident
 clustering. Open **Intelligence** or choose **Analyze trace** in Trace Explorer.
 See the [Intelligence architecture, API, and evaluation guide](docs/intelligence.md).
+
+### Reading trace timing
+
+Open a trace in **Trace Explorer** to see its full-width waterfall. Select a
+span to open the timing inspector below it. Switch between UTC and your local
+time zone in the trace header. Compact durations use adaptive units, and
+tooltips or technical details retain the recorded precision.
+
+The observed duration runs from the earliest recorded start to the latest
+recorded end. A span's exclusive duration excludes the union of its recorded
+child intervals within its own bounds. The execution breakdown sums exclusive
+work across spans. Parallel branches can contribute at the same instant, so
+that sum can exceed elapsed time. Missing spans and clock skew can affect
+these measurements. Recorded parent links and failure statuses support an
+investigation, while application-level causality requires additional evidence.
+
+Intelligence analyzes a bounded sample of retained traces. Historical
+comparisons depend on enough comparable telemetry. Sampling Studio estimates
+potential retention from the supplied inputs and leaves policy changes to
+the operator.

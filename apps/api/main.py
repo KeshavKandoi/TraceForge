@@ -121,6 +121,7 @@ class TraceRow(BaseModel):
     trace_id: str
     start_ns: str
     operation: str
+    root_service: str | None = None
     services: list[str]
     duration_ms: float
     span_count: int
