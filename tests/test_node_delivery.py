@@ -128,9 +128,18 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 alice_cookies = httpx.Cookies(api.cookies)
                 assert api.get("/api/v1/integrations/status").json()["connected"] is False
                 payload, trace_ids = verify_delivery(api, admin, origin, cert, workspace_key, accepted)
+                investigation = f"/api/v1/intelligence/traces/{next(iter(trace_ids))}/analyze"
+                analysis = api.post(investigation)
+                assert analysis.status_code == 200, analysis.text
+                assert analysis.json()["model"]["state"] == "insufficient_data"
+                intelligence = api.get("/api/v1/intelligence/overview")
+                assert intelligence.status_code == 200, intelligence.text
+                assert intelligence.json()["summary"]["retained_traces"] == 2
                 assert int(api.get("/api/v1/integrations/status").json()["latest_span_start_ms"]) > 0
                 api.cookies.clear()
                 assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
+                assert api.post(investigation).status_code == 404
+                assert api.get("/api/v1/intelligence/overview").json()["summary"]["retained_traces"] == 0
                 assert api.get("/api/v1/traces").json()["items"] == []
                 assert api.get("/api/v1/overview").json()["trend"] == []
                 assert api.get("/api/v1/overview").json()["services"] == []
@@ -158,6 +167,44 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                     assert diagnose_ingestion.main() == 0
                 if os.getenv("TRACEFORGE_TEST_PYTHON_BIN"):
                     verify_python_artifact(api, admin, origin, cert, workspace_key, tmp_path, accepted)
+                history = ExportTraceServiceRequest.FromString(payload)
+                scope = history.resource_spans[0].scope_spans[0]
+                template = type(scope.spans[0])()
+                template.CopyFrom(scope.spans[0])
+                del scope.spans[:]
+                for index in range(45):
+                    stored = scope.spans.add()
+                    stored.CopyFrom(template)
+                    stored.trace_id = (index+1).to_bytes(16, "big")
+                    stored.start_time_unix_nano = time.time_ns() - (7200 + index) * 10**9
+                    stored.end_time_unix_nano = stored.start_time_unix_nano + (index%4+1) * 10**6
+                assert api.post("/v1/traces", headers=headers, content=history.SerializeToString()).status_code == 200
+                query_statistics = []
+
+                async def capture_query_statistics(response):
+                    if b"maxIf" in response.request.content and b"AS database_ms" in response.request.content:
+                        await response.aread()
+                        query_statistics.append(response.json()["statistics"])
+
+                app.state.client.event_hooks["response"].append(capture_query_statistics)
+                try:
+                    trained = api.get("/api/v1/intelligence/overview?days=8")
+                finally:
+                    app.state.client.event_hooks["response"].remove(capture_query_statistics)
+                assert len(query_statistics) == 2
+                print("Intelligence fixture query costs", json.dumps({
+                    "route_ms": round(trained.elapsed.total_seconds()*1000, 2), "queries": query_statistics,
+                }))
+                assert trained.status_code == 200, trained.text
+                assert trained.json()["model"]["state"] == "ready"
+                assert trained.json()["model"]["samples"] == 45
+                assert api.get("/api/v1/intelligence/models/status").json()["samples"] == 45
+                with httpx.Client(base_url=origin, verify=ssl.create_default_context(cafile=str(cert))) as guest:
+                    assert guest.get("/api/v1/intelligence/overview").status_code == 401
+                with monkeypatch.context() as disabled:
+                    disabled.setenv("TRACEFORGE_INTELLIGENCE", "0")
+                    assert api.get("/api/v1/intelligence/overview").status_code == 404
+                    assert api.get("/api/v1/traces").status_code == 200
                 monkeypatch.setenv("CLICKHOUSE_WRITER_PASSWORD", "invalid-fixture-password")
                 assert api.post("/v1/traces", headers=headers, content=b"").status_code == 200
                 assert api.post("/v1/traces", headers=headers, content=payload).status_code == 503
