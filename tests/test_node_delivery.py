@@ -167,6 +167,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                     assert diagnose_ingestion.main() == 0
                 if os.getenv("TRACEFORGE_TEST_PYTHON_BIN"):
                     verify_python_artifact(api, admin, origin, cert, workspace_key, tmp_path, accepted)
+                if project := os.getenv("TRACEFORGE_TEST_NODE_PROJECT"):
+                    verify_three_service_timing(api, origin, cert, workspace_key, project)
                 history = ExportTraceServiceRequest.FromString(payload)
                 scope = history.resource_spans[0].scope_spans[0]
                 template = type(scope.spans[0])()
@@ -402,3 +404,114 @@ def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
     for trace_id in python_ids:
         detail = api.get(f"/api/v1/traces/{trace_id}").json()
         assert "private-fixture-data" not in json.dumps(detail)
+
+
+def verify_three_service_timing(api, origin, cert, key, project):
+    """Exercise sequential, failed, slow and parallel calls with the published Node runtime."""
+    from contextlib import ExitStack
+    import selectors
+
+    app_source = r"""
+const http = require("node:http");
+const { setTimeout: wait } = require("node:timers/promises");
+const { context, trace } = require("@opentelemetry/api");
+const [role, downstream] = process.argv.slice(1);
+function call(path) {
+  return new Promise((resolve, reject) => {
+    http.get({host:"127.0.0.1", port:Number(downstream), path}, response => {
+      response.resume();
+      response.once("end", () => resolve(response.statusCode));
+    }).once("error", reject);
+  });
+}
+const server = http.createServer(async (request, response) => {
+  response.setHeader("x-test-trace", trace.getSpan(context.active())?.spanContext().traceId ?? "");
+  let status = 200;
+  try {
+    if (role === "database") {
+      await wait(request.url === "/slow" ? 1780 : request.url === "/fail" ? 150 : 60);
+      if (request.url === "/fail") status = 500;
+    } else if (role === "gateway" && request.url === "/parallel") {
+      const results = await Promise.all([call("/fast"), call("/slow")]);
+      status = Math.max(...results);
+    } else {
+      status = await call(request.url);
+    }
+  } catch {
+    status = 502;
+  }
+  response.writeHead(status).end();
+});
+server.listen(0, "127.0.0.1", () => console.log("PORT " + server.address().port));
+"""
+    def run_service(stack, role, downstream):
+        env = {name: value for name, value in os.environ.items() if not name.startswith(("OTEL_", "NODE_OPTIONS"))}
+        env.update(TRACEFORGE_DSN=f"{origin}/v1/traces#{key}", NODE_EXTRA_CA_CERTS=str(cert),
+                   NODE_OPTIONS="--require=@traceforge-cloud/node", OTEL_SERVICE_NAME=f"rca-{role}")
+        process = subprocess.Popen(["node", "-e", app_source, role, str(downstream)], cwd=project, env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.communicate(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+        stack.callback(stop)
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and selector.select(max(0, deadline-time.monotonic())):
+                line = process.stdout.readline()
+                if line.startswith(b"PORT "):
+                    return int(line.split()[1])
+                if not line:
+                    break
+        pytest.fail(f"{role} test service did not start")
+
+    cases = [("fast", 200, 5), ("fail", 500, 5), ("slow", 200, 5), ("parallel", 200, 9)]
+    ids = {}
+    with ExitStack() as stack:
+        database = run_service(stack, "database", 0)
+        payment = run_service(stack, "payment", database)
+        gateway = run_service(stack, "gateway", payment)
+        for name, status, _ in cases:
+            response = httpx.get(f"http://127.0.0.1:{gateway}/{name}", timeout=5)
+            assert response.status_code == status
+            ids[name] = response.headers["x-test-trace"]
+            assert len(ids[name]) == 32
+
+    captures = {}
+    for name, _, count in cases:
+        trace_id = ids[name]
+        for _ in range(20):
+            response = api.get(f"/api/v1/traces/{trace_id}")
+            if response.status_code == 200 and len(response.json()["spans"]) == count:
+                break
+            time.sleep(.2)
+        else:
+            pytest.fail(f"Expected {count} retained spans for {name}, got HTTP {response.status_code}")
+        detail = response.json()
+        analysis_response = api.post(f"/api/v1/intelligence/traces/{trace_id}/analyze")
+        assert analysis_response.status_code == 200, analysis_response.text
+        analysis = analysis_response.json()
+        assert set(analysis["graph"]["services"]) == {"rca-gateway", "rca-payment", "rca-database"}
+        captures[name] = {"detail": detail, "analysis": analysis}
+        if name == "fast":
+            assert not analysis["significant_issue"]
+            assert any("No significant issue detected" in section["text"] for section in analysis["report"])
+        if name == "fail":
+            assert analysis["significant_issue"]
+            assert analysis["graph"]["candidate_ranking"][0]["service"] == "rca-database"
+        if name in {"slow", "parallel"}:
+            assert 1650 <= analysis["graph"]["duration_ms"] < 3000
+        if name == "parallel":
+            assert analysis["graph"]["parallel_parent_count"] >= 1
+    capture = os.getenv("TRACEFORGE_TEST_TIMING_CAPTURE")
+    if capture:
+        Path(capture).write_text(json.dumps(captures))
+    print("Three-service timing fixtures: " + ", ".join(
+        f"{name} {len(bundle['detail']['spans'])} spans / {bundle['analysis']['graph']['duration_ms']:.2f} ms"
+        for name, bundle in captures.items()
+    ))

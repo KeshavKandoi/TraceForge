@@ -1,0 +1,259 @@
+"use client";
+
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { absoluteTime, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
+
+const tabs = ["Overview", "Timing", "Attributes", "Relationships", "Errors", "Events"] as const;
+const colors = ["#6848ce", "#157e80", "#2f69b4", "#946323", "#527746", "#a74483"];
+
+function Facts({ items }: { items: [string, ReactNode][] }) {
+  return <dl className="timing-facts">{items.map(([name, value]) =>
+    <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
+}
+
+function Copy({ value, label }: { value: string | (() => string); label: string }) {
+  const [feedback, setFeedback] = useState("");
+  return <button type="button" onClick={async () => {
+    try { await navigator.clipboard.writeText(typeof value === "function" ? value() : value); setFeedback("Copied"); }
+    catch { setFeedback("Copy failed"); }
+  }}>{feedback || `Copy ${label}`}</button>;
+}
+
+export function TraceSummary({ detail, timing, utc, setUtc, onBack, anomaly }: {
+  detail: Detail; timing: TraceTiming; utc: boolean; setUtc: (utc: boolean) => void; onBack: () => void; anomaly?: string;
+}) {
+  const root = timing.roots[0];
+  const failures = detail.spans.filter(span => span.failed).length;
+  const rootDuration = root ? timing.timings.get(root.span_id)?.inclusive : null;
+  const limitations = [
+    timing.truncated && "Result truncated",
+    timing.missing > 0 && `${timing.missing} missing parents`,
+    timing.skew > 0 && `${timing.skew} child spans outside parent bounds`,
+    timing.roots.length !== 1 && `${timing.roots.length} recorded roots`,
+    timing.disconnected > 0 && `${timing.disconnected} spans in cyclic components`,
+    timing.invalid > 0 && `${timing.invalid} invalid intervals`,
+  ].filter(Boolean);
+  return <section className="panel timing-summary">
+    <div className="controls">
+      <button onClick={onBack}>All traces</button>
+      <code>{detail.trace_id}</code><Copy value={detail.trace_id} label="trace ID"/>
+      <Copy value={() => location.href} label="trace link"/>
+      <label className="timing-zone">Time zone <select value={utc ? "utc" : "local"} onChange={event => setUtc(event.target.value === "utc")}>
+        <option value="utc">UTC</option><option value="local">Local</option>
+      </select></label>
+    </div>
+    <h2>{root?.operation ?? "Trace details"}</h2>
+    <Facts items={[
+      ["Root service", root?.service ?? "Unavailable"],
+      ["Observed envelope", ms(timing.duration)],
+      ["Root request", timing.roots.length === 1 ? ms(rootDuration ?? null) : "Unavailable"],
+      ["Spans · services", `${detail.spans.length} · ${new Set(detail.spans.map(span => span.service)).size}`],
+      ["Status", failures ? `${failures} failed spans` : "No error recorded"],
+      ["Anomaly", anomaly ?? "Analysis unavailable"],
+      ["Recorded start", absoluteTime(timing.start, utc)],
+      ["Recorded end", absoluteTime(timing.end, utc)],
+    ]}/>
+    <p className="timing-note">{limitations.length ? limitations.join(" · ") : "No missing parents detected in the recorded spans."}</p>
+  </section>;
+}
+
+function SpanInspector({ entry, timing, traceId, utc, onSelect }: {
+  entry: SpanTiming; timing: TraceTiming; traceId: string; utc: boolean; onSelect: (span: Span) => void;
+}) {
+  const [tab, setTab] = useState<typeof tabs[number]>("Timing");
+  const { span } = entry;
+  const parent = timing.byId.get(span.parent_id);
+  const siblings = parent ? timing.timings.get(parent.span_id)?.children ?? [] : [];
+  const overlaps = siblings.flatMap(sibling => {
+    const interval = timing.timings.get(sibling.span_id)?.range;
+    if (sibling.span_id === span.span_id || !interval || !entry.range) return [];
+    const start = interval.start > entry.range.start ? interval.start : entry.range.start;
+    const end = interval.end < entry.range.end ? interval.end : entry.range.end;
+    return end > start ? [{ sibling, duration: end - start }] : [];
+  });
+  const failure = span.attributes?.["delivery.failure_reason"];
+  const share = entry.inclusive !== null && timing.duration
+    ? `${(Number(entry.inclusive * 10000n / timing.duration) / 100).toFixed(2)}%` : "Unavailable";
+
+  return <aside className="panel timing-inspector" aria-label="Span inspector">
+    <h2>{span.operation}</h2><p>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}</p>
+    <div className="controls timing-tabs" aria-label="Inspector sections">
+      {tabs.map(item => <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
+    </div>
+    {tab === "Overview" && <>
+      <Facts items={[["Status", span.failed ? "Failed" : "No error recorded"], ["Inclusive", ms(entry.inclusive)], ["Trace envelope share", share]]}/>
+      {([[span.span_id, "span ID"], [span.parent_id, "parent span ID"], [traceId, "trace ID"]] as const).map(([id, label]) =>
+        <div className="controls timing-identifier" key={label}><code>{id || "Unavailable"}</code>{id && <Copy value={id} label={label}/>}</div>)}
+    </>}
+    {tab === "Timing" && <>
+      <Facts items={[
+        ["Absolute start", absoluteTime(entry.range?.start ?? null, utc)],
+        ["Absolute end", absoluteTime(entry.range?.end ?? null, utc)],
+        ["Start offset", ms(entry.startOffset)], ["End offset", ms(entry.endOffset)],
+        ["Inclusive", ms(entry.inclusive)], ["Exclusive", ms(entry.exclusive)],
+        ["Recorded child coverage", ms(entry.coverage)], ["Parent-to-child start delay", ms(entry.parentDelay)],
+        ["Before first recorded child", ms(entry.before)], ["After last recorded child", ms(entry.after)],
+        ["Gap since earlier sibling", ms(entry.gap)], ["Overlap with earlier sibling", ms(entry.overlap)],
+        ["Share of trace envelope", share],
+      ]}/>
+      {parent?.kind?.toLowerCase() === "client" && span.kind?.toLowerCase() === "server" &&
+        <p>Recorded client-to-server start difference · {ms(entry.parentDelay)}. Clock skew can affect this comparison.</p>}
+      {entry.sibling && <p>Earlier sibling with latest end time · {entry.sibling.operation}</p>}
+      <p className="timing-note">Exclusive time excludes the union of recorded child intervals within this span. Timestamp differences can reflect clock skew or asynchronous work.</p>
+    </>}
+    {tab === "Attributes" && (Object.keys(span.attributes ?? {}).length
+      ? <Facts items={Object.entries(span.attributes ?? {})}/> : <p>No recorded span attributes.</p>)}
+    {tab === "Relationships" && <>
+      <h3>Parent</h3>
+      {parent ? <button onClick={() => onSelect(parent)}>{parent.service} · {parent.operation}</button> :
+        <p>{span.parent_id ? "Parent span unavailable." : "No recorded parent."}</p>}
+      <h3>Recorded children</h3>
+      {entry.children.length ? <ul>{entry.children.map(child => <li key={child.span_id}>
+        <button onClick={() => onSelect(child)}>{child.service} · {child.operation}</button></li>)}</ul> : <p>No recorded children.</p>}
+      <h3>Overlapping siblings</h3>
+      {overlaps.length ? <ul>{overlaps.map(({ sibling, duration }) =>
+        <li key={sibling.span_id}><button onClick={() => onSelect(sibling)}>{sibling.operation} · {ms(duration)}</button></li>)}</ul> :
+        <p>No recorded overlap with a sibling.</p>}
+    </>}
+    {tab === "Errors" && <p>{span.failed ? (failure || "Span recorded an error status.") : "No error status recorded."}</p>}
+    {tab === "Events" && (span.event_names?.length ? <ul>{span.event_names.map((event, i) =>
+      <li key={i}><strong>{event}</strong>{span.event_times?.[i] && <div>{span.event_times[i]} (stored)</div>}
+        {span.event_attributes?.[i] && <Facts items={Object.entries(span.event_attributes[i])}/>}</li>)}</ul> : <p>No recorded events.</p>)}
+  </aside>;
+}
+
+export default function SpanTimeline({ timing, traceId, selected, onSelect, critical, utc }: {
+  timing: TraceTiming; traceId: string; selected?: Span; onSelect: (span: Span) => void; critical?: string[]; utc: boolean;
+}) {
+  const [view, setView] = useState<"waterfall" | "table">("waterfall");
+  const [zoom, setZoom] = useState(1);
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const [service, setService] = useState("");
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const [relationships, setRelationships] = useState(false);
+  const [sort, setSort] = useState({column: 3, descending: false});
+  const viewport = useRef<HTMLDivElement>(null);
+  const services = useMemo(() => [...new Set([...timing.byId.values()].map(span => span.service))], [timing]);
+  const palette = new Map(services.map((name, i) => [name, colors[i % colors.length]]));
+  const marked = new Set(critical);
+  const percent = (value: bigint | null) => value !== null && timing.duration ? Number(value) / Number(timing.duration) * 100 : 0;
+  const opened = new Set<string>();
+  let parent = selected && timing.byId.get(selected.parent_id);
+  while (parent && !opened.has(parent.span_id)) {
+    opened.add(parent.span_id);
+    parent = timing.byId.get(parent.parent_id);
+  }
+  const hidden = new Set<string>();
+  const rows = timing.hierarchy.filter(row => {
+    const concealed = !!row.parent && ((closed.has(row.parent) && !opened.has(row.parent)) || hidden.has(row.parent));
+    if (concealed) hidden.add(row.id);
+    return !concealed;
+  });
+  const columns = ["Service", "Operation", "Kind", "Absolute start", "Absolute end", "Start offset", "End offset", "Inclusive", "Exclusive", "Status", ...(relationships ? ["Parent delay", "Sibling gap", "Sibling overlap"] : [])];
+  const raw = (e: SpanTiming) => [e.span.service, e.span.operation, e.span.kind ?? "", e.range?.start, e.range?.end, e.startOffset, e.endOffset, e.inclusive, e.exclusive, e.span.failed ? "Failed" : "No error recorded", e.parentDelay, e.gap, e.overlap];
+  const filtered = view === "table" ? [...timing.timings.values()].filter(({span}) =>
+    (!service || span.service === service) && (!errorsOnly || span.failed) &&
+    `${span.operation} ${span.service} ${span.span_id}`.toLowerCase().includes(search.toLowerCase())
+  ).sort((a, b) => {
+    const left = raw(a)[sort.column], right = raw(b)[sort.column];
+    if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
+    const result = left < right ? -1 : left > right ? 1 : 0;
+    return sort.descending ? -result : result;
+  }) : [];
+  const picked = selected && timing.timings.get(selected.span_id);
+
+  return <div className="timing-layout">
+    <section className="panel timeline-panel">
+      <div className="controls timeline-controls">
+        <h2>Recorded execution</h2>
+        <button aria-pressed={view === "waterfall"} onClick={() => setView("waterfall")}>Waterfall</button>
+        <button aria-pressed={view === "table"} onClick={() => setView("table")}>Span table</button>
+      </div>
+      {timing.parallel > 0 && <p className="timing-badge">{timing.parallel} parent spans with overlapping branches</p>}
+      {view === "waterfall" ? <>
+        <div className="controls timeline-controls">
+          <button disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value / 2))}>Zoom out</button>
+          <button disabled={zoom >= 16} onClick={() => setZoom(value => Math.min(16, value * 2))}>Zoom in</button>
+          <button onClick={() => {setZoom(1); viewport.current?.scrollTo({left:0, top:0});}}>Fit to trace</button>
+          <span aria-live="polite">{zoom}×</span>
+        </div>
+        <div className="timing-scroll" ref={viewport} tabIndex={0} aria-label="Scrollable span timeline">
+          <div style={{ minWidth: `${780 + (zoom - 1) * 430}px` }}>
+            <div className="timing-row timing-ruler">
+              <strong>Operation</strong><strong>Start → end</strong><strong>Inclusive / exclusive</strong>
+              <div className="ruler">{[0n, 1n, 2n, 3n, 4n].map(step =>
+                <small key={String(step)}>{ms(timing.duration === null ? null : timing.duration * step / 4n)}</small>)}</div>
+            </div>
+            {rows.map(({id, depth}, index) => {
+              const entry = timing.timings.get(id)!;
+              const {span} = entry;
+              const left = percent(entry.startOffset), width = percent(entry.inclusive);
+              return <div key={id} className={`timing-row${selected?.span_id === id ? " timing-selected" : ""}${marked.has(id) ? " critical-span" : ""}`}>
+                <div className="timing-operation" style={{ paddingInlineStart: Math.min(depth, 8) * 9 }}>
+                  {entry.children.length > 0 && <button aria-label={closed.has(id) && !opened.has(id) ? "Expand children" : "Collapse children"}
+                    aria-expanded={!closed.has(id) || opened.has(id)} onClick={() => {
+                      const next = new Set(closed);
+                      if (next.has(id) && !opened.has(id)) next.delete(id);
+                      else {
+                        next.add(id);
+                        if (opened.has(id)) onSelect(span);
+                      }
+                      setClosed(next);
+                    }}>{closed.has(id) && !opened.has(id) ? "+" : "−"}</button>}
+                  <button data-index={index} aria-pressed={selected?.span_id === id} onClick={() => onSelect(span)}
+                    onKeyDown={event => {
+                      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                      event.preventDefault();
+                      const next = index + (event.key === "ArrowDown" ? 1 : -1);
+                      viewport.current?.querySelector<HTMLButtonElement>(`[data-index="${next}"]`)?.focus();
+                    }}>
+                    <span>{span.operation}</span>
+                    <small>{span.service} · {span.kind?.toUpperCase() || "Kind unavailable"}{span.failed ? " · Failed" : " · No error"}</small>
+                  </button>
+                </div>
+                <div className="timing-numbers">{ms(entry.startOffset)}<br/>{ms(entry.endOffset)}</div>
+                <div className="timing-numbers">{ms(entry.inclusive)}<br/>{ms(entry.exclusive)}</div>
+                <div className="timing-track" title={`${span.operation} · ${ms(entry.inclusive)} inclusive · ${ms(entry.exclusive)} exclusive`}>
+                  {entry.range && (width > 0 ?
+                    <div className={`timing-bar${span.failed ? " timing-failed" : ""}`}
+                      style={{left:`${left}%`, width:`${width}%`, backgroundColor:palette.get(span.service)}}/> :
+                    <div className="timing-marker" aria-label="Zero duration marker" style={{left:`${left}%`, backgroundColor:palette.get(span.service)}}/>)}
+                  {entry.parallel && <small className="timing-parallel">Overlapping children</small>}
+                </div>
+              </div>;
+            })}
+          </div>
+        </div>
+      </> : <>
+        <div className="controls timing-controls">
+          <input aria-label="Search spans" placeholder="Search spans" value={search} onChange={event => setSearch(event.target.value)}/>
+          <select aria-label="Filter spans by service" value={service} onChange={event => setService(event.target.value)}>
+            <option value="">All services</option>{services.map(name => <option key={name}>{name}</option>)}
+          </select>
+          <label><input type="checkbox" checked={errorsOnly} onChange={event => setErrorsOnly(event.target.checked)}/> Errors only</label>
+        </div>
+        <label className="timing-table-toggle"><input type="checkbox" checked={relationships} onChange={event => {
+          setRelationships(event.target.checked);
+          if (!event.target.checked && sort.column >= 10) setSort({column:3, descending:false});
+        }}/> Show timing relationships</label>
+        <div className="timing-scroll">
+          <table><thead><tr>{columns.map((label, index) =>
+            <th key={label} aria-sort={sort.column === index ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <button onClick={() => setSort({column:index, descending:sort.column === index && !sort.descending})}>{label}</button>
+            </th>)}</tr></thead>
+          <tbody>{filtered.map(entry => <tr key={entry.span.span_id} className={entry.span.span_id === selected?.span_id ? "timing-selected" : ""}>
+            <td>{entry.span.service}</td><td><button onClick={() => onSelect(entry.span)}>{entry.span.operation}</button></td>
+            <td>{entry.span.kind?.toUpperCase() || "Unavailable"}</td>
+            <td>{absoluteTime(entry.range?.start ?? null, utc)}</td><td>{absoluteTime(entry.range?.end ?? null, utc)}</td>
+            <td>{ms(entry.startOffset)}</td><td>{ms(entry.endOffset)}</td><td>{ms(entry.inclusive)}</td><td>{ms(entry.exclusive)}</td>
+            <td>{entry.span.failed ? "Failed" : "No error recorded"}</td>
+            {relationships && <><td>{ms(entry.parentDelay)}</td><td>{ms(entry.gap)}</td><td>{ms(entry.overlap)}</td></>}
+          </tr>)}</tbody></table>
+        </div>
+        {!filtered.length && <p>No spans match the filters.</p>}
+      </>}
+    </section>
+    {picked && <SpanInspector key={picked.span.span_id} entry={picked} timing={timing} traceId={traceId} utc={utc} onSelect={onSelect}/>}
+  </div>;
+}
