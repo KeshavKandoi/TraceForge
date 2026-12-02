@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -172,3 +173,26 @@ def test_lite_returns_backpressure_when_all_ingestion_slots_are_busy(monkeypatch
         finally:
             release.set()
         assert all(request.result().status_code == 200 for request in queued)
+
+
+def test_timestamp_keeps_exact_utc_representation_across_day_boundary():
+    assert native.timestamp(1704067199999999999) == "2023-12-31 23:59:59.999999999"
+    assert native.timestamp(1704067200000000001) == "2024-01-01 00:00:00.000000001"
+    assert native.timestamp(2**63 - 1) == "2262-04-11 23:47:16.854775807"
+
+
+@pytest.mark.parametrize("mode", ["standard", "lite"])
+def test_ingestion_admission_is_bounded(mode, monkeypatch):
+    monkeypatch.setenv("TRACEFORGE_MODE", mode)
+    monkeypatch.setenv("TRACEFORGE_MULTI_USER", "0")
+    monkeypatch.setenv("TRACEFORGE_TOKEN", "a" * 48)
+    monkeypatch.setenv("TRACEFORGE_INGESTION_KEY", "b" * 48)
+    monkeypatch.setenv("CLICKHOUSE_URL", "http://localhost:8123")
+    monkeypatch.setenv("CLICKHOUSE_READER_PASSWORD", "reader")
+    monkeypatch.setenv("CLICKHOUSE_WRITER_PASSWORD", "writer")
+    headers = {"content-type": "application/x-protobuf", "authorization": "Bearer " + "b" * 48}
+    with TestClient(app) as client:
+        app.state.ingestion_slots = asyncio.Semaphore(0)
+        response = client.post("/v1/traces", content=batch().SerializeToString(), headers=headers)
+    assert response.status_code == 429
+    assert "X-TraceForge-Stored-Spans" not in response.headers

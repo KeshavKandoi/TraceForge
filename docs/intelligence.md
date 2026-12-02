@@ -136,3 +136,26 @@ in 109.98 ms over local HTTPS. The two ClickHouse extraction queries each read
 fixture does not measure production-volume query cost. Deployment correlation,
 clustering accuracy against human labels, and real-world accuracy were not
 benchmarked.
+
+### Multi-operation holdout
+
+Run `python3 scripts/evaluate_detector_holdout.py` to compare the detectors
+across three independent seeds. Each run uses 1,000 chronological training,
+300 validation, and 600 final holdout traces. Healthy operations vary by
+latency distribution, topology, and frequency. Faults include database and
+external latency, server errors, retries, and partial traces. The validation
+split chooses the duration and calibrated Isolation Forest thresholds.
+
+| Method | Precision | Recall | F1 | False-positive rate |
+| --- | ---: | ---: | ---: | ---: |
+| Duration threshold | 0.370 | 0.396 | 0.329 | 0.237 |
+| Historical threshold | 1.000 | 0.390 | 0.560 | 0.000 |
+| Isolation Forest default | 0.734 | 0.642 | 0.684 | 0.055 |
+| Isolation Forest calibrated | 0.676 | 0.690 | 0.675 | 0.083 |
+| Calibrated forest, historical threshold, and recorded failures | 0.746 | 0.991 | 0.848 | 0.083 |
+
+Calibration increased false positives and lowered mean standalone F1, so
+the production model and threshold were retained. The hybrid result measures
+this particular synthetic fault mix. It includes deterministic recorded
+errors and is reported separately from standalone model performance. The
+older benchmark uses a different workload and remains a separate reference.
