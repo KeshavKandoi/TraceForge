@@ -318,7 +318,11 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       <nav aria-label="Workspace">
         {pages.map(({ name, icon: Icon }) => <button key={name} aria-current={name === page ? "page" : undefined}
           aria-label={name} title={name} onClick={() => navigate(name)}><Icon size={17}/><span>{name}</span></button>)}
-      {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/><span>Settings</span></Link>}
+      {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" onClick={event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigate("Settings");
+      }} aria-current={page === "Settings" ? "page" : undefined}><Settings size={17}/><span>Settings</span></Link>}
       </nav>
       {!signedIn && <Link className="workspace-home" href="/">Back to homepage</Link>}
     </aside>

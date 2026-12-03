@@ -129,7 +129,7 @@ async def start_session(conn, workspace, response):
 
 
 @router.post("/signup", status_code=201)
-async def signup(data: SignupCredentials, request: Request, response: Response):
+async def signup(data: SignupCredentials, request: Request):
     enabled(request)
     digest = await hash_password(data.password, secrets.token_bytes(16))
     workspace = secrets.token_hex(16)
@@ -140,8 +140,7 @@ async def signup(data: SignupCredentials, request: Request, response: Response):
         )
         if result.rowcount != 1:
             raise HTTPException(409, "Could not create an account with that email")
-        await start_session(conn, workspace, response)
-    return {"signed_in": True}
+    return {"signed_in": False}
 
 
 @router.post("/login")

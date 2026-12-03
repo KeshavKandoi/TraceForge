@@ -24,6 +24,10 @@ def signup(client, origin, prefix):
     request(client, origin, "/api/auth/signup", 201, data=json.dumps(credentials).encode(), headers={
         "Content-Type": "application/json", "Origin": origin,
     })
+    request(client, origin, "/api/auth/session", 401)
+    request(client, origin, "/api/auth/login", data=json.dumps(credentials).encode(), headers={
+        "Content-Type": "application/json", "Origin": origin,
+    })
     assert json.loads(request(client, origin, "/api/auth/session"))["signed_in"]
     return credentials, json.loads(request(client, origin, "/api/integrations/ingestion-key"))["key"]
 

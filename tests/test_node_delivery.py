@@ -124,7 +124,7 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 alice = {"email": "alice@example.com", "password": "delivery-test-alice"}
                 bob = {"email": "bob@example.com", "password": "delivery-test-bob"}
                 assert api.post("/api/v1/auth/signup", json=alice).status_code == 201
-                api.cookies.clear()
+                assert api.get("/api/v1/auth/session").status_code == 401
                 assert api.post("/api/v1/auth/login", json=alice).status_code == 200
                 workspace_key = api.get("/api/v1/integrations/ingestion-key").json()["key"]
                 alice_cookies = httpx.Cookies(api.cookies)
@@ -142,6 +142,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 assert int(api.get("/api/v1/integrations/status").json()["latest_span_start_ms"]) > 0
                 api.cookies.clear()
                 assert api.post("/api/v1/auth/signup", json=bob).status_code == 201
+                assert api.get("/api/v1/auth/session").status_code == 401
+                assert api.post("/api/v1/auth/login", json=bob).status_code == 200
                 assert api.post(investigation).status_code == 404
                 assert api.get(cached_analysis).status_code == 404
                 assert api.get("/api/v1/intelligence/overview").json()["summary"]["retained_traces"] == 0

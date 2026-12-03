@@ -24,11 +24,12 @@ export default function AccountForm({ mode, nextPath }: { mode: "login" | "signu
           ...(signup ? { username: String(values.get("username") ?? "").trim() } : {}) }),
       });
       if (response.ok) {
-        location.assign(nextPath);
+        if (signup) location.replace(`/login?next=${encodeURIComponent(nextPath)}`);
+        else location.assign(nextPath);
         return;
       }
       const result = await response.json();
-      setError(typeof result.detail === "string" ? result.detail : "Could not sign in.");
+      setError(typeof result.detail === "string" ? result.detail : signup ? "Could not create an account." : "Could not sign in.");
     } catch {
       setError("Could not reach the account service.");
     } finally {
