@@ -124,15 +124,17 @@ The [operations guide](docs/operations.md) covers the ClickHouse permissions, Re
 ### Render keep-alive
 
 The **Render keep-alive** workflow sends a GET to the API's lightweight
-`/health/live` endpoint every ten minutes. Merge the workflow into the
+`/health/live` endpoint and to the public frontend homepage every ten minutes.
+Each service has its own job and retry budget. Merge the workflow into the
 repository's default branch with GitHub Actions enabled. Open **Actions →
 Render keep-alive → Run workflow** for a manual check, then inspect the run
 for HTTP status and duration. Disable any other monitor pinging the service
 solely to keep it warm. The workflow runs on GitHub-hosted infrastructure.
 
 Render free web services spin down after 15 minutes without inbound traffic.
-An always-running service can consume up to 744 of the workspace's 750 free
-instance hours in a 31-day month. GitHub can delay or drop scheduled runs and
+Two always-running services in the same workspace would consume up to 1,488
+instance hours in a 31-day month. Render's shared free allowance is 750 hours.
+GitHub can delay or drop scheduled runs and
 disables schedules in inactive public repositories after 60 days. The workflow
 reduces idle spin-downs on a best-effort basis.
 [Render free limits](https://render.com/docs/free) ·
