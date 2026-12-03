@@ -13,22 +13,14 @@ concurrency:
 
 jobs:
   ping:
-    name: Ping Render ${{ matrix.service }}
+    name: Ping TraceForge API
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - service: backend
-            url: https://traceforge-api-in7e.onrender.com/health/live
-          - service: frontend
-            url: https://traceforge-iixk.onrender.com/
     steps:
       - name: Check Render liveness
         shell: bash
         env:
-          LIVENESS_URL: ${{ matrix.url }}
+          LIVENESS_URL: https://traceforge-api-in7e.onrender.com/health/live
         run: |
           for attempt in 1 2 3; do
             exit_code=0

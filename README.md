@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/@traceforge-cloud/node)](https://www.npmjs.com/package/@traceforge-cloud/node)
 [![PyPI](https://img.shields.io/pypi/v/traceforge-observability)](https://pypi.org/project/traceforge-observability/)
 
-[Hosted workspace](https://traceforge-iixk.onrender.com/) · [Node.js on npm](https://www.npmjs.com/package/@traceforge-cloud/node) · [Python on PyPI](https://pypi.org/project/traceforge-observability/)
+[Hosted workspace](https://trace-forge-two.vercel.app/) · [Node.js on npm](https://www.npmjs.com/package/@traceforge-cloud/node) · [Python on PyPI](https://pypi.org/project/traceforge-observability/)
 
 [Operations guide](docs/operations.md) · [Intelligence reference](docs/intelligence.md) · [Performance and testing](docs/hardening.md)
 
@@ -124,16 +124,13 @@ The [operations guide](docs/operations.md) covers the ClickHouse permissions, Re
 ### Render keep-alive
 
 The **Render keep-alive** workflow sends a GET to the API's lightweight
-`/health/live` endpoint and to the public frontend homepage every ten minutes.
-Each service has its own job and retry budget. After the workflow is on the
+`/health/live` endpoint every ten minutes. After the workflow is on the
 default branch, check **Actions → Render keep-alive** for runs triggered by
-`schedule`. Check the time between successful pings for each service against
-Render's 15-minute idle window. **Run workflow** tests both endpoints from a
+`schedule`. Check the time between successful pings against Render's
+15-minute idle window. **Run workflow** tests the endpoint from a
 GitHub-hosted runner. Automatic execution is verified by scheduled runs.
 
 Render free web services spin down after 15 minutes without inbound traffic.
-Two always-running services in the same workspace would consume up to 1,488
-instance hours in a 31-day month. Render's shared free allowance is 750 hours.
 GitHub can delay or drop scheduled runs and
 disables schedules in inactive public repositories after 60 days. The workflow
 reduces idle spin-downs on a best-effort basis.
