@@ -1,5 +1,6 @@
 "use client";
 
+import { Mail, UserRound } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import PasswordInput from "../password-input";
@@ -44,9 +45,16 @@ export default function SettingsForm({ email, username }: { email: string; usern
   }
 
   return <div className="account-settings">
-    <section className="settings-section"><h2>Account</h2><dl>
-      <dt>Email</dt><dd>{email}</dd>{username && <><dt>Username</dt><dd>{username}</dd></>}
-    </dl></section>
+    <section className="settings-section" aria-labelledby="account-heading">
+      <h2 id="account-heading">Account</h2>
+      <div className="settings-profile">
+        <span className="settings-profile-icon"><UserRound size={22} aria-hidden="true" /></span>
+        <div>
+          {username && <p className="settings-profile-name">{username}</p>}
+          <p className="settings-profile-email"><Mail size={16} aria-hidden="true" />{email}</p>
+        </div>
+      </div>
+    </section>
     <section className="settings-section">
       <h2>Security</h2>
       <p>Change the password you use to log in. Other sessions will be signed out.</p>

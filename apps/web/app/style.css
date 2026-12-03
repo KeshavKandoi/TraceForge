@@ -411,8 +411,29 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .account-static .panel { box-shadow: none; }
 .account-settings { max-width: 650px; }
 .settings-section { padding-block: 16px; border-bottom: 1px solid var(--line); }
-.settings-section dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; }
-.settings-section dd { margin: 0; overflow-wrap: anywhere; }
+.settings-profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  max-width: 520px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.settings-profile-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.settings-profile .settings-profile-name { margin: 0; color: var(--text); font-size: 1.1rem; font-weight: 650; overflow-wrap: anywhere; }
+.settings-profile .settings-profile-email { display: flex; align-items: center; gap: 7px; margin: 0; overflow-wrap: anywhere; }
+.settings-profile-email svg { flex: none; }
 .settings-section form { max-width: 400px; }
 .live-active::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: var(--success); }
 
