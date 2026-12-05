@@ -1,0 +1,197 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const { createServer } = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
+const { resolve } = require("node:path");
+const { test } = require("node:test");
+
+const web = resolve(process.env.TRACEFORGE_TEST_WEB || resolve(__dirname, "../../apps/web"));
+const { chromium } = require(resolve(__dirname, "../../apps/web/node_modules/playwright"));
+const cookie = "__Host-traceforge-session";
+const session = "s".repeat(43);
+
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return server.address().port;
+}
+
+test("account submission, outages, reload, and cross-tab revocation", { timeout: 90_000 }, async (t) => {
+  const calls = {};
+  const timings = {};
+  let signedIn = false;
+  let failSession = false;
+  let stallLogin = false;
+  let stallTraces = false;
+  let overviewStatus = 200;
+  const upstream = createServer(async (req, res) => {
+    const path = req.url.split("?")[0].replace("/api/v1/", "");
+    calls[path] = (calls[path] || 0) + 1;
+    const hasCookie = signedIn && req.headers.cookie === `${cookie}=${session}`;
+    const json = (status, body) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (path === "auth/session") {
+      return failSession ? json(503, { detail: "Storage unavailable" }) : hasCookie
+        ? json(200, { signed_in: true, email: "traceforge@example.test" }) : json(401, {});
+    }
+    if (path === "auth/logout") {
+      signedIn = false;
+      res.setHeader("Set-Cookie", `${cookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`);
+      return json(200, { signed_in: false });
+    }
+    if (req.method === "POST") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const account = JSON.parse(body);
+      if (stallLogin && path === "auth/login") return;
+      await delay(700);
+      if (path === "auth/signup") return json(201, { signed_in: false });
+      if (account.password !== "fixture-password") return json(401, { detail: "Invalid email or password" });
+      signedIn = true;
+      res.setHeader("Set-Cookie", `${cookie}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax`);
+      return json(200, { signed_in: true });
+    }
+    if (!hasCookie) return json(401, {});
+    if (path === "overview" && overviewStatus !== 200) return json(overviewStatus, { detail: "Trace storage unavailable" });
+    if (path === "overview") return json(200, { summary: { traces: 0, failed_traces: 0, services: 0, p95_ms: null }, recent: [] });
+    if (path === "traces" && stallTraces) return;
+    if (path === "integrations/ingestion-key") return json(200, { key: "k".repeat(48) });
+    if (path === "integrations/status") return json(200, { connected: false });
+    if (path === "services/graph") return json(200, { nodes: [], edges: [] });
+    return json(200, { items: [] });
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const reservation = createServer();
+  const webPort = await listen(reservation);
+  await new Promise(resolve => reservation.close(resolve));
+  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(webPort)], {
+    cwd: web, env: { ...process.env, TRACEFORGE_MULTI_USER: "1", TRACEFORGE_API_URL: `http://127.0.0.1:${upstreamPort}` },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let logs = "";
+  for (const stream of [server.stdout, server.stderr]) stream.on("data", data => { logs += data; });
+  t.after(() => server.kill());
+  const origin = `http://localhost:${webPort}`;
+  let reachable = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      reachable = (await fetch(`${origin}/login`)).ok;
+      if (reachable) break;
+    } catch {}
+    if (server.exitCode !== null) break;
+    await delay(100);
+  }
+  assert.ok(reachable, logs);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  async function credentials(password = "fixture-password") {
+    await page.getByLabel("Email").fill("traceforge@example.test");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+  }
+  async function duplicateSubmit() {
+    await page.locator("form").evaluate(form => form.requestSubmit());
+  }
+  await page.goto(origin + "/signup");
+  await page.getByLabel("Username").fill("Fixture account");
+  await credentials();
+  let start = performance.now();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await duplicateSubmit();
+  await page.getByText("Account created. Log in to open your workspace.").waitFor();
+  timings.signupToConfirmationMs = Math.round(performance.now() - start);
+  assert.equal(calls["auth/signup"], 1);
+
+  await credentials("invalid-password");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("alert").filter({ hasText: "Invalid email or password" }).waitFor();
+  await credentials();
+  start = performance.now();
+  const login = page.waitForResponse(response => response.url().endsWith("/api/auth/login") && response.ok());
+  await page.getByRole("button", { name: "Log in" }).click();
+  await duplicateSubmit();
+  await login;
+  timings.loginToResponseMs = Math.round(performance.now() - start);
+  await page.getByText("Retained traces", { exact: false }).first().waitFor();
+  timings.loginToWorkspaceMs = Math.round(performance.now() - start);
+  assert.equal(calls["auth/login"], 2);
+  assert.equal(calls["auth/session"], 1);
+  assert.equal(calls.overview, 1);
+  assert.ok((await context.cookies()).some(value => value.name === cookie && value.httpOnly && value.secure));
+
+  overviewStatus = 503;
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await page.getByText("Telemetry temporarily unavailable").waitFor();
+  assert.match(page.url(), /workspace/);
+  assert.equal(calls["auth/session"], 1);
+  await page.getByText("Retained traces", { exact: false }).first().waitFor();
+  overviewStatus = 200;
+  start = performance.now();
+  const recovered = page.waitForResponse(response => response.url().includes("/api/overview?") && response.ok());
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await recovered;
+  timings.manualRefreshRecoveryMs = Math.round(performance.now() - start);
+
+  await page.route("**/api/overview?*", route => route.abort("timedout"), { times: 1 });
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Connection unavailable" }).waitFor();
+  assert.match(page.url(), /workspace/);
+  assert.equal(calls["auth/session"], 1);
+  await page.getByText("Retained traces", { exact: false }).first().waitFor();
+
+  overviewStatus = 401;
+  const verified = page.waitForResponse(response => response.url().endsWith("/api/auth/session") && response.ok());
+  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await verified;
+  assert.match(page.url(), /workspace/);
+  overviewStatus = 200;
+
+  failSession = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Retry session check" }).waitFor();
+  assert.match(page.url(), /workspace/);
+  failSession = false;
+  await page.getByRole("button", { name: "Retry session check" }).click();
+  await page.getByText("Retained traces", { exact: false }).first().waitFor();
+  await page.getByRole("button", { name: "Service Map" }).click();
+  await page.waitForURL("**/workspace?view=services");
+  await page.getByText("No services were observed in the selected window.").waitFor();
+
+  stallTraces = true;
+  await page.getByRole("button", { name: "Trace Explorer", exact: true }).click();
+  await page.getByText("Loading telemetry…").waitFor();
+  await page.getByText("TraceForge API timed out").waitFor({ timeout: 16_000 });
+  assert.equal(await page.getByText("Loading telemetry…").count(), 0);
+  assert.match(page.url(), /workspace/);
+  stallTraces = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByText("No retained traces match these filters.").waitFor();
+
+  await page.getByRole("button", { name: "Integrations", exact: true }).click();
+  await page.getByRole("radio", { name: /Next.js/ }).check();
+  await page.getByRole("button", { name: "Show URL" }).click();
+  await page.getByText(/await import\("@traceforge-cloud\/node"\)/).waitFor();
+  await page.getByText("serverExternalPackages", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Existing NODE_OPTIONS (optional)").count(), 0);
+  assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
+  await page.getByLabel("Package manager").selectOption("pnpm");
+  await page.getByText("pnpm add @traceforge-cloud/node", { exact: true }).waitFor();
+
+  const secondTab = await context.newPage();
+  await secondTab.goto(origin + "/workspace/settings");
+  await secondTab.getByRole("button", { name: "Sign out" }).click();
+  await secondTab.waitForURL("**/login");
+  await page.waitForURL("**/login?next=*");
+  stallLogin = true;
+  await credentials();
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByText("Sign-in timed out. Try again.").waitFor({ timeout: 32_000 });
+  assert.equal(await page.getByRole("button", { name: "Log in" }).isEnabled(), true);
+  assert.equal(calls["auth/login"], 3);
+  t.diagnostic(JSON.stringify({ timings, calls }));
+});
