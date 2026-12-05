@@ -203,8 +203,8 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>For hosted apps, set these variables in your host and keep your usual startup command. Enter your existing <code>NODE_OPTIONS</code> above to include them.</p>
       </>}
       {language === "next" && <>
-        <p>For a Next.js 15 or 16 Node.js server, export these settings before running your usual dev, build, or start command from the app directory.</p>
-        <p>When Sentry owns tracing, TraceForge can forward sampled server transactions through the existing Sentry client. For other existing OpenTelemetry providers, use their exporter configuration or Collector.</p>
+        <p>For a Next.js 15 or 16 Node.js server, export these settings before running your usual dev, build, or start command from the app directory. Node reads <code>NODE_OPTIONS</code> before Next.js loads <code>.env.local</code>.</p>
+        <p>TraceForge can forward sampled server transactions from Sentry 10 even when its Sentry DSN is unset. For other existing OpenTelemetry providers, use their exporter configuration or Collector.</p>
       </>}
       {language === "python" && <>
         <label>Framework{" "}<select value={pythonFramework}

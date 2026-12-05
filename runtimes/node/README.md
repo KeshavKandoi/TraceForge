@@ -96,18 +96,31 @@ export async function register() {
 
 ### Sentry and existing OpenTelemetry providers
 
-If TraceForge detects a Next instrumentation hook, it leaves provider
-registration, context propagation and transport instrumentation to the app.
-For a Sentry 10 Next.js client with its Node OpenTelemetry setup active,
+When a Next instrumentation hook exists, TraceForge waits until the server
+handles requests. If the hook leaves no provider registered, TraceForge
+initializes its provider after the first response. An existing provider
+continues to own sampling and propagation. Providers started by detached
+background work should use the existing-provider setup below.
+
+Sentry 10 can register a provider and record sampled transactions even
+when its transport DSN is missing. TraceForge can forward those transactions
+using the same event path as a client with a DSN. For the client without
+a DSN, TraceForge can install Sentry's configured native-fetch integration
+if Sentry skipped installing it. Sentry's own propagation rules still
+apply, including its restriction on outgoing headers without a DSN.
+Next apps that use TraceForge's own provider use W3C propagation.
+
 TraceForge uses Sentry's
 [`beforeSendEvent` client hook](https://github.com/getsentry/sentry-javascript/blob/10.78.0/packages/core/src/client.ts)
 to forward sampled server transactions after Sentry's transaction filters
 run. Sentry continues sending its original
 events. Forwarded spans retain their trace and parent IDs and go through
-TraceForge's attribute allowlist. Sentry controls sampling and fetch
+TraceForge's attribute allowlist. Spans with invalid Unix timestamps are
+skipped and counted in export diagnostics. Sentry controls sampling and fetch
 instrumentation in this mode. TraceForge attaches when the initialized
 client becomes visible during request handling, so startup and the first
-request can fall outside coverage. The adapter handles Sentry transactions
+request can fall outside coverage. Disabled Sentry tracing stays disabled.
+The adapter handles Sentry transactions
 and their child spans. Sentry errors, logs, and separately streamed spans
 stay with Sentry.
 
@@ -152,3 +165,12 @@ Check stderr for startup and delivery diagnostics. Use
 `TRACEFORGE_LOG_EXPORTS=1` to show storage receipts. Set
 `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` and `OTEL_BSP_EXPORT_TIMEOUT` in milliseconds
 to override the export and batch deadlines. `OTEL_TRACES_SAMPLER` is optional.
+
+The TraceForge-owned provider applies the OpenTelemetry head sampler. In
+Sentry forwarding mode, Sentry decides which transactions get sampled.
+Lite can apply an additional deterministic trace-ID retention ratio at
+ingestion. Standard can use a separately configured Collector tail policy
+for errors, slow traces, and a share of ordinary traces. Sampling Studio
+shows estimates. Applying a policy requires SDK, ingestion, or Collector
+configuration. A Lite receipt with zero retained spans is distinct from
+an authentication, network, or storage failure.

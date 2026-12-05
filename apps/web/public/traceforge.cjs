@@ -77,21 +77,22 @@ function initialize(devDirectory) {
   }
   if (mode === "node") loadLocalSettings();
   const dsn = process.env.TRACEFORGE_DSN;
-  if (mode === "next-hook" || mode === "next-unknown-build") {
-    if (dsn) {
-      const { basename, dirname } = require("node:path");
-      const entry = process.argv[1];
-      const directory = devDirectory ?? (entry && basename(entry) === "server.js" ? dirname(entry) : process.cwd());
-      if (mode === "next-hook" && observeSentry(dsn, directory)) return;
-      const reason = mode === "next-hook" ? "an application instrumentation hook owns startup" :
-        "the Next.js production build could not be identified";
-      diagnostic(`[TraceForge] Next.js preload skipped: ${reason}. See the TraceForge Next.js integration guide.`);
+  if (!dsn) {
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+      const location = mode === "node" ? "the process environment or application .env" :
+        "the process environment before starting Next.js";
+      diagnostic(`[TraceForge] Set TRACEFORGE_DSN in ${location}`);
     }
     return;
   }
-  if (!dsn) {
-    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
-      diagnostic("[TraceForge] Set TRACEFORGE_DSN in the process environment or application .env");
+  if (mode === "next-hook" || mode === "next-unknown-build") {
+    if (mode === "next-hook") {
+      const { basename, dirname } = require("node:path");
+      const entry = process.argv[1];
+      const directory = devDirectory ?? (entry && basename(entry) === "server.js" ? dirname(entry) : process.cwd());
+      observeNextHook(dsn, directory);
+    } else {
+      diagnostic("[TraceForge] Next.js preload skipped: the production build could not be identified. See the TraceForge Next.js integration guide.");
     }
     return;
   }
@@ -142,37 +143,78 @@ function ConfigurationError(message) {
   this.message = message;
 }
 
-function observeSentry(dsn, directory = process.cwd()) {
+function observeNextHook(dsn, directory) {
   let sdkPath;
-  let processor;
   const exporting = new (require("node:async_hooks").AsyncLocalStorage)();
   let sentry;
   try {
-    sdkPath = require.resolve("@sentry/nextjs", { paths: [directory] });
-    processor = spanProcessor(dsn, true, callback =>
-      exporting.run(true, () => sentry.suppressTracing(callback)));
+    connection(dsn);
   } catch (failure) {
-    if (failure instanceof ConfigurationError) diagnostic(`[TraceForge] Sentry export disabled: ${failure.message}`);
-    return false;
+    diagnostic(`[TraceForge] Next.js tracing unavailable: ${failure.message}`);
+    return;
+  }
+  try {
+    sdkPath = require.resolve("@sentry/nextjs", { paths: [directory] });
+  } catch {
+    // A conventional Next.js hook does not necessarily use Sentry.
   }
   const { channel } = require("node:diagnostics_channel");
   const requests = channel("http.server.request.start");
   const responses = channel("http.server.response.finish");
+  const registeredProvider = () => globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace;
+  const verbose = process.env.TRACEFORGE_LOG_EXPORTS === "1";
+  let reportedProvider = false;
+  let settled = false;
   const detach = () => {
+    settled = true;
     requests.unsubscribe(attach);
-    responses.unsubscribe(attach);
+    responses.unsubscribe(afterResponse);
   };
-  const resource = serviceResource(directory);
+  const reportProvider = () => {
+    if (reportedProvider) return;
+    reportedProvider = true;
+    diagnostic("[TraceForge] Existing OpenTelemetry provider retained. To forward its traces, configure its OTLP exporter or Collector.");
+  };
+  function afterResponse() {
+    if (settled) return;
+    if (registeredProvider()) {
+      attach();
+      if (!settled) reportProvider();
+      return;
+    }
+    // Next gates request handling on its startup hook. Wait for a served
+    // response and recheck provider ownership before registering anything.
+    detach();
+    try {
+      startTracing(dsn, true, directory);
+      if (verbose) diagnostic("[TraceForge] Next.js hook completed without a provider; TraceForge HTTP tracing enabled");
+    } catch (failure) {
+      const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
+      diagnostic(`[TraceForge] Next.js HTTP tracing disabled: ${reason}`);
+    }
+  }
   function attach() {
+    const provider = registeredProvider();
+    if (settled || !sdkPath || !provider) return;
     try {
       // Let Sentry finish configuring its module and HTTP hooks before
       // resolving the already-initialized application client.
-      if (!globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) return;
       sentry ??= require(sdkPath);
       const client = sentry.getClient?.();
-      if (!client?.getOptions?.().dsn) return;
+      if (!client) return;
+      const options = client.getOptions();
       detach();
+      if (!client.traceProvider || (provider !== client.traceProvider && provider.getDelegate?.() !== client.traceProvider) ||
+          options.skipOpenTelemetrySetup || options.enabled === false ||
+          (!options.tracesSampler && !(options.tracesSampleRate > 0))) {
+        reportProvider();
+        diagnostic("[TraceForge] Sentry tracing is disabled or delegated; its instrumentation settings were preserved.");
+        return;
+      }
       if (typeof client.on !== "function" || typeof sentry.suppressTracing !== "function") throw new Error();
+      const resource = serviceResource(directory);
+      const processor = spanProcessor(dsn, true, callback =>
+        exporting.run(true, () => sentry.suppressTracing(callback)));
       // Sentry has applied sampling and beforeSendTransaction by this point.
       // The event stays owned by Sentry and its existing transport.
       const removeListener = client.on("beforeSendEvent", event => {
@@ -187,16 +229,26 @@ function observeSentry(dsn, directory = process.cwd()) {
         removeListener();
         await processor.shutdown();
       });
-      if (process.env.TRACEFORGE_LOG_EXPORTS === "1") diagnostic("[TraceForge] Forwarding sampled Sentry transactions");
-    } catch {
+      // Sentry keeps its tracer without a DSN but skips installing its
+      // configured integrations. Reuse only its own native fetch hooks.
+      const fetchIntegration = options.integrations?.find(integration => integration.name === "NodeFetch");
+      if (!options.dsn && fetchIntegration && !client.getIntegrationByName("NodeFetch")) {
+        client.addIntegration(fetchIntegration);
+        if (verbose) diagnostic("[TraceForge] Enabled the configured Sentry native fetch integration for local tracing");
+      }
+      if (verbose) diagnostic(options.dsn ? "[TraceForge] Forwarding sampled Sentry transactions" :
+        "[TraceForge] Forwarding sampled Sentry transactions (Sentry transport unconfigured)");
+    } catch (failure) {
       detach();
-      diagnostic("[TraceForge] Sentry transaction forwarding unavailable");
+      const reason = failure instanceof ConfigurationError ? failure.message : "client integration unsupported";
+      diagnostic(`[TraceForge] Sentry transaction forwarding unavailable: ${reason}`);
+      reportProvider();
     }
   }
   requests.subscribe(attach);
-  responses.subscribe(attach);
+  responses.subscribe(afterResponse);
   globalThis[initialized] = true;
-  return true;
+  if (verbose) diagnostic("[TraceForge] Next.js preload loaded; waiting for the application instrumentation hook");
 }
 
 function enqueueSentryTransaction(event, processor, resource) {
@@ -212,11 +264,20 @@ function enqueueSentryTransaction(event, processor, resource) {
     return [seconds, Math.round((timestamp - seconds) * 1e9)];
   };
   const seen = new Set();
+  const earliestUnixSeconds = 946684800; // 2000-01-01 UTC
+  const latestUnixSeconds = Number((2n ** 63n - 1n) / 1_000_000_000n);
+  let invalidTimestamps = 0;
   const enqueue = (span, root = false) => {
-    if (span.trace_id !== trace.trace_id || !/^[\da-f]{16}$/.test(span.span_id) || seen.has(span.span_id) ||
-        !Number.isFinite(span.start_timestamp) || !Number.isFinite(span.timestamp) ||
-        span.start_timestamp <= 0 || span.timestamp < span.start_timestamp) return;
+    if (span.trace_id !== trace.trace_id || !/^[\da-f]{16}$/.test(span.span_id) || seen.has(span.span_id)) return;
     seen.add(span.span_id);
+    // These are live SDK events. A small clock value is monotonic/relative,
+    // not a historical Unix timestamp. The clock origin cannot be inferred.
+    if (!Number.isFinite(span.start_timestamp) || !Number.isFinite(span.timestamp) ||
+        span.start_timestamp < earliestUnixSeconds || span.timestamp < span.start_timestamp ||
+        span.timestamp > latestUnixSeconds) {
+      invalidTimestamps += 1;
+      return;
+    }
     const attributes = safeHttpAttributes(span.data ?? {});
     const nextSpan = span.data?.["next.span_type"];
     if (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch") attributes["next.span_type"] = nextSpan;
@@ -241,6 +302,9 @@ function enqueueSentryTransaction(event, processor, resource) {
   };
   enqueue({ ...trace, start_timestamp: event.start_timestamp, timestamp: event.timestamp }, true);
   for (const span of event.spans ?? []) enqueue(span);
+  if (invalidTimestamps && process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+    diagnostic(`[TraceForge] Skipped ${invalidTimestamps} Sentry span(s) with invalid Unix timestamps`);
+  }
 }
 
 function safeHttpAttributes(source) {
