@@ -1,5 +1,7 @@
 "use client";
 
+import { apiRequest } from "../api-request";
+
 import { useEffect, useState } from "react";
 import { ms, type Span, type SpanTiming } from "./trace-timing";
 
@@ -46,11 +48,12 @@ export class AnalysisRequestError extends Error {
 }
 
 async function intelligence<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/intelligence/${path}`, { cache: "no-store", ...options });
-  const data = await response.json();
+  const response = await apiRequest(`intelligence/${path}`, { cache: "no-store", ...options });
+  const data = await response.json().catch(() => null);
+  if (response.ok && data === null) throw new AnalysisRequestError(502, "Invalid analysis response. Try again.");
   if (!response.ok) throw new AnalysisRequestError(response.status, response.status === 429
     ? "Analysis is busy. Wait a moment and retry."
-    : typeof data.detail === "string" ? data.detail : "Analysis is temporarily unavailable. Retry shortly.");
+    : typeof data?.detail === "string" ? data.detail : "Analysis is temporarily unavailable. Retry shortly.");
   return data;
 }
 

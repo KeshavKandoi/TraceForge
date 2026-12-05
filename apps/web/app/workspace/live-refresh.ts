@@ -49,9 +49,13 @@ export function liveRefresh(interval: number, request: (signal: AbortSignal) => 
       }
     } finally {
       running = undefined;
-      schedule(controller.signal.aborted ? 0 : failures
-        ? Math.min(60000, interval * 2 ** Math.min(failures, 4)) * (0.85 + Math.random() * .3)
-        : interval);
+      if (controller.signal.aborted && !interval && !stopped && !document.hidden) {
+        void run();
+      } else {
+        schedule(controller.signal.aborted ? 0 : failures
+          ? Math.min(60000, interval * 2 ** Math.min(failures, 4)) * (0.85 + Math.random() * .3)
+          : interval);
+      }
     }
   }
 

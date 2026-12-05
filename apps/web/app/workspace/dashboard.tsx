@@ -3,6 +3,8 @@
 import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, RefreshCw, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { notifySessionChange, sessionChangeKey } from "../session-events";
+import { apiRequest, sessionRejectedEvent } from "../api-request";
 import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
 import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
@@ -52,6 +54,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [username, setUsername] = useState<string | null>(null);
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const sessionEmail = useRef("");
+  const verifySession = useRef<() => Promise<void>>(async () => {});
   const canView = multiUser ? signedIn : localPreview || Boolean(token);
   const [draft, setDraft] = useState("");
   const [page, setPage] = useState(initialPage);
@@ -82,41 +86,74 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   useEffect(() => {
     if (!multiUser) return;
     const controller = new AbortController();
+    let checking: Promise<void> | undefined;
     async function checkSession() {
       try {
-        const response = await fetch("/api/auth/session", { signal: controller.signal });
+        const response = await apiRequest("auth/session", { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (response.status === 401) {
+          setSignedIn(false);
           signInAgain();
           return;
         }
         if (!response.ok) throw new Error();
         const account = await response.json();
-        if (!controller.signal.aborted) {
-          setEmail(account.email);
-          setUsername(account.username ?? null);
-          setSignedIn(true);
+        if (typeof account.email !== "string") throw new Error();
+        if (controller.signal.aborted) return;
+        if (sessionEmail.current && sessionEmail.current !== account.email) {
+          setSignedIn(false);
+          location.reload();
+          return;
         }
+        sessionEmail.current = account.email;
+        setEmail(account.email);
+        setUsername(account.username ?? null);
+        setSignedIn(true);
+        setAuthError("");
       } catch {
-        if (!controller.signal.aborted) setAuthError("Could not check your session. Refresh to try again.");
+        if (!controller.signal.aborted) setAuthError("Your session could not be checked. Try again.");
       } finally {
         if (!controller.signal.aborted) setSessionLoading(false);
       }
     }
-    void checkSession();
-    return () => controller.abort();
+    verifySession.current = () => checking ??= checkSession().finally(() => { checking = undefined; });
+    function recheck() {
+      if (document.visibilityState === "visible") void verifySession.current();
+    }
+    function checkRejectedSession() {
+      void verifySession.current();
+    }
+    function sessionChanged(event: StorageEvent) {
+      if (event.key === sessionChangeKey) {
+        // Supersede any verification that started before the cookie changed.
+        location.reload();
+      }
+    }
+    void verifySession.current();
+    window.addEventListener("storage", sessionChanged);
+    window.addEventListener(sessionRejectedEvent, checkRejectedSession);
+    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("online", recheck);
+    return () => {
+      controller.abort();
+      window.removeEventListener("storage", sessionChanged);
+      window.removeEventListener(sessionRejectedEvent, checkRejectedSession);
+      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("online", recheck);
+    };
   }, [multiUser]);
 
   async function signOut() {
     setAuthBusy(true);
     setAuthError("");
     try {
-      const response = await fetch("/api/auth/logout", {
+      const response = await apiRequest("auth/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
-      });
+      }, 30_000);
       if (!response.ok) throw new Error();
+      notifySessionChange();
       location.replace("/login");
     } catch {
       setAuthError("Could not sign out. Try again.");
@@ -224,8 +261,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     return liveRefresh(paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 : refreshIntervals[page], async signal => {
       try {
         const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
-        const response = await fetch(`/api/${path}`, options);
-        if (response.status === 401 && multiUser && !signal.aborted) signInAgain();
+        const response = await apiRequest(path, options);
+        if (response.status === 401 && multiUser && !signal.aborted) {
+          throw new Error("Workspace access could not be verified.");
+        }
         if (!response.ok) {
           const result = await response.json().catch(() => null);
           throw new RefreshError(response, typeof result?.detail === "string" ? result.detail : "Request failed");
@@ -247,9 +286,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           if (unique.length) setWriterUnavailable(false);
           else if (checkStorage && !cursor && !query && !failures && !appliedFilters.service && !appliedFilters.duration) {
             checkStorage = false;
-            const status = await fetch("/api/ingestion/status", { signal, cache: "no-store" })
-              .then(reply => reply.json()).catch(() => null);
-            if (!signal.aborted) setWriterUnavailable(status?.writerUnavailable === true);
+            void apiRequest("ingestion/status", { signal }, 5_000)
+              .then(reply => reply.ok ? reply.json() : null)
+              .then(status => { if (!signal.aborted) setWriterUnavailable(status?.writerUnavailable === true); })
+              .catch(() => {});
           }
         }
         if (!signal.aborted) {
@@ -260,7 +300,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       } catch (reason) {
         if (!signal.aborted) {
           const message = reason instanceof RefreshError
-            ? reason.status === 429 ? "Rate limited" : reason.status === 401 ? "Session expired" : "Refresh failed"
+            ? reason.status === 429 ? "Rate limited" : reason.status >= 500 ? "Telemetry temporarily unavailable" : "Refresh failed"
             : "Connection unavailable";
           setRefreshError(message);
           if (loadedPath.current !== path) setError(reason instanceof Error ? reason.message : message);
@@ -359,7 +399,12 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           <button>Search traces</button>
           {pages.map(({name}) => <button key={name} type="button" onClick={() => navigate(name)}>{name}</button>)}
         </form>}
-        {authError && <p role="alert">{authError}</p>}
+        {authError && <div role="alert">{authError}{" "}
+          {multiUser && <button type="button" onClick={() => {
+            if (!signedIn) setSessionLoading(true);
+            void verifySession.current();
+          }}>Retry session check</button>}
+        </div>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
           <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>

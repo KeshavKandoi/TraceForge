@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { localPreviewToken } from "../../local-preview";
 
+export const maxDuration = 30;
+
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, endpoint: string, body?: string) {
@@ -13,10 +15,12 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
     headers.set("Cookie", `__Host-traceforge-session=${session}`);
   }
   if (body !== undefined) headers.set("Content-Type", "application/json");
+  const timeout = AbortSignal.timeout(endpoint.startsWith("auth/") && request.method === "POST" ? 25_000 : 12_000);
+  const signal = request.method === "GET" ? AbortSignal.any([timeout, request.signal]) : timeout;
   try {
     const upstream = await fetch(
       `${process.env.TRACEFORGE_API_URL ?? "http://127.0.0.1:8000"}/api/v1/${endpoint}${request.nextUrl.search}`,
-      { method: request.method, headers, body, cache: "no-store", signal: AbortSignal.timeout(12000) },
+      { method: request.method, headers, body, cache: "no-store", signal },
     );
     const outgoing = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
     const cookie = upstream.headers.get("set-cookie");
@@ -25,7 +29,8 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
     if (retryAfter) outgoing.set("Retry-After", retryAfter);
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch {
-    return Response.json({ detail: "TraceForge API unavailable" }, { status: 503 });
+    return Response.json({ detail: timeout.aborted ? "TraceForge API timed out" : "TraceForge API unavailable" },
+      { status: timeout.aborted ? 504 : 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 
