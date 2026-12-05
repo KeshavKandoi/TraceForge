@@ -34,15 +34,57 @@ Inherited values take precedence, including explicitly empty values. This
 fallback loads only TraceForge settings, the service name, and the optional
 sampler settings. Fastify HTTP request spans come from Node's HTTP layer.
 
-## Next.js App Router
+## Next.js 15 and 16
 
-Use the Node.js runtime. Set the DSN, service name and diagnostic toggle in
-`.env.local` or your host environment. Remove the TraceForge preload from
-`NODE_OPTIONS` so CLI and build subprocesses use their standard startup path.
-Add `"@traceforge-cloud/node"` to `serverExternalPackages` in `next.config`.
+Install the package in the application, then export the same four settings
+shown above before starting the package manager or server. Run from the app
+directory.
 
-Put `instrumentation.ts` beside the `app` directory, at the project root or
-inside `src`.
+```sh
+pnpm dev
+# or
+npm run dev
+
+npm run build
+npm run start
+```
+
+Next reads `.env.local` after Node processes `NODE_OPTIONS`. Use host
+environment settings or load the four variables into your shell first.
+Append the TraceForge flag to any existing `NODE_OPTIONS` flags. If a launcher
+changes directories, resolve the preload from the app directory first so
+child processes can still find it.
+
+```sh
+preload_path="$(node -p 'require.resolve("@traceforge-cloud/node")')"
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require=\"$preload_path\""
+```
+
+TraceForge activates in the Node.js serving process. Package-manager commands
+and Next build workers can inherit the preload without starting a TraceForge
+provider. Next creates framework request spans and Undici creates transport
+spans for native fetch requests and propagates W3C context. Cached fetches
+have no network transport span.
+
+For Next standalone output, keep the SDK and its dependencies available to
+the runtime. Next's output file tracing cannot discover a package used only
+via `NODE_OPTIONS`. With the package available, use the generated
+`node .next/standalone/server.js` entry point. Use `next start` for regular
+Next output. Sentry forwarding also needs the app's matching
+`@sentry/nextjs` package to be resolvable at runtime. If a standalone artifact
+bundles Sentry into its server output, keep the matching package available
+alongside the artifact.
+
+The preload recognizes the standard Next.js 15/16 Node server launch paths and
+default production build directory. Development worker identification uses
+Next's internal startup messages, so recheck compatibility when upgrading
+Next. Edge, browser, and static output cannot use a Node preload. Custom
+servers and production layouts outside those launch paths can use Next's
+[instrumentation hook](https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation)
+if the application owns provider setup. For that fallback, remove the
+TraceForge flag from `NODE_OPTIONS`, add `"@traceforge-cloud/node"` to
+`serverExternalPackages`, and import the SDK from the Node branch of
+`instrumentation.ts` after Next has loaded the environment.
 
 ```ts
 export async function register() {
@@ -52,19 +94,48 @@ export async function register() {
 }
 ```
 
-Run your usual Next.js dev, build and start scripts. For a standalone server,
-inject the settings into the server process environment. Next.js supplies the
-framework server spans. Undici supplies transport spans and propagates
-trace context on actual network requests. Cached fetches require no outbound
-transport span.
+### Sentry and existing OpenTelemetry providers
 
-## Existing OpenTelemetry or Sentry instrumentation
+If TraceForge detects a Next instrumentation hook, it leaves provider
+registration, context propagation and transport instrumentation to the app.
+For a Sentry 10 Next.js client with its Node OpenTelemetry setup active,
+TraceForge uses Sentry's
+[`beforeSendEvent` client hook](https://github.com/getsentry/sentry-javascript/blob/10.78.0/packages/core/src/client.ts)
+to forward sampled server transactions after Sentry's transaction filters
+run. Sentry continues sending its original
+events. Forwarded spans retain their trace and parent IDs and go through
+TraceForge's attribute allowlist. Sentry controls sampling and fetch
+instrumentation in this mode. TraceForge attaches when the initialized
+client becomes visible during request handling, so startup and the first
+request can fall outside coverage. The adapter handles Sentry transactions
+and their child spans. Sentry errors, logs, and separately streamed spans
+stay with Sentry.
 
-Configure your existing provider's OTLP/HTTP protobuf exporter using the
-endpoint and authorization header from the OpenTelemetry option in
-**Workspace → Integrations**. Keep one provider and one set of instrumentations.
-The TraceForge preload skips initialization if a provider is already registered.
-Provider-specific filtering and exporter options apply when using that provider.
+Existing OpenTelemetry providers can send to TraceForge through an
+OTLP/HTTP protobuf exporter configured at provider creation. If the app
+already exports OTLP, use its Collector to add a TraceForge destination
+while retaining the existing exporters. Get the endpoint and authorization
+header from the OpenTelemetry option in **Workspace → Integrations**.
+OpenTelemetry JavaScript 2.x removed late `addSpanProcessor()` registration,
+and 3.x also takes processors at construction. Sentry 10 accepts
+`openTelemetrySpanProcessors` in `Sentry.init()`, which selects its full
+OpenTelemetry provider. The transaction adapter keeps Sentry's current
+provider and uses its event API. See the
+[OpenTelemetry 2.x migration guide](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/upgrade-to-2.x.md)
+and the [Sentry 10 initialization options](https://github.com/getsentry/sentry-javascript/blob/10.78.0/packages/node-core/src/types.ts).
+
+### Verified configurations
+
+- Next.js 15.5.29 and 16.4.6 Node App Router fixtures delivered decoded
+  OTLP traces with npm and pnpm dev, a normal build, and npm start. The
+  Next.js 16 fixture also passed with Turbopack.
+- An unchanged DevTrack checkout at `0c0dca0`, with Next.js 16.4.6 and
+  Sentry 10.78.0, delivered matching Sentry and OTLP span IDs under
+  `pnpm dev`, `npm run dev`, `npm run start`, and the standalone server.
+  The test used its existing debug health route with a local Supabase
+  stand-in and verified that native fetch sent the matching Sentry trace
+  context. A disposable TraceForge Lite backend retained the DevTrack
+  development spans in ClickHouse.
 
 ## Delivery and naming
 

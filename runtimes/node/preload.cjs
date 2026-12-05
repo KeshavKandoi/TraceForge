@@ -1,17 +1,97 @@
 // Canonical runtime. Keep apps/web/public/traceforge.cjs byte-identical.
 const initialized = Symbol.for("traceforge.node.initialized");
-// Next's generated standalone server sets its config before importing the
-// hook, but the external SDK may not see NEXT_RUNTIME.
-const nextRuntime = process.env.NEXT_RUNTIME === "nodejs" || Boolean(process.env.__NEXT_PRIVATE_STANDALONE_CONFIG);
 
-function initialize() {
+function startupMode(devDirectory) {
+  const { isInternalThread, isMainThread } = require("node:worker_threads");
+  if (isInternalThread) return "skip";
+  // An explicit import from a framework hook runs after Next loads its settings.
+  if (module.parent?.id !== "internal/preload" &&
+      (process.env.NEXT_RUNTIME === "nodejs" || process.env.__NEXT_PRIVATE_STANDALONE_CONFIG)) {
+    return isMainThread ? "next" : "skip";
+  }
+  if (process.env.NEXT_RUNTIME === "edge") return "skip";
+
+  const { existsSync, readFileSync, readdirSync, realpathSync } = require("node:fs");
+  const { dirname, join, relative } = require("node:path");
+  let entry;
+  try {
+    entry = realpathSync(process.argv[1]);
+  } catch {
+    // Node -e and stdin have no entry file.
+  }
+  if (entry && /[/\\](?:npm-cli\.js|npx-cli\.js|pnpm\.cjs|corepack\.js|yarn\.js)$/.test(entry)) return "skip";
+
+  let next;
+  try {
+    next = dirname(require.resolve("next/package.json", { paths: [process.cwd(), ...(entry ? [dirname(entry)] : [])] }));
+  } catch {
+    return "node";
+  }
+  if (!isMainThread || !entry) return "skip";
+  const nextEntry = relative(next, entry);
+  const dev = nextEntry === join("dist", "server", "lib", "start-server.js") && Boolean(process.send);
+  const start = nextEntry === join("dist", "bin", "next") && process.argv[2] === "start";
+  if (dev && !devDirectory) return "next-dev-worker";
+  // Only start from the application directory. Unknown arguments may select
+  // another project, so leave those invocations to the framework.
+  if (start && !/^(?:(?:-p|-H|--port|--hostname|--keepAliveTimeout)(?:=| )[^ ]+ ?)*$/.test(process.argv.slice(3).join(" "))) {
+    return "next-unknown-build";
+  }
+  const standalone = entry === join(dirname(entry), "server.js") &&
+    readFileSync(entry, "utf8").includes("process.env.__NEXT_PRIVATE_STANDALONE_CONFIG =");
+  if (!dev && !start && !standalone) return "skip";
+
+  // A hook may install a provider or context manager later. Never race it.
+  // Check source for dev and build output as well for production copies.
+  const project = standalone ? dirname(entry) : devDirectory ?? process.cwd();
+  const hook = [project, join(project, "src")].some(directory =>
+    existsSync(directory) && readdirSync(directory).some(name => name.startsWith("instrumentation.")));
+  const build = join(project, ".next");
+  if (hook || (!dev && existsSync(join(build, "server", "instrumentation.js")))) return "next-hook";
+  if (!dev && !existsSync(join(build, "required-server-files.json")) &&
+      !existsSync(join(build, "BUILD_ID"))) return "next-unknown-build";
+  return "next";
+}
+
+function initialize(devDirectory) {
   if (globalThis[initialized] || process.env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true") return;
-  // Next loads its own dotenv files before calling instrumentation.register.
-  if (!nextRuntime) loadLocalSettings();
+  let mode;
+  try {
+    mode = startupMode(devDirectory);
+  } catch {
+    diagnostic("[TraceForge] Could not identify the application startup mode; preload skipped.");
+    return;
+  }
+  if (mode === "skip") return;
+  if (mode === "next-dev-worker") {
+    // Next 15/16 supply the actual project directory over IPC, which can
+    // differ from cwd. This listener runs before Next starts its server.
+    const onStart = message => {
+      const directory = message?.nextWorkerOptions?.dir;
+      if (typeof directory !== "string") return;
+      process.off("message", onStart);
+      initialize(directory);
+    };
+    process.on("message", onStart);
+    return;
+  }
+  if (mode === "node") loadLocalSettings();
   const dsn = process.env.TRACEFORGE_DSN;
+  if (mode === "next-hook" || mode === "next-unknown-build") {
+    if (dsn) {
+      const { basename, dirname } = require("node:path");
+      const entry = process.argv[1];
+      const directory = devDirectory ?? (entry && basename(entry) === "server.js" ? dirname(entry) : process.cwd());
+      if (mode === "next-hook" && observeSentry(dsn, directory)) return;
+      const reason = mode === "next-hook" ? "an application instrumentation hook owns startup" :
+        "the Next.js production build could not be identified";
+      diagnostic(`[TraceForge] Next.js preload skipped: ${reason}. See the TraceForge Next.js integration guide.`);
+    }
+    return;
+  }
   if (!dsn) {
     if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
-      console.error("[TraceForge] Set TRACEFORGE_DSN in the process environment or application .env");
+      diagnostic("[TraceForge] Set TRACEFORGE_DSN in the process environment or application .env");
     }
     return;
   }
@@ -19,15 +99,15 @@ function initialize() {
     // Older API versions share this registry but may be invisible through
     // this package's newer trace.getTracerProvider().
     if (globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) {
-      console.error("[TraceForge] Existing OpenTelemetry provider detected. Configure its OTLP exporter for TraceForge.");
+      diagnostic("[TraceForge] Existing OpenTelemetry provider detected. Configure its OTLP exporter for TraceForge.");
       return;
     }
-    startTracing(dsn);
+    startTracing(dsn, mode === "next", devDirectory);
     globalThis[initialized] = true;
-    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") console.error("[TraceForge] HTTP tracing enabled");
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") diagnostic("[TraceForge] HTTP tracing enabled");
   } catch (failure) {
     const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
-    console.error(`[TraceForge] HTTP tracing disabled: ${reason}`);
+    diagnostic(`[TraceForge] HTTP tracing disabled: ${reason}`);
   }
 }
 
@@ -41,7 +121,7 @@ function loadLocalSettings() {
       if (process.env[name] === undefined && Object.hasOwn(settings, name)) process.env[name] = settings[name];
     }
   } catch (error) {
-    if (error.code !== "ENOENT") console.error("[TraceForge] Could not read .env; check file permissions and format");
+    if (error.code !== "ENOENT") diagnostic("[TraceForge] Could not read .env; check file permissions and format");
   }
 }
 
@@ -54,34 +134,145 @@ function operationName(name) {
   return "Application operation";
 }
 
+function diagnostic(message) {
+  process.stderr.write(`${message}\n`);
+}
+
 function ConfigurationError(message) {
   this.message = message;
 }
 
-function startTracing(value) {
-  const { endpoint, key } = connection(value);
-  const { readFileSync } = require("node:fs");
-  const { basename } = require("node:path");
-  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
-  const { ExpressInstrumentation } = require("@opentelemetry/instrumentation-express");
-  const { PgInstrumentation } = require("@opentelemetry/instrumentation-pg");
-  const { UndiciInstrumentation } = require("@opentelemetry/instrumentation-undici");
-  const { context, SpanKind } = require("@opentelemetry/api");
-  const { suppressTracing } = require("@opentelemetry/core");
-  const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
-  const { resourceFromAttributes } = require("@opentelemetry/resources");
-  const { NodeSDK } = require("@opentelemetry/sdk-node");
-  const { BatchSpanProcessor } = require("@opentelemetry/sdk-trace");
+function observeSentry(dsn, directory = process.cwd()) {
+  let sdkPath;
+  let processor;
+  const exporting = new (require("node:async_hooks").AsyncLocalStorage)();
+  let sentry;
+  try {
+    sdkPath = require.resolve("@sentry/nextjs", { paths: [directory] });
+    processor = spanProcessor(dsn, true, callback =>
+      exporting.run(true, () => sentry.suppressTracing(callback)));
+  } catch (failure) {
+    if (failure instanceof ConfigurationError) diagnostic(`[TraceForge] Sentry export disabled: ${failure.message}`);
+    return false;
+  }
+  const { channel } = require("node:diagnostics_channel");
+  const requests = channel("http.server.request.start");
+  const responses = channel("http.server.response.finish");
+  const detach = () => {
+    requests.unsubscribe(attach);
+    responses.unsubscribe(attach);
+  };
+  const resource = serviceResource(directory);
+  function attach() {
+    try {
+      // Let Sentry finish configuring its module and HTTP hooks before
+      // resolving the already-initialized application client.
+      if (!globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) return;
+      sentry ??= require(sdkPath);
+      const client = sentry.getClient?.();
+      if (!client?.getOptions?.().dsn) return;
+      detach();
+      if (typeof client.on !== "function" || typeof sentry.suppressTracing !== "function") throw new Error();
+      // Sentry has applied sampling and beforeSendTransaction by this point.
+      // The event stays owned by Sentry and its existing transport.
+      const removeListener = client.on("beforeSendEvent", event => {
+        if (event.type !== "transaction" || exporting.getStore()) return;
+        try {
+          enqueueSentryTransaction(event, processor, resource);
+        } catch {
+          diagnostic("[TraceForge] Could not forward a Sentry transaction");
+        }
+      });
+      flushOnExit(async () => {
+        removeListener();
+        await processor.shutdown();
+      });
+      if (process.env.TRACEFORGE_LOG_EXPORTS === "1") diagnostic("[TraceForge] Forwarding sampled Sentry transactions");
+    } catch {
+      detach();
+      diagnostic("[TraceForge] Sentry transaction forwarding unavailable");
+    }
+  }
+  requests.subscribe(attach);
+  responses.subscribe(attach);
+  globalThis[initialized] = true;
+  return true;
+}
 
+function enqueueSentryTransaction(event, processor, resource) {
+  const { SpanKind } = require("@opentelemetry/api");
+  const kinds = new Map([
+    ["SERVER", SpanKind.SERVER], ["CLIENT", SpanKind.CLIENT],
+    ["PRODUCER", SpanKind.PRODUCER], ["CONSUMER", SpanKind.CONSUMER],
+  ]);
+  const trace = event.contexts?.trace;
+  if (!trace || !/^[\da-f]{32}$/.test(trace.trace_id)) return;
+  const time = timestamp => {
+    const seconds = Math.floor(timestamp);
+    return [seconds, Math.round((timestamp - seconds) * 1e9)];
+  };
+  const seen = new Set();
+  const enqueue = (span, root = false) => {
+    if (span.trace_id !== trace.trace_id || !/^[\da-f]{16}$/.test(span.span_id) || seen.has(span.span_id) ||
+        !Number.isFinite(span.start_timestamp) || !Number.isFinite(span.timestamp) ||
+        span.start_timestamp <= 0 || span.timestamp < span.start_timestamp) return;
+    seen.add(span.span_id);
+    const attributes = safeHttpAttributes(span.data ?? {});
+    const nextSpan = span.data?.["next.span_type"];
+    if (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch") attributes["next.span_type"] = nextSpan;
+    if (root && event.request?.method) attributes["http.request.method"] = event.request.method;
+    const kind = kinds.get(span.data?.["otel.kind"]) ?? (
+      span.op === "http.server" || (root && event.request?.method) ? SpanKind.SERVER :
+      span.op === "http.client" ? SpanKind.CLIENT : SpanKind.INTERNAL);
+    const spanContext = { traceId: span.trace_id, spanId: span.span_id, traceFlags: 1 };
+    processor.onEnd({
+      name: span.op ?? "Sentry operation",
+      resource,
+      instrumentationScope: { name: attributes["next.span_type"] ? "next.js" : "sentry" },
+      attributes,
+      kind,
+      startTime: time(span.start_timestamp),
+      endTime: time(span.timestamp),
+      status: { code: span.status && span.status !== "ok" ? 2 : 0 },
+      parentSpanContext: /^[\da-f]{16}$/.test(span.parent_span_id) ?
+        { ...spanContext, spanId: span.parent_span_id } : undefined,
+      spanContext: () => spanContext,
+    });
+  };
+  enqueue({ ...trace, start_timestamp: event.start_timestamp, timestamp: event.timestamp }, true);
+  for (const span of event.spans ?? []) enqueue(span);
+}
+
+function safeHttpAttributes(source) {
+  const attributes = {};
+  for (const key of ["http.request.method", "http.method", "http.response.status_code", "http.status_code"]) {
+    const value = source[key];
+    if ((typeof value === "string" && /^[A-Z]{1,16}$/.test(value)) ||
+        (Number.isInteger(value) && value >= 100 && value <= 599)) attributes[key] = value;
+  }
+  return attributes;
+}
+
+function serviceResource(directory = process.cwd()) {
+  const { readFileSync } = require("node:fs");
+  const { basename, join } = require("node:path");
+  const { resourceFromAttributes } = require("@opentelemetry/resources");
   let packageName;
   try {
-    packageName = JSON.parse(readFileSync("package.json", "utf8")).name;
+    packageName = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")).name;
   } catch {
     // The runtime also supports applications with no package manifest.
   }
   const serviceName = process.env.OTEL_SERVICE_NAME ||
-    (typeof packageName === "string" && packageName) || basename(process.cwd()) || "node-app";
+    (typeof packageName === "string" && packageName) || basename(directory) || "node-app";
+  return resourceFromAttributes({ "service.name": serviceName });
+}
 
+function spanProcessor(value, nextRuntime, runWithoutTracing) {
+  const { endpoint, key } = connection(value);
+  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
+  const { SpanKind } = require("@opentelemetry/api");
+  const { BatchSpanProcessor } = require("@opentelemetry/sdk-trace");
   const exportTimeout = timeoutSetting("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", 60_000);
   const batchTimeout = timeoutSetting("OTEL_BSP_EXPORT_TIMEOUT", exportTimeout + 5_000);
   if (batchTimeout <= exportTimeout) {
@@ -98,12 +289,7 @@ function startTracing(value) {
         // transport span, including the outgoing traceparent.
         const frameworkFetch = nextRuntime && span.instrumentationScope.name === "next.js" &&
           (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch");
-        const attributes = {};
-        for (const key of ["http.request.method", "http.method", "http.response.status_code", "http.status_code"]) {
-          const value = span.attributes[key];
-          if ((typeof value === "string" && /^[A-Z]{1,16}$/.test(value)) ||
-              (Number.isInteger(value) && value >= 100 && value <= 599)) attributes[key] = value;
-        }
+        const attributes = safeHttpAttributes(span.attributes);
         const method = attributes["http.request.method"] ?? attributes["http.method"];
         return {
           resource: span.resource,
@@ -128,22 +314,22 @@ function startTracing(value) {
       const operation = Promise.resolve().then(() => {
         const payload = ProtobufTraceSerializer.serializeRequest(sanitized);
         if (!payload?.length) throw new Error("empty serialized protobuf batch");
-        return context.with(suppressTracing(context.active()), () =>
+        return runWithoutTracing(() =>
           deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer));
       }).then(
         receipt => {
           if (receipt === "zero spans retained") {
-            console.warn(`[TraceForge] OTLP batch decoded but retained no spans: ${spans.length} span(s)`);
+            diagnostic(`[TraceForge] OTLP batch decoded but retained no spans: ${spans.length} span(s)`);
           }
           if (logSuccess) {
             const elapsed = Math.round(performance.now() - started);
-            console.error(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
+            diagnostic(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
           }
           callback({ code: 0 });
         },
         failure => {
           const reason = failure instanceof ExportFailure ? failure.message : "network or serialization error";
-          console.warn(`[TraceForge] OTLP export failed: ${reason}; ${spans.length} span(s)`);
+          diagnostic(`[TraceForge] OTLP export failed: ${reason}; ${spans.length} span(s)`);
           callback({ code: 1, error: new Error(reason) });
         },
       ).finally(() => pending.delete(operation));
@@ -151,19 +337,31 @@ function startTracing(value) {
     },
     shutdown: async () => { await Promise.allSettled(pending); },
   };
+  return new BatchSpanProcessor({
+    exporter: safeExporter,
+    scheduledDelayMillis: 1000,
+    maxQueueSize: 2048,
+    maxExportBatchSize: 256,
+    exportTimeoutMillis: batchTimeout,
+  });
+}
+
+function startTracing(dsn, nextRuntime, directory) {
+  const { ExpressInstrumentation } = require("@opentelemetry/instrumentation-express");
+  const { PgInstrumentation } = require("@opentelemetry/instrumentation-pg");
+  const { UndiciInstrumentation } = require("@opentelemetry/instrumentation-undici");
+  const { context } = require("@opentelemetry/api");
+  const { suppressTracing } = require("@opentelemetry/core");
+  const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
+  const { NodeSDK } = require("@opentelemetry/sdk-node");
 
   const config = {
     autoDetectResources: false,
     metricReaders: [],
     logRecordProcessors: [],
-    resource: resourceFromAttributes({ "service.name": serviceName }),
-    spanProcessors: [new BatchSpanProcessor({
-      exporter: safeExporter,
-      scheduledDelayMillis: 1000,
-      maxQueueSize: 2048,
-      maxExportBatchSize: 256,
-      exportTimeoutMillis: batchTimeout,
-    })],
+    resource: serviceResource(directory),
+    spanProcessors: [spanProcessor(dsn, nextRuntime, callback =>
+      context.with(suppressTracing(context.active()), callback))],
     instrumentations: [
       new HttpInstrumentation({ disableIncomingRequestInstrumentation: nextRuntime }),
       new UndiciInstrumentation(),
@@ -187,9 +385,13 @@ function startTracing(value) {
   require("http");
   require("https");
   require("node:module").syncBuiltinESMExports();
+  flushOnExit(() => sdk.shutdown());
+}
+
+function flushOnExit(shutdown) {
   let shuttingDown;
-  const flush = () => shuttingDown ??= sdk.shutdown().catch(() => {
-    console.warn("[TraceForge] Telemetry shutdown did not complete");
+  const flush = () => shuttingDown ??= shutdown().catch(() => {
+    diagnostic("[TraceForge] Telemetry shutdown did not complete");
   });
   process.once("beforeExit", () => void flush());
   for (const signal of ["SIGINT", "SIGTERM"]) {

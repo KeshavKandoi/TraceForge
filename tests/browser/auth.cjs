@@ -175,9 +175,8 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
   await page.getByRole("radio", { name: /Next.js/ }).check();
   await page.getByRole("button", { name: "Show URL" }).click();
-  await page.getByText(/await import\("@traceforge-cloud\/node"\)/).waitFor();
-  await page.getByText("serverExternalPackages", { exact: true }).waitFor();
-  assert.equal(await page.getByLabel("Existing NODE_OPTIONS (optional)").count(), 0);
+  await page.getByText(/NODE_OPTIONS="--require=@traceforge-cloud\/node"/).waitFor();
+  await page.getByLabel("Existing NODE_OPTIONS (optional)").waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
   await page.getByLabel("Package manager").selectOption("pnpm");
   await page.getByText("pnpm add @traceforge-cloud/node", { exact: true }).waitFor();

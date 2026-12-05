@@ -35,11 +35,14 @@ test("preload reads local settings but keeps inherited values and subprocess std
     const disabled = run(directory, "console.log(JSON.stringify({ok: true}))", { TRACEFORGE_DSN: "" });
     assert.deepEqual(JSON.parse(disabled.stdout), { ok: true });
     assert.match(disabled.stderr, /Set TRACEFORGE_DSN/);
-    const standalone = run(directory, "console.log(JSON.stringify({ service: process.env.OTEL_SERVICE_NAME ?? null }))", {
+    const standalone = run(directory, `
+      require(${JSON.stringify(preload)});
+      console.log(JSON.stringify({ service: process.env.OTEL_SERVICE_NAME ?? null }));
+    `, {
       __NEXT_PRIVATE_STANDALONE_CONFIG: "{}",
       TRACEFORGE_DSN: dsn,
       TRACEFORGE_LOG_EXPORTS: "1",
-    });
+    }, "");
     assert.deepEqual(JSON.parse(standalone.stdout), { service: null });
     assert.match(standalone.stderr, /HTTP tracing enabled/);
     const invalid = run(directory, "", { TRACEFORGE_DSN: "invalid-private-dsn" });

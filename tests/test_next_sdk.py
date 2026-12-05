@@ -1,4 +1,5 @@
 """Exercise the public Next.js setup against a local OTLP receiver."""
+import json
 import os
 import shutil
 import socket
@@ -18,16 +19,38 @@ WEB_MODULES = ROOT / "apps/web/node_modules"
 RUNTIME = ROOT / "runtimes/node"
 
 
-@pytest.mark.parametrize("mode", ["dev", "start"])
-def test_next_sdk(mode, tmp_path):
+@pytest.mark.parametrize(("mode", "setup", "manager"), [
+    ("dev", "hook", None),
+    ("start", "hook", None),
+    ("dev", "preload", "npm"),
+    ("dev", "preload", "pnpm"),
+    ("start", "preload", "npm"),
+])
+def test_next_sdk(mode, setup, manager, tmp_path):
     if os.getenv("TRACEFORGE_TEST_NEXT") != "1":
         pytest.skip("Next SDK fixture is opt-in")
     fixture = tmp_path / "fixture"
     shutil.copytree(ROOT / "tests/fixtures/next", fixture)
+    web_modules = Path(os.getenv("TRACEFORGE_TEST_NEXT_MODULES", WEB_MODULES)).resolve()
+    if manager and not shutil.which(manager):
+        pytest.skip(f"{manager} is unavailable")
+    version = json.loads((web_modules / "next/package.json").read_text())["version"]
+    # Turbopack cannot resolve the test's symlinked dependencies outside its root.
+    bundler = " --webpack" if int(version.split(".")[0]) >= 16 else ""
+    if setup == "preload":
+        (fixture / "instrumentation.ts").unlink()
+        config = fixture / "next.config.mjs"
+        config.write_text(config.read_text().replace('"@traceforge-cloud/node", ', ""))
+        package = fixture / "package.json"
+        manifest = json.loads(package.read_text())
+        manifest["scripts"] = {"dev": f"next dev{bundler}", "build": f"next build{bundler}", "start": "next start"}
+        package.write_text(json.dumps(manifest))
     modules = fixture / "node_modules"
     modules.mkdir()
     for package in ("next", "react", "react-dom", "typescript", "@types"):
-        (modules / package).symlink_to(WEB_MODULES / package)
+        (modules / package).symlink_to(web_modules / package)
+    (modules / ".bin").mkdir()
+    (modules / ".bin/next").symlink_to(web_modules / "next/dist/bin/next")
     (modules / "@traceforge-cloud").mkdir()
     sdk = modules / "@traceforge-cloud/node"
     sdk.mkdir()
@@ -71,25 +94,40 @@ def test_next_sdk(mode, tmp_path):
     env = {key: value for key, value in os.environ.items() if not key.startswith(("TRACEFORGE_", "OTEL_", "NODE_OPTIONS"))}
     env.update(NODE_EXTRA_CA_CERTS=str(cert), NEXT_TELEMETRY_DISABLED="1")
     upstream = f"https://127.0.0.1:{receiver.server_port}"
-    (fixture / ".env.local").write_text(
-        f'TRACEFORGE_DSN="{upstream}/v1/traces#{"k" * 48}"\n'
-        f'FIXTURE_DOWNSTREAM={upstream}/downstream\n'
-        'OTEL_SERVICE_NAME=next-sdk-fixture\nTRACEFORGE_LOG_EXPORTS=1\n'
-    )
-    next_cli = ["node", str(WEB_MODULES / "next/dist/bin/next")]
+    dsn = f'{upstream}/v1/traces#{"k" * 48}'
+    if setup == "preload":
+        env.update(TRACEFORGE_DSN=dsn, OTEL_SERVICE_NAME="next-sdk-fixture", TRACEFORGE_LOG_EXPORTS="1",
+                   NODE_OPTIONS="--require=@traceforge-cloud/node", FIXTURE_DOWNSTREAM=f"{upstream}/downstream")
+        env["pnpm_config_verify_deps_before_run"] = "false"
+        commands = {"dev": ["pnpm", "dev"] if manager == "pnpm" else ["npm", "run", "dev", "--"],
+                    "start": ["npm", "run", "start", "--"],
+                    "build": ["npm", "run", "build"]}
+    else:
+        (fixture / ".env.local").write_text(
+            f'TRACEFORGE_DSN="{dsn}"\nFIXTURE_DOWNSTREAM={upstream}/downstream\n'
+            'OTEL_SERVICE_NAME=next-sdk-fixture\nTRACEFORGE_LOG_EXPORTS=1\n'
+        )
+        commands = {command: ["node", str(web_modules / "next/dist/bin/next"), command]
+                    for command in ("dev", "start", "build")}
+        if bundler:
+            commands["dev"].append("--webpack")
+            commands["build"].append("--webpack")
     process = None
     log_path = tmp_path / "next.log"
     try:
         with log_path.open("w+") as log:
             if mode == "start":
-                build = subprocess.run([*next_cli, "build"], cwd=fixture, env=env,
+                build = subprocess.run(commands["build"], cwd=fixture, env=env,
                                        stdout=log, stderr=log, timeout=150)
                 assert build.returncode == 0, log_path.read_text()
+                if setup == "preload":
+                    assert "[TraceForge]" not in log_path.read_text()
+                    assert not batches
             with socket.socket() as port_reservation:
                 port_reservation.bind(("127.0.0.1", 0))
                 port = port_reservation.getsockname()[1]
-            process = subprocess.Popen([*next_cli, mode, "--hostname", "127.0.0.1", "--port", str(port)],
-                                       cwd=fixture, env=env, stdout=log, stderr=log)
+            process = subprocess.Popen([*commands[mode], "--hostname", "127.0.0.1", "--port", str(port)],
+                                       cwd=fixture, env=env, stdout=log, stderr=log, start_new_session=True)
             origin = f"http://127.0.0.1:{port}"
             with httpx.Client(timeout=35, trust_env=False) as client:
                 for _ in range(250):
@@ -125,11 +163,11 @@ def test_next_sdk(mode, tmp_path):
         assert all(header is None for header in exporter_headers)
     finally:
         if process is not None and process.poll() is None:
-            process.terminate()
+            os.killpg(process.pid, 15)
             try:
                 process.wait(timeout=12)
             except subprocess.TimeoutExpired:
-                process.kill()
+                os.killpg(process.pid, 9)
                 process.wait()
         receiver.shutdown()
         receiver.server_close()

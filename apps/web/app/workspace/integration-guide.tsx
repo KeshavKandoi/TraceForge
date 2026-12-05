@@ -57,8 +57,9 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const optionsQuote = ['"', "'", "`"].find(quote => !combinedOptions.includes(quote));
   const unsupportedEnvFlag = /(?:^|[\s"'])--env-file(?:-if-exists)?(?:=|[\s"']|$)/.test(combinedOptions);
   const validOptions = optionsQuote !== undefined && !/[\r\n]/.test(combinedOptions) && !unsupportedEnvFlag;
+  const usesPreload = language === "node" || language === "next";
   const runtimeSettings = [`OTEL_SERVICE_NAME=${safeServiceName}`, "TRACEFORGE_LOG_EXPORTS=1",
-    ...(language === "node" && validOptions ? [`NODE_OPTIONS=${optionsQuote}${combinedOptions}${optionsQuote}`] : []),
+    ...(usesPreload && validOptions ? [`NODE_OPTIONS=${optionsQuote}${combinedOptions}${optionsQuote}`] : []),
   ];
   const otelSettings = (key: string) => [
     `OTEL_SERVICE_NAME=${safeServiceName}`,
@@ -66,8 +67,6 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`,
     `OTEL_EXPORTER_OTLP_TRACES_HEADERS=authorization=Bearer%20${key}`,
     "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION=none",
-    "OTEL_METRICS_EXPORTER=none",
-    "OTEL_LOGS_EXPORTER=none",
   ].join("\n");
   const connectionUrl = credential && endpoint ? `${endpoint}#${encodeURIComponent(credential)}` : "";
   const environment = language === "otel" ? otelSettings(encodeURIComponent(credential)) :
@@ -181,14 +180,14 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
           </div>
           <div className="integration-config">
             <label>Service name<input value={serviceName} onChange={event => setServiceName(event.target.value)} maxLength={128}/></label>
-            {language === "node" && <label>Existing NODE_OPTIONS (optional)
+            {usesPreload && <label>Existing NODE_OPTIONS (optional)
               <input placeholder="--max-old-space-size=4096" value={nodeOptions} onChange={event => setNodeOptions(event.target.value)}/>
             </label>}
           </div>
           <pre><code>{revealed ? environment : language === "otel" ? otelSettings("••••••••")
             : ['TRACEFORGE_DSN="••••••••"', ...runtimeSettings].join("\n")}</code></pre>
-          {language === "node" && !validOptions && <p role="alert">{unsupportedEnvFlag ? "Pass --env-file directly to node. Remove it from NODE_OPTIONS." : "Review the quoting and line breaks in NODE_OPTIONS."}</p>}
-          <button type="button" className="accent" disabled={language === "node" && !validOptions}
+          {usesPreload && !validOptions && <p role="alert">{unsupportedEnvFlag ? "Pass --env-file directly to node. Remove it from NODE_OPTIONS." : "Review the quoting and line breaks in NODE_OPTIONS."}</p>}
+          <button type="button" className="accent" disabled={usesPreload && !validOptions}
             onClick={() => void copySetting(environment, "Environment variables copied.")}>
             <Copy size={16}/> Copy all environment variables
           </button>
@@ -204,15 +203,8 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>For hosted apps, set these variables in your host and keep your usual startup command. Enter your existing <code>NODE_OPTIONS</code> above to include them.</p>
       </>}
       {language === "next" && <>
-        <p>Put the server settings in <code>.env.local</code> or in your host’s environment. Remove any TraceForge preload from <code>NODE_OPTIONS</code>.</p>
-        <p>Add <code>"@traceforge-cloud/node"</code> to <code>serverExternalPackages</code> in your Next.js config.</p>
-        <p>Add this to <code>instrumentation.ts</code> beside your App Router directory, then use your usual Next.js dev, build and start commands. For standalone output, inject the settings into the server process environment.</p>
-        <pre><code>{`export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
-    await import("@traceforge-cloud/node");
-  }
-}`}</code></pre>
-        <p>For an app with Sentry or an existing OpenTelemetry provider, choose OpenTelemetry and configure that provider’s exporter.</p>
+        <p>For a Next.js 15 or 16 Node.js server, export these settings before running your usual dev, build, or start command from the app directory.</p>
+        <p>When Sentry owns tracing, TraceForge can forward sampled server transactions through the existing Sentry client. For other existing OpenTelemetry providers, use their exporter configuration or Collector.</p>
       </>}
       {language === "python" && <>
         <label>Framework{" "}<select value={pythonFramework}
