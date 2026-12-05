@@ -12,7 +12,7 @@ reads this file directly and reports duplicate keys with their line numbers.
 | `CLICKHOUSE_ADMIN_USER`, `CLICKHOUSE_ADMIN_PASSWORD` | SQL administrator allowed to create databases, tables, views and users, and grant permissions. |
 | `CLICKHOUSE_READER_PASSWORD`, `CLICKHOUSE_WRITER_PASSWORD` | Distinct passwords for `trace_reader` and `trace_ingest`. New or rotated runtime passwords must be at least 16 characters and use three of uppercase letters, lowercase letters, digits and symbols. |
 | `TRACEFORGE_TOKEN`, `TRACEFORGE_INGESTION_KEY` | Distinct random values of at least 32 characters. |
-| `TRACEFORGE_API_URL` | Public HTTPS origin of the Render backend, such as `https://your-backend.onrender.com`. The frontend ingestion URL defaults to this origin plus `/v1/traces`. |
+| `TRACEFORGE_API_URL` | Public HTTPS origin of the Render backend, such as `https://your-backend.onrender.com`. Set `TRACEFORGE_INGESTION_ENDPOINT` to the public HTTPS trace endpoint to enable remote application setup. |
 | `TRACEFORGE_MULTI_USER`, `DATABASE_URL` | Set multi-user mode to `1` and supply the PostgreSQL connection string to enable accounts. |
 
 Run this once for a new ClickHouse instance, and again after changing its URL
@@ -51,6 +51,14 @@ backup before running setup.
   Dockerfiles. Set the backend health check to `/health/ready`. Redeploy
   both services after importing their files.
   [Render environment variables](https://render.com/docs/configure-environment-variables)
+
+For a Vercel frontend backed by Render, set the Vercel project root to
+`apps/web`. The frontend uses server-side `TRACEFORGE_API_URL` for its
+same-origin proxy, `TRACEFORGE_INGESTION_ENDPOINT` for the connection guide,
+and `TRACEFORGE_MULTI_USER=1` when accounts are enabled. Configure the backend
+independently with its existing Lite and PostgreSQL settings. Authenticated
+browser requests go to the Vercel origin. The proxy forwards the
+`__Host-traceforge-session` cookie to Render. Keep HTTPS on both origins.
 
 The generated files are for Lite deployment. Standard remains available for
 the Collector and Prometheus workflow. All three local environment files are
