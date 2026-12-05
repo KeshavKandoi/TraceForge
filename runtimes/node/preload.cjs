@@ -1,15 +1,57 @@
 // Canonical runtime. Keep apps/web/public/traceforge.cjs byte-identical.
-const dsn = process.env.TRACEFORGE_DSN;
-if (dsn) {
+const initialized = Symbol.for("traceforge.node.initialized");
+// Next's generated standalone server sets its config before importing the
+// hook, but the external SDK may not see NEXT_RUNTIME.
+const nextRuntime = process.env.NEXT_RUNTIME === "nodejs" || Boolean(process.env.__NEXT_PRIVATE_STANDALONE_CONFIG);
+
+function initialize() {
+  if (globalThis[initialized] || process.env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true") return;
+  // Next loads its own dotenv files before calling instrumentation.register.
+  if (!nextRuntime) loadLocalSettings();
+  const dsn = process.env.TRACEFORGE_DSN;
+  if (!dsn) {
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+      console.error("[TraceForge] Set TRACEFORGE_DSN in the process environment or application .env");
+    }
+    return;
+  }
   try {
+    // Older API versions share this registry but may be invisible through
+    // this package's newer trace.getTracerProvider().
+    if (globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) {
+      console.error("[TraceForge] Existing OpenTelemetry provider detected. Configure its OTLP exporter for TraceForge.");
+      return;
+    }
     startTracing(dsn);
-    console.info("[TraceForge] HTTP tracing enabled");
+    globalThis[initialized] = true;
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") console.error("[TraceForge] HTTP tracing enabled");
   } catch (failure) {
     const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
-    console.warn(`[TraceForge] HTTP tracing disabled: ${reason}`);
+    console.error(`[TraceForge] HTTP tracing disabled: ${reason}`);
   }
-} else if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
-  console.info("[TraceForge] HTTP tracing disabled: TRACEFORGE_DSN is unset");
+}
+
+function loadLocalSettings() {
+  try {
+    const { readFileSync } = require("node:fs");
+    const { parseEnv } = require("node:util");
+    const settings = parseEnv(readFileSync(".env", "utf8"));
+    for (const name of ["TRACEFORGE_DSN", "OTEL_SERVICE_NAME", "TRACEFORGE_LOG_EXPORTS",
+      "OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"]) {
+      if (process.env[name] === undefined && Object.hasOwn(settings, name)) process.env[name] = settings[name];
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("[TraceForge] Could not read .env; check file permissions and format");
+  }
+}
+
+// Only short, dotted operation labels qualify. Applications must supply static labels.
+function operationName(name) {
+  if (name.length <= 64 && /^[a-z]+(?:[._][a-z]+){1,7}$/.test(name) &&
+      !/(?:^|[._])(?:authorization|bearer|cookie|credentials?|email|key|password|passwd|secret|token)(?:$|[._])/.test(name)) {
+    return name;
+  }
+  return "Application operation";
 }
 
 function ConfigurationError(message) {
@@ -23,6 +65,9 @@ function startTracing(value) {
   const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
   const { ExpressInstrumentation } = require("@opentelemetry/instrumentation-express");
   const { PgInstrumentation } = require("@opentelemetry/instrumentation-pg");
+  const { UndiciInstrumentation } = require("@opentelemetry/instrumentation-undici");
+  const { context, SpanKind } = require("@opentelemetry/api");
+  const { suppressTracing } = require("@opentelemetry/core");
   const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
   const { resourceFromAttributes } = require("@opentelemetry/resources");
   const { NodeSDK } = require("@opentelemetry/sdk-node");
@@ -48,6 +93,11 @@ function startTracing(value) {
   const safeExporter = {
     export(spans, callback) {
       const sanitized = spans.map(span => {
+        const nextSpan = span.attributes["next.span_type"];
+        // The framework span measures cache/render work. Undici owns the
+        // transport span, including the outgoing traceparent.
+        const frameworkFetch = nextRuntime && span.instrumentationScope.name === "next.js" &&
+          (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch");
         const attributes = {};
         for (const key of ["http.request.method", "http.method", "http.response.status_code", "http.status_code"]) {
           const value = span.attributes[key];
@@ -59,14 +109,14 @@ function startTracing(value) {
           resource: span.resource,
           instrumentationScope: span.instrumentationScope,
           parentSpanContext: span.parentSpanContext,
-          kind: span.kind,
+          kind: frameworkFetch ? SpanKind.INTERNAL : span.kind,
           startTime: span.startTime,
           endTime: span.endTime,
           droppedAttributesCount: span.droppedAttributesCount,
           droppedEventsCount: span.droppedEventsCount,
           droppedLinksCount: span.droppedLinksCount,
-          name: typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
-            ? "PostgreSQL operation" : "Application operation",
+          name: frameworkFetch ? "Next.js fetch" : typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
+            ? "PostgreSQL operation" : operationName(span.name),
           attributes,
           events: [],
           links: [],
@@ -78,7 +128,8 @@ function startTracing(value) {
       const operation = Promise.resolve().then(() => {
         const payload = ProtobufTraceSerializer.serializeRequest(sanitized);
         if (!payload?.length) throw new Error("empty serialized protobuf batch");
-        return deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer);
+        return context.with(suppressTracing(context.active()), () =>
+          deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer));
       }).then(
         receipt => {
           if (receipt === "zero spans retained") {
@@ -86,7 +137,7 @@ function startTracing(value) {
           }
           if (logSuccess) {
             const elapsed = Math.round(performance.now() - started);
-            console.info(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
+            console.error(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
           }
           callback({ code: 0 });
         },
@@ -101,10 +152,10 @@ function startTracing(value) {
     shutdown: async () => { await Promise.allSettled(pending); },
   };
 
-  process.env.OTEL_METRICS_EXPORTER = "none";
-  process.env.OTEL_LOGS_EXPORTER = "none";
-  const sdk = new NodeSDK({
+  const config = {
     autoDetectResources: false,
+    metricReaders: [],
+    logRecordProcessors: [],
     resource: resourceFromAttributes({ "service.name": serviceName }),
     spanProcessors: [new BatchSpanProcessor({
       exporter: safeExporter,
@@ -113,8 +164,24 @@ function startTracing(value) {
       maxExportBatchSize: 256,
       exportTimeoutMillis: batchTimeout,
     })],
-    instrumentations: [new HttpInstrumentation(), new ExpressInstrumentation(), new PgInstrumentation()],
-  });
+    instrumentations: [
+      new HttpInstrumentation({ disableIncomingRequestInstrumentation: nextRuntime }),
+      new UndiciInstrumentation(),
+      new ExpressInstrumentation(),
+      new PgInstrumentation(),
+    ],
+  };
+  // NodeSDK's constructor installs a console logger when OTEL_LOG_LEVEL is
+  // present. Keep the application's logger and restore the environment
+  // synchronously before registering instrumentations.
+  const logLevel = process.env.OTEL_LOG_LEVEL;
+  let sdk;
+  try {
+    delete process.env.OTEL_LOG_LEVEL;
+    sdk = new NodeSDK(config);
+  } finally {
+    if (logLevel !== undefined) process.env.OTEL_LOG_LEVEL = logLevel;
+  }
   sdk.start();
   // Patch the built-ins before ESM resolves its HTTP exports.
   require("http");
@@ -237,3 +304,5 @@ function connection(value) {
     throw new ConfigurationError("Invalid TRACEFORGE_DSN. Copy the connection URL from TraceForge Integrations.");
   }
 }
+
+initialize();

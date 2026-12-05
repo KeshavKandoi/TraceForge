@@ -74,3 +74,23 @@ test("rate limiting honors Retry-After and expired sessions stop polling", async
   assert.equal(calls, 2);
   stop();
 });
+
+test("a one-shot request resumes if the page becomes visible before cancellation settles", async () => {
+  const { liveRefresh, timers, document, visibility } = fixture();
+  const calls = [];
+  const stop = liveRefresh(0, signal => new Promise(resolve => {
+    calls.push(signal);
+    signal.addEventListener("abort", resolve, { once: true });
+  }));
+  document.hidden = true;
+  visibility();
+  document.hidden = false;
+  visibility();
+  await settle();
+  assert.ok(calls[0].aborted);
+  assert.equal(calls.length, 2);
+  assert.equal(timers.size, 0);
+  stop();
+  await settle();
+  assert.ok(calls[1].aborted);
+});

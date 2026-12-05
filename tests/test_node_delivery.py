@@ -26,17 +26,30 @@ import setup_clickhouse as setup
 from main import app
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = """
+APP = r"""
 const http = require("node:http");
-const server = http.createServer((req, res) => {
+const { connect } = require("node:net");
+const server = http.createServer(async (req, res) => {
+  if (req.url.startsWith("/parent")) {
+    const result = await fetch(`http://127.0.0.1:${server.address().port}${req.url.slice(7)}`);
+    res.writeHead(result.status);
+    res.end(await result.text());
+    return;
+  }
   res.writeHead(req.url.startsWith("/fail") ? 500 : 200);
   res.end("fixture");
 });
 server.listen(0, "127.0.0.1", async () => {
   try {
     for (const path of ["/ok?token=private-fixture-data", "/fail"]) {
-      const reply = await fetch(`http://127.0.0.1:${server.address().port}${path}`);
-      await reply.text();
+      await new Promise((resolve, reject) => {
+        const socket = connect(server.address().port, "127.0.0.1", () => {
+          socket.write(`GET /parent${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+        });
+        socket.on("error", reject);
+        socket.on("end", resolve);
+        socket.resume();
+      });
     }
   } finally {
     server.close();
@@ -271,7 +284,9 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
         environment["NODE_OPTIONS"] = f'--require="{preload}"'
         command = ["node", "-e", APP]
         if esm:
-            source = APP.replace('const http = require("node:http");', 'import http from "node:http";')
+            source = APP.replace('const http = require("node:http");', 'import http from "node:http";').replace(
+                'const { connect } = require("node:net");', 'import { connect } from "node:net";',
+            )
             command = ["node", "--input-type=module", "-e", source]
         result = subprocess.run(
             command, cwd=project,
@@ -287,7 +302,7 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
         "x" * 48, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT="6000", OTEL_BSP_EXPORT_TIMEOUT="7000",
     )
     assert api.get("/api/v1/traces").json()["items"] == []
-    assert "storage acknowledged for 2 span(s)" in run_node(key, esm=True)
+    assert "storage acknowledged for 6 span(s)" in run_node(key, esm=True)
 
     assert [entry[3] for entry in accepted] == [401, 503, 200]
     assert accepted[1][2] == accepted[2][2]
@@ -300,10 +315,18 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
     assert not ExportTraceServiceResponse.FromString(response).HasField("partial_success")
     spans = [span for group in ExportTraceServiceRequest.FromString(payload).resource_spans
              for scope in group.scope_spans for span in scope.spans]
-    assert len(spans) == 2
+    assert len(spans) == 6
     assert all(span.name == "HTTP GET" and len(span.trace_id) == 16 and len(span.span_id) == 8
                and span.start_time_unix_nano < span.end_time_unix_nano for span in spans)
     expected = {span.trace_id.hex() for span in spans}
+    assert len(expected) == 2
+    for trace_id in expected:
+        chain = [span for span in spans if span.trace_id.hex() == trace_id]
+        root = next(span for span in chain if not span.parent_span_id)
+        client = next(span for span in chain if span.kind == 3)
+        downstream = next(span for span in chain if span.parent_span_id == client.span_id)
+        assert root.kind == downstream.kind == 2
+        assert client.parent_span_id == root.span_id
     assert set(admin.execute(f"SELECT TraceId FROM {setup.TABLE}", "Verify stored Node spans").splitlines()) == expected
     traces = api.get("/api/v1/traces").json()["items"]
     assert {trace["trace_id"] for trace in traces} == expected
@@ -311,7 +334,7 @@ def verify_delivery(api, admin, origin, cert, key, accepted):
     assert all(trace["services"] == ["node-delivery-fixture"] for trace in traces)
     for trace_id in expected:
         detail = api.get(f"/api/v1/traces/{trace_id}").json()
-        assert len(detail["spans"]) == 1
+        assert len(detail["spans"]) == 3
         workspace = key[3:].split(".", 1)[0]
         assert detail["spans"][0]["resource"][native.WORKSPACE] == workspace
     overview = api.get("/api/v1/overview")
@@ -402,7 +425,8 @@ def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
                 node.terminate()
                 stdout, stderr = node.communicate(timeout=15)
             assert key not in stdout + stderr
-            assert "storage acknowledged for 1 span(s)" in stdout, stderr
+            assert "storage acknowledged for 1 span(s)" in stderr
+            assert stdout == ""
     else:
         result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
     assert key not in result.stderr
