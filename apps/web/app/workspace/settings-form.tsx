@@ -1,5 +1,8 @@
 "use client";
 
+import { notifySessionChange } from "../session-events";
+import { apiRequest } from "../api-request";
+
 import { Mail, UserRound } from "lucide-react";
 import { FormEvent, useState } from "react";
 
@@ -24,12 +27,13 @@ export default function SettingsForm({ email, username }: { email: string; usern
     }
     setBusy(true);
     try {
-      const response = await fetch("/api/auth/password", {
+      const response = await apiRequest("auth/password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ current_password: values.get("current_password"), new_password: values.get("new_password") }),
-      });
+      }, 30_000);
       if (response.ok) {
+        notifySessionChange();
         form.reset();
         setEditing(false);
         setMessage("Password updated. Other sessions have been signed out.");

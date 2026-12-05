@@ -66,7 +66,9 @@ npm install @traceforge-cloud/node
 node --env-file=.env --require @traceforge-cloud/node server.js
 ```
 
-Use the actual entry file in place of `server.js`. For hosted deployments, set the copied settings in your provider’s environment and use your normal start command. Append `--require=@traceforge-cloud/node` to any existing `NODE_OPTIONS`. The runtime instruments compatible Node HTTP servers and clients.
+Use the actual entry file in place of `server.js`. For hosted deployments, set the copied settings in your provider’s environment and use your normal start command. Append `--require=@traceforge-cloud/node` to any existing `NODE_OPTIONS`. The runtime instruments Node HTTP/HTTPS and native fetch through Undici.
+See the [Node.js integration guide](runtimes/node/README.md) for Express, Fastify,
+Next.js App Router, package-manager options and integration with existing providers.
 
 ### Python
 
@@ -77,7 +79,10 @@ pip install traceforge-observability
 traceforge-run uvicorn main:app
 ```
 
-For a script, use `traceforge-run python app.py`. The launcher loads `.env` from the current directory and gives inherited environment variables precedence. For Django, configure `DJANGO_SETTINGS_MODULE` before startup.
+For Flask, use `traceforge-run flask --app app run`. For Django development, use
+`traceforge-run python manage.py runserver`. For a script, use
+`traceforge-run python app.py`. The launcher loads `.env` from the current directory
+and gives inherited environment variables precedence.
 
 ### Existing OpenTelemetry
 
