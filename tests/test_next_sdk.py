@@ -1,6 +1,7 @@
 """Exercise the public Next.js setup against a local OTLP receiver."""
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -30,6 +31,7 @@ RUNTIME = ROOT / "runtimes/node"
     ("dev", "sentry-inactive", "npm"),
     ("dev", "sentry-disabled", "npm"),
     ("dev", "sentry-client-disabled", "npm"),
+    ("dev", "sentry-filtered", "npm"),
 ])
 def test_next_sdk(mode, setup, manager, tmp_path):
     if os.getenv("TRACEFORGE_TEST_NEXT") != "1":
@@ -65,12 +67,13 @@ export function register() {
         else:
             rate = 0 if setup == "sentry-disabled" else 1
             enabled = "false" if setup == "sentry-client-disabled" else "true"
+            filter_option = ", beforeSendTransaction: () => null" if setup == "sentry-filtered" else ""
             hook.write_text(f"""
 import * as Sentry from "@sentry/nextjs";
 export const onRequestError = Sentry.captureRequestError;
 export async function register() {{
   if (process.env.NEXT_RUNTIME === "nodejs") {{
-    Sentry.init({{ enabled: {enabled}, tracesSampleRate: {rate}, propagateTraceparent: true }});
+    Sentry.init({{ enabled: {enabled}, tracesSampleRate: {rate}, propagateTraceparent: true{filter_option} }});
   }}
 }}
 """)
@@ -211,6 +214,16 @@ export async function GET(req: Request) {
                 assert not batches
                 assert "Existing OpenTelemetry provider retained" in log_path.read_text()
                 assert "TraceForge HTTP tracing enabled" not in log_path.read_text()
+                return
+            if setup == "sentry-filtered":
+                deadline = time.monotonic() + 10
+                while "No sampled Sentry transaction has reached export" not in log_path.read_text():
+                    assert time.monotonic() < deadline, log_path.read_text()
+                    time.sleep(0.1)
+                log_text = log_path.read_text()
+                assert re.search(r"transactionsPrepared=[1-9]\d* transactionsForwarded=0", log_text), log_text
+                assert "spansSubmitted=0" in log_text
+                assert not batches
                 return
             deadline = time.monotonic() + 10
             while True:

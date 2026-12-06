@@ -205,6 +205,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       {language === "next" && <>
         <p>For a Next.js 15 or 16 Node.js server, export these settings before running your usual dev, build, or start command from the app directory. Node reads <code>NODE_OPTIONS</code> before Next.js loads <code>.env.local</code>.</p>
         <p>TraceForge can forward sampled server transactions from Sentry 10 even when its Sentry DSN is unset. For other existing OpenTelemetry providers, use their exporter configuration or Collector.</p>
+        <p>With export logging enabled, check stderr for Sentry pipeline counts and an OTLP receipt. A provider startup message confirms initialization. The receipt shows delivery.</p>
       </>}
       {language === "python" && <>
         <label>Framework{" "}<select value={pythonFramework}

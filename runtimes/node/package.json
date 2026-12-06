@@ -1,6 +1,6 @@
 {
   "name": "@traceforge-cloud/node",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "engines": {
     "node": ">=22 <23"
   },

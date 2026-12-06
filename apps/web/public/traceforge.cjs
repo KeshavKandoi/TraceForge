@@ -10,6 +10,12 @@ function startupMode(devDirectory) {
     return isMainThread ? "next" : "skip";
   }
   if (process.env.NEXT_RUNTIME === "edge") return "skip";
+  // A direct eval is a Node entry point even when launched from a Next
+  // checkout. Keep print-mode probes and package-script subprocesses on
+  // the regular startup detection path.
+  const evalFlag = process.execArgv.find(arg => /^(?:-[ep]+$|--(?:eval|print)(?:=|$))/.test(arg));
+  if (isMainThread && !process.send && !process.env.npm_lifecycle_event &&
+      (evalFlag === "-e" || evalFlag?.startsWith("--eval"))) return "node";
 
   const { existsSync, readFileSync, readdirSync, realpathSync } = require("node:fs");
   const { dirname, join, relative } = require("node:path");
@@ -64,6 +70,7 @@ function initialize(devDirectory) {
   }
   if (mode === "skip") return;
   if (mode === "next-dev-worker") {
+    if (process.env.TRACEFORGE_DSN) alignNextTracingApi(process.cwd());
     // Next 15/16 supply the actual project directory over IPC, which can
     // differ from cwd. This listener runs before Next starts its server.
     const onStart = message => {
@@ -90,6 +97,7 @@ function initialize(devDirectory) {
       const { basename, dirname } = require("node:path");
       const entry = process.argv[1];
       const directory = devDirectory ?? (entry && basename(entry) === "server.js" ? dirname(entry) : process.cwd());
+      if (!devDirectory) alignNextTracingApi(directory);
       observeNextHook(dsn, directory);
     } else {
       diagnostic("[TraceForge] Next.js preload skipped: the production build could not be identified. See the TraceForge Next.js integration guide.");
@@ -105,10 +113,58 @@ function initialize(devDirectory) {
     }
     startTracing(dsn, mode === "next", devDirectory);
     globalThis[initialized] = true;
-    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") diagnostic("[TraceForge] HTTP tracing enabled");
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") diagnostic(`[TraceForge] HTTP tracing enabled (${mode === "next" ? "Next.js" : "Node.js"} provider)`);
   } catch (failure) {
     const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
     diagnostic(`[TraceForge] HTTP tracing disabled: ${reason}`);
+  }
+}
+
+function alignNextTracingApi(directory) {
+  const { createRequire, registerHooks } = require("node:module");
+  const { dirname, join } = require("node:path");
+  const { readFileSync } = require("node:fs");
+  const { pathToFileURL } = require("node:url");
+  const appRequire = createRequire(join(directory, "package.json"));
+  function version(entry) {
+    for (let path = dirname(entry); path !== dirname(path); path = dirname(path)) {
+      try {
+        const metadata = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
+        if (metadata.name === "@opentelemetry/api") return metadata.version;
+      } catch {
+        // Package entry points can be several directories below the manifest.
+      }
+    }
+  }
+  try {
+    const nextManifest = appRequire.resolve("next/package.json");
+    const nextVersion = JSON.parse(readFileSync(nextManifest, "utf8")).version;
+    if (!/^1[56]\./.test(nextVersion)) return;
+    const nextRoot = dirname(nextManifest);
+    const tracerPath = join(nextRoot, "dist", "server", "lib", "trace", "tracer.js");
+    const nextApi = createRequire(tracerPath).resolve("@opentelemetry/api");
+    const sentryRequire = createRequire(appRequire.resolve("@sentry/nextjs"));
+    const sentryApi = createRequire(sentryRequire.resolve("@sentry/node")).resolve("@opentelemetry/api");
+    // A newer API minor cannot read a provider registered by an older one.
+    // Limit the alias to the known Next Node tracing consumers and versions.
+    if (version(nextApi) !== "1.10.0" || version(sentryApi) !== "1.9.1") return;
+    if (typeof registerHooks !== "function") {
+      diagnostic("[TraceForge] This Next.js and Sentry API combination requires a Node.js 22 release with module.registerHooks.");
+      return;
+    }
+    const consumers = new Set([
+      pathToFileURL(tracerPath).href,
+      pathToFileURL(join(nextRoot, "dist", "server", "lib", "router-utils", "instrumentation-node-extensions.js")).href,
+    ]);
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      return nextResolve(specifier === "@opentelemetry/api" && consumers.has(context.parentURL) ?
+        sentryApi : specifier, context);
+    } });
+    if (process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+      diagnostic("[TraceForge] Next.js server tracing uses Sentry-compatible OpenTelemetry API 1.9.1 (resolved 1.10.0 originally)");
+    }
+  } catch {
+    // No eligible Sentry integration or no external Next.js OpenTelemetry API.
   }
 }
 
@@ -213,21 +269,28 @@ function observeNextHook(dsn, directory) {
       }
       if (typeof client.on !== "function" || typeof sentry.suppressTracing !== "function") throw new Error();
       const resource = serviceResource(directory);
+      const counts = verbose ? sentryCounters() : undefined;
       const processor = spanProcessor(dsn, true, callback =>
-        exporting.run(true, () => sentry.suppressTracing(callback)));
+        exporting.run(true, () => sentry.suppressTracing(callback)), counts);
+      const progress = counts && sentryProgress(client, responses, exporting, counts);
       // Sentry has applied sampling and beforeSendTransaction by this point.
       // The event stays owned by Sentry and its existing transport.
       const removeListener = client.on("beforeSendEvent", event => {
         if (event.type !== "transaction" || exporting.getStore()) return;
+        if (counts) counts.transactionsForwarded += 1;
         try {
-          enqueueSentryTransaction(event, processor, resource);
+          enqueueSentryTransaction(event, processor, resource, counts);
         } catch {
           diagnostic("[TraceForge] Could not forward a Sentry transaction");
         }
       });
       flushOnExit(async () => {
         removeListener();
-        await processor.shutdown();
+        try {
+          await processor.shutdown();
+        } finally {
+          progress?.close();
+        }
       });
       // Sentry keeps its tracer without a DSN but skips installing its
       // configured integrations. Reuse only its own native fetch hooks.
@@ -251,14 +314,58 @@ function observeNextHook(dsn, directory) {
   if (verbose) diagnostic("[TraceForge] Next.js preload loaded; waiting for the application instrumentation hook");
 }
 
-function enqueueSentryTransaction(event, processor, resource) {
+function sentryCounters() {
+  return {
+    httpResponses: 0, sentrySpansEnded: 0, sampledSpansEnded: 0, transactionsPrepared: 0,
+    transactionsForwarded: 0, spansSubmitted: 0, spansInvalidIdentity: 0, spansInvalidTimestamp: 0,
+    spansBatched: 0, spansSerialized: 0, requestsAttempted: 0, spansAcknowledged: 0,
+    spansRetained: 0, batchesWithoutRetentionReceipt: 0, batchesFailed: 0,
+  };
+}
+
+function sentryProgress(client, responses, exporting, counts) {
+  const onResponse = () => { counts.httpResponses += 1; };
+  const removeSpanListener = client.on("spanEnd", span => {
+    if (exporting.getStore()) return;
+    counts.sentrySpansEnded += 1;
+    if (span.spanContext?.()?.traceFlags & 1) counts.sampledSpansEnded += 1;
+  });
+  const removeEventListener = client.on("preprocessEvent", event => {
+    if (event.type === "transaction" && !exporting.getStore()) counts.transactionsPrepared += 1;
+  });
+  responses.subscribe(onResponse);
+  let last;
+  const report = () => {
+    const summary = Object.entries(counts).map(([key, value]) => `${key}=${value}`).join(" ");
+    if (summary === last) return;
+    last = summary;
+    diagnostic(`[TraceForge] Sentry pipeline totals: ${summary}`);
+    if (counts.httpResponses && !counts.transactionsForwarded) {
+      diagnostic("[TraceForge] No sampled Sentry transaction has reached export. Check Sentry sampling, transaction filters, and whether these routes emit transactions.");
+    }
+  };
+  const timer = setInterval(report, 5_000);
+  timer.unref();
+  return { close() {
+    clearInterval(timer);
+    responses.unsubscribe(onResponse);
+    removeSpanListener();
+    removeEventListener();
+    report();
+  } };
+}
+
+function enqueueSentryTransaction(event, processor, resource, counts) {
   const { SpanKind } = require("@opentelemetry/api");
   const kinds = new Map([
     ["SERVER", SpanKind.SERVER], ["CLIENT", SpanKind.CLIENT],
     ["PRODUCER", SpanKind.PRODUCER], ["CONSUMER", SpanKind.CONSUMER],
   ]);
   const trace = event.contexts?.trace;
-  if (!trace || !/^[\da-f]{32}$/.test(trace.trace_id)) return;
+  if (!trace || !/^[\da-f]{32}$/.test(trace.trace_id) || /^0+$/.test(trace.trace_id)) {
+    if (counts) counts.spansInvalidIdentity += 1 + (event.spans?.length ?? 0);
+    return;
+  }
   const time = timestamp => {
     const seconds = Math.floor(timestamp);
     return [seconds, Math.round((timestamp - seconds) * 1e9)];
@@ -268,7 +375,10 @@ function enqueueSentryTransaction(event, processor, resource) {
   const latestUnixSeconds = Number((2n ** 63n - 1n) / 1_000_000_000n);
   let invalidTimestamps = 0;
   const enqueue = (span, root = false) => {
-    if (span.trace_id !== trace.trace_id || !/^[\da-f]{16}$/.test(span.span_id) || seen.has(span.span_id)) return;
+    if (span.trace_id !== trace.trace_id || !/^[\da-f]{16}$/.test(span.span_id) || /^0+$/.test(span.span_id) || seen.has(span.span_id)) {
+      if (counts) counts.spansInvalidIdentity += 1;
+      return;
+    }
     seen.add(span.span_id);
     // These are live SDK events. A small clock value is monotonic/relative,
     // not a historical Unix timestamp. The clock origin cannot be inferred.
@@ -276,6 +386,7 @@ function enqueueSentryTransaction(event, processor, resource) {
         span.start_timestamp < earliestUnixSeconds || span.timestamp < span.start_timestamp ||
         span.timestamp > latestUnixSeconds) {
       invalidTimestamps += 1;
+      if (counts) counts.spansInvalidTimestamp += 1;
       return;
     }
     const attributes = safeHttpAttributes(span.data ?? {});
@@ -299,6 +410,7 @@ function enqueueSentryTransaction(event, processor, resource) {
         { ...spanContext, spanId: span.parent_span_id } : undefined,
       spanContext: () => spanContext,
     });
+    if (counts) counts.spansSubmitted += 1;
   };
   enqueue({ ...trace, start_timestamp: event.start_timestamp, timestamp: event.timestamp }, true);
   for (const span of event.spans ?? []) enqueue(span);
@@ -332,7 +444,7 @@ function serviceResource(directory = process.cwd()) {
   return resourceFromAttributes({ "service.name": serviceName });
 }
 
-function spanProcessor(value, nextRuntime, runWithoutTracing) {
+function spanProcessor(value, nextRuntime, runWithoutTracing, counts) {
   const { endpoint, key } = connection(value);
   const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
   const { SpanKind } = require("@opentelemetry/api");
@@ -347,51 +459,60 @@ function spanProcessor(value, nextRuntime, runWithoutTracing) {
   const pending = new Set();
   const safeExporter = {
     export(spans, callback) {
-      const sanitized = spans.map(span => {
-        const nextSpan = span.attributes["next.span_type"];
-        // The framework span measures cache/render work. Undici owns the
-        // transport span, including the outgoing traceparent.
-        const frameworkFetch = nextRuntime && span.instrumentationScope.name === "next.js" &&
-          (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch");
-        const attributes = safeHttpAttributes(span.attributes);
-        const method = attributes["http.request.method"] ?? attributes["http.method"];
-        return {
-          resource: span.resource,
-          instrumentationScope: span.instrumentationScope,
-          parentSpanContext: span.parentSpanContext,
-          kind: frameworkFetch ? SpanKind.INTERNAL : span.kind,
-          startTime: span.startTime,
-          endTime: span.endTime,
-          droppedAttributesCount: span.droppedAttributesCount,
-          droppedEventsCount: span.droppedEventsCount,
-          droppedLinksCount: span.droppedLinksCount,
-          name: frameworkFetch ? "Next.js fetch" : typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
-            ? "PostgreSQL operation" : operationName(span.name),
-          attributes,
-          events: [],
-          links: [],
-          status: { code: span.status.code },
-          spanContext: () => span.spanContext(),
-        };
-      });
+      if (counts) counts.spansBatched += spans.length;
       const started = performance.now();
       const operation = Promise.resolve().then(() => {
+        const sanitized = spans.map(span => {
+          const nextSpan = span.attributes["next.span_type"];
+          // The framework span measures cache/render work. Undici owns the
+          // transport span, including the outgoing traceparent.
+          const frameworkFetch = nextRuntime && span.instrumentationScope.name === "next.js" &&
+            (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch");
+          const attributes = safeHttpAttributes(span.attributes);
+          const method = attributes["http.request.method"] ?? attributes["http.method"];
+          return {
+            resource: span.resource,
+            instrumentationScope: span.instrumentationScope,
+            parentSpanContext: span.parentSpanContext,
+            kind: frameworkFetch ? SpanKind.INTERNAL : span.kind,
+            startTime: span.startTime,
+            endTime: span.endTime,
+            droppedAttributesCount: span.droppedAttributesCount,
+            droppedEventsCount: span.droppedEventsCount,
+            droppedLinksCount: span.droppedLinksCount,
+            name: frameworkFetch ? "Next.js fetch" : typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
+              ? "PostgreSQL operation" : operationName(span.name),
+            attributes,
+            events: [],
+            links: [],
+            status: { code: span.status.code },
+            spanContext: () => span.spanContext(),
+          };
+        });
         const payload = ProtobufTraceSerializer.serializeRequest(sanitized);
         if (!payload?.length) throw new Error("empty serialized protobuf batch");
+        if (counts) counts.spansSerialized += spans.length;
+        if (logSuccess) diagnostic(`[TraceForge] OTLP export sending ${spans.length} span(s)`);
         return runWithoutTracing(() =>
-          deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer));
+          deliver(endpoint, key, payload, spans.length, exportTimeout, ProtobufTraceSerializer, counts));
       }).then(
         receipt => {
-          if (receipt === "zero spans retained") {
+          if (counts) {
+            counts.spansAcknowledged += spans.length;
+            if (receipt.retained === undefined) counts.batchesWithoutRetentionReceipt += 1;
+            else counts.spansRetained += receipt.retained;
+          }
+          if (receipt.retained === 0) {
             diagnostic(`[TraceForge] OTLP batch decoded but retained no spans: ${spans.length} span(s)`);
           }
           if (logSuccess) {
             const elapsed = Math.round(performance.now() - started);
-            diagnostic(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms; ${receipt}`);
+            diagnostic(`[TraceForge] OTLP export acknowledged: ${spans.length} span(s) in ${elapsed} ms (HTTP 200); ${receipt.description}`);
           }
           callback({ code: 0 });
         },
         failure => {
+          if (counts) counts.batchesFailed += 1;
           const reason = failure instanceof ExportFailure ? failure.message : "network or serialization error";
           diagnostic(`[TraceForge] OTLP export failed: ${reason}; ${spans.length} span(s)`);
           callback({ code: 1, error: new Error(reason) });
@@ -491,11 +612,12 @@ function ExportFailure(message) {
   this.message = message;
 }
 
-async function deliver(endpoint, key, payload, spanCount, timeout, serializer) {
+async function deliver(endpoint, key, payload, spanCount, timeout, serializer, counts) {
   const signal = AbortSignal.timeout(timeout);
   const { setTimeout: delay } = require("node:timers/promises");
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (counts) counts.requestsAttempted += 1;
       const response = await fetch(endpoint, {
         method: "POST", redirect: "manual", signal, body: payload,
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/x-protobuf" },
@@ -545,14 +667,14 @@ async function verifyReceipt(response, spanCount, serializer) {
     throw new ExportFailure("invalid OTLP response protobuf");
   }
   if (receipt?.partialSuccess?.rejectedSpans > 0) throw new ExportFailure("OTLP partial rejection");
-  if (response.headers.get("x-traceforge-ingestion-mode") !== "lite") return "storage unverified";
+  if (response.headers.get("x-traceforge-ingestion-mode") !== "lite") return { description: "storage unverified" };
   const decoded = response.headers.get("x-traceforge-decoded-spans");
   const stored = response.headers.get("x-traceforge-stored-spans");
   if (decoded !== String(spanCount) || !/^\d{1,4}$/.test(stored ?? "") || Number(stored) > spanCount) {
     throw new ExportFailure("inconsistent Lite ingestion receipt");
   }
-  if (stored === "0") return "zero spans retained";
-  return `storage acknowledged for ${Number(stored)} span(s)`;
+  const retained = Number(stored);
+  return { retained, description: retained ? `storage acknowledged for ${retained} span(s)` : "zero spans retained" };
 }
 
 function connection(value) {

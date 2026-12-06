@@ -51,6 +51,15 @@ npm run start
 
 Next reads `.env.local` after Node processes `NODE_OPTIONS`. Use host
 environment settings or load the four variables into your shell first.
+For a trusted, shell-compatible file containing the four assignments, run
+
+```sh
+set -a
+. /path/to/private-traceforge.env
+set +a
+pnpm dev
+```
+
 Append the TraceForge flag to any existing `NODE_OPTIONS` flags. If a launcher
 changes directories, resolve the preload from the app directory first so
 child processes can still find it.
@@ -110,6 +119,12 @@ if Sentry skipped installing it. Sentry's own propagation rules still
 apply, including its restriction on outgoing headers without a DSN.
 Next apps that use TraceForge's own provider use W3C propagation.
 
+If Next.js 15 or 16 resolves OpenTelemetry API 1.10.0 while Sentry uses
+1.9.1, TraceForge aligns the Next.js Node tracing imports with Sentry's API.
+This uses Node's module resolution hooks and needs Node.js 22.15 or later
+for this version combination. The Sentry provider, context manager, and
+propagator continue to own tracing.
+
 TraceForge uses Sentry's
 [`beforeSendEvent` client hook](https://github.com/getsentry/sentry-javascript/blob/10.78.0/packages/core/src/client.ts)
 to forward sampled server transactions after Sentry's transaction filters
@@ -162,7 +177,20 @@ terms and identifier-shaped values. Keep user data, credentials and identifiers
 out of span names. The exporter omits URLs, headers, SQL text, and payloads.
 
 Check stderr for startup and delivery diagnostics. Use
-`TRACEFORGE_LOG_EXPORTS=1` to show storage receipts. Set
+`TRACEFORGE_LOG_EXPORTS=1` to show export attempts and storage receipts.
+In Sentry forwarding mode, TraceForge reports changing pipeline totals at
+five-second intervals. A prepared transaction has reached Sentry event
+processing. A forwarded transaction has passed Sentry's filters and reached
+the TraceForge callback. Submitted spans have been offered to the batch
+processor, which can drop spans when its queue fills. Only an explicit
+storage receipt contributes to the retained count.
+
+A direct `node -e` launch can test the Node provider independently of Next.
+Use a separate directory for a delivery probe and export the four
+variables before starting Node. Print-mode and package-script probes
+inside Next projects still follow the framework's normal startup detection.
+
+Set
 `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` and `OTEL_BSP_EXPORT_TIMEOUT` in milliseconds
 to override the export and batch deadlines. `OTEL_TRACES_SAMPLER` is optional.
 

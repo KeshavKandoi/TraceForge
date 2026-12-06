@@ -1,18 +1,18 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
-const { mkdtempSync, rmSync, writeFileSync, copyFileSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, rmSync, writeFileSync, copyFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 const { test } = require("node:test");
 
 const runtime = resolve(__dirname, "../runtimes/node");
 const preload = join(runtime, "preload.cjs");
 const dsn = `http://127.0.0.1:8000/v1/traces#${"k".repeat(48)}`;
 
-function run(cwd, script, overrides = {}, options = `--require="${preload}"`) {
+function run(cwd, script, overrides = {}, options = `--require="${preload}"`, flag = "-e") {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(NODE_OPTIONS|OTEL_|TRACEFORGE_|NEXT_RUNTIME|__NEXT_PRIVATE_STANDALONE_CONFIG)/.test(key)));
-  const result = spawnSync(process.execPath, ["-e", script], {
+    !/^(NODE_OPTIONS|OTEL_|TRACEFORGE_|NEXT_RUNTIME|__NEXT_PRIVATE_STANDALONE_CONFIG|npm_lifecycle_event)/.test(key)));
+  const result = spawnSync(process.execPath, [flag, script], {
     cwd, env: { ...env, NODE_OPTIONS: options, NODE_PATH: join(runtime, "node_modules"), ...overrides },
     encoding: "utf8", timeout: 10_000,
   });
@@ -20,6 +20,23 @@ function run(cwd, script, overrides = {}, options = `--require="${preload}"`) {
   assert.ok(!result.stderr.includes(dsn));
   return result;
 }
+
+test("direct eval in a Next checkout starts the Node provider while print and lifecycle probes stay quiet", () => {
+  const directory = mkdtempSync(join(tmpdir(), "traceforge-next-eval-"));
+  try {
+    const next = join(directory, "node_modules", "next");
+    mkdirSync(next, { recursive: true });
+    writeFileSync(join(next, "package.json"), '{"name":"next"}');
+    const env = { TRACEFORGE_DSN: dsn, TRACEFORGE_LOG_EXPORTS: "1" };
+    assert.match(run(directory, "", env).stderr, /HTTP tracing enabled \(Node\.js provider\)/);
+    const printed = run(directory, "JSON.stringify({ clean: true })", env, undefined, "-p");
+    assert.deepEqual(JSON.parse(printed.stdout), { clean: true });
+    assert.equal(printed.stderr, "");
+    assert.equal(run(directory, "", { ...env, npm_lifecycle_event: "build" }).stderr, "");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("preload reads local settings but keeps inherited values and subprocess stdout clean", () => {
   const directory = mkdtempSync(join(tmpdir(), "traceforge-preload-"));
@@ -50,6 +67,44 @@ test("preload reads local settings but keeps inherited values and subprocess std
     assert.doesNotMatch(invalid.stderr, /invalid-private-dsn/);
   } finally {
     rmSync(directory, { recursive: true });
+  }
+});
+
+test("only the Next tracing module resolves to Sentry's older OpenTelemetry API", {
+  skip: typeof require("node:module").registerHooks !== "function",
+}, () => {
+  const directory = mkdtempSync(join(tmpdir(), "traceforge-next-api-"));
+  function fixture(path, contents) {
+    const target = join(directory, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, contents);
+    return target;
+  }
+  try {
+    fixture("instrumentation.js", "");
+    fixture("node_modules/next/package.json", '{"name":"next","version":"16.4.6"}');
+    fixture("node_modules/next/node_modules/@opentelemetry/api/package.json", '{"name":"@opentelemetry/api","version":"1.10.0"}');
+    fixture("node_modules/next/node_modules/@opentelemetry/api/index.js", 'module.exports = "newer API";');
+    fixture("node_modules/@sentry/nextjs/index.js", "");
+    fixture("node_modules/@sentry/node/index.js", "");
+    fixture("node_modules/@sentry/node/node_modules/@opentelemetry/api/package.json", '{"name":"@opentelemetry/api","version":"1.9.1"}');
+    fixture("node_modules/@sentry/node/node_modules/@opentelemetry/api/index.js", 'module.exports = "older API";');
+    fixture("node_modules/next/dist/server/lib/trace/tracer.js", 'module.exports = require("@opentelemetry/api");');
+    const entry = fixture("node_modules/next/dist/bin/next", `
+      const tracingApi = require("../server/lib/trace/tracer");
+      const originalApi = require("@opentelemetry/api");
+      console.log(JSON.stringify({ tracingApi, originalApi }));
+    `);
+    const result = spawnSync(process.execPath, [entry, "start"], {
+      cwd: directory,
+      env: { PATH: process.env.PATH, NODE_OPTIONS: `--require="${preload}"`, TRACEFORGE_DSN: dsn, TRACEFORGE_LOG_EXPORTS: "1" },
+      encoding: "utf8", timeout: 10_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Sentry-compatible OpenTelemetry API 1\.9\.1/);
+    assert.deepEqual(JSON.parse(result.stdout), { tracingApi: "older API", originalApi: "newer API" });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
