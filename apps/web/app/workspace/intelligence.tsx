@@ -2,6 +2,7 @@
 
 import { apiRequest } from "../api-request";
 
+import { useTelemetry } from "./telemetry-source";
 import { useEffect, useState } from "react";
 import { ms, type Span, type SpanTiming } from "./trace-timing";
 
@@ -50,8 +51,8 @@ export class AnalysisRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function intelligence<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await apiRequest(`intelligence/${path}`, { cache: "no-store", ...options });
+async function intelligence<T>(request: typeof apiRequest, path: string, options?: RequestInit): Promise<T> {
+  const response = await request(`intelligence/${path}`, { cache: "no-store", ...options });
   const data = await response.json().catch(() => null);
   if (response.ok && data === null) throw new AnalysisRequestError(502, "Invalid analysis response. Try again.");
   if (!response.ok) throw new AnalysisRequestError(response.status, response.status === 429
@@ -60,8 +61,9 @@ async function intelligence<T>(path: string, options?: RequestInit): Promise<T> 
   return data;
 }
 
-export function analyzeTrace(traceId: string, signal: AbortSignal) {
-  return intelligence<Investigation>(`traces/${traceId}/analyze`, {
+export function analyzeTrace(traceId: string, signal: AbortSignal, request: typeof apiRequest, demo = false) {
+  if (demo) return intelligence<Investigation>(request, `traces/${traceId}/analyze`, { signal });
+  return intelligence<Investigation>(request, `traces/${traceId}/analyze`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
   });
 }
@@ -150,6 +152,7 @@ function OverviewSkeleton() {
 }
 
 export default function Intelligence({ onTrace }: { onTrace: (traceId: string) => void }) {
+  const { request, demo } = useTelemetry();
   const [selection, setSelection] = useState<{ minutes: keyof typeof WINDOWS; refresh: boolean }>({ minutes: "60", refresh: false });
   const { minutes, refresh } = selection;
   const [revision, setRevision] = useState(0);
@@ -175,23 +178,23 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
     setBusy(true);
     if (incidentId) {
       setIncident(undefined);
-      intelligence<Incident>(`incidents/${incidentId}`, { signal: controller.signal })
+      intelligence<Incident>(request, `incidents/${incidentId}`, { signal: controller.signal })
         .then(value => { if (!controller.signal.aborted) setIncident(value); }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     } else {
-      intelligence<Overview>(`overview?minutes=${minutes}&refresh=${refresh}`, { signal: controller.signal })
+      intelligence<Overview>(request, `overview?minutes=${minutes}&refresh=${refresh}`, { signal: controller.signal })
         .then(value => { if (!controller.signal.aborted) setResult({ window: minutes, data: value }); }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     }
     return () => controller.abort();
-  }, [selection, minutes, refresh, revision, incidentId]);
+  }, [selection, minutes, refresh, revision, incidentId, request]);
 
   async function updateState(state: string) {
-    if (!incident) return;
+    if (demo || !incident) return;
     setBusy(true);
     setError("");
     try {
-      await intelligence(`incidents/${incident.id}/state`, { method: "POST",
+      await intelligence(request, `incidents/${incident.id}/state`, { method: "POST",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
       setRevision(value => value + 1);
     } catch (reason) {
@@ -215,7 +218,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             {Object.entries(WINDOWS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
-        <button disabled={busy} onClick={refreshAnalysis}>Refresh analysis</button>
+        {!demo && <button disabled={busy} onClick={refreshAnalysis}>Refresh analysis</button>}
       </>}
     </div>
     {error && <div className="panel analysis-error">
@@ -223,8 +226,8 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <button onClick={incidentId ? () => setRevision(value => value + 1) : refreshAnalysis}>Retry</button>
     </div>}
     <p role="status" className="analysis-status">
-      {busy ? (incidentId ? "Loading incident…" : `Analyzing retained telemetry for ${WINDOWS[minutes].toLowerCase()}…`) :
-        !error && !incidentId && result ? (data?.cache_state === "hit" ? "Cached analysis ready." : "Analysis ready.") : ""}
+      {busy ? (incidentId ? "Loading incident…" : demo ? "Loading prerecorded findings…" : `Analyzing retained telemetry for ${WINDOWS[minutes].toLowerCase()}…`) :
+        !error && !incidentId && result ? (demo ? "Prerecorded findings for synthetic telemetry." : data?.cache_state === "hit" ? "Cached analysis ready." : "Analysis ready.") : ""}
       {!incidentId && result && <> {previousWindow ? `Showing previous window: ${WINDOWS[result.window]}.` :
         busy || error ? "Showing the last completed analysis." : ""} {data?.generated_at &&
           <>Completed <time dateTime={data.generated_at}>{new Date(data.generated_at).toLocaleString()}</time>.</>}</>}
@@ -235,10 +238,10 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <p>{incident.service} · {incident.severity} · {incident.state}</p>
       <p>{incident.pattern} · {incident.retained_trace_count} retained traces in the incident record.</p>
       <p>First observed {new Date(incident.first_ms).toLocaleString()} · Last observed {new Date(incident.last_ms).toLocaleString()}</p>
-      <div className="controls">{["open", "acknowledged", "resolved"].filter(state => state !== incident.state).map(state =>
+      {!demo && <div className="controls">{["open", "acknowledged", "resolved"].filter(state => state !== incident.state).map(state =>
         <button key={state} disabled={busy} onClick={() => void updateState(state)}>
           {state === "open" ? "Reopen" : state === "resolved" ? "Resolve" : "Acknowledge"}
-        </button>)}</div>
+        </button>)}</div>}
       {incident.representative_graph && <>
         <h3>Candidate causes in the latest retained trace</h3>
         <p>Affected services {incident.representative_graph.candidate_ranking.map(item => item.service)
@@ -278,7 +281,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
         <h2>Model readiness</h2>
         <p>Isolation Forest · {data.model.state === "ready" ? "Ready" : "Insufficient history"} · {data.model.samples} historical samples · {data.model.operation_baselines ?? 0} operation baselines ready</p>
         {data.model.trained_at ? <p>Last trained {new Date(data.model.trained_at).toLocaleString()}</p> :
-          <p>At least {data.model.additional_samples} more historical samples are needed to train this model.</p>}
+          <p>{demo ? "Fit and scoring were performed offline for this sample." : `At least ${data.model.additional_samples} more historical samples are needed to train this model.`}</p>}
         <small>{data.model.features.join(" · ")} · Clustering uses DBSCAN. Cold-start findings require observed failures or adequate statistical history.</small>
       </section>
       <section className="panel wide-panel">
@@ -360,6 +363,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
 }
 
 export function SamplingRecommendations({ data }: { data?: Overview["sampling"] }) {
+  const { request } = useTelemetry();
   const [observed, setObserved] = useState(data);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -368,7 +372,7 @@ export function SamplingRecommendations({ data }: { data?: Overview["sampling"] 
     setBusy(true);
     setError("");
     try {
-      setObserved(await intelligence<Overview["sampling"]>("sampling/recommendations"));
+      setObserved(await intelligence<Overview["sampling"]>(request, "sampling/recommendations"));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Recommendation unavailable.");
     } finally {

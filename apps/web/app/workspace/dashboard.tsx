@@ -9,6 +9,7 @@ import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
 import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
+import { useTelemetry } from "./telemetry-source";
 import SpanTimeline, { TraceSummary } from "./trace-detail";
 import { absoluteTime, durationLabel, operationOutcome, traceTiming, type Detail, type OperationContext, type Span } from "./trace-timing";
 
@@ -46,7 +47,12 @@ type WorkspaceEntry = {
 export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, initialPage = "Overview" }: {
   ingestionEndpoint: string; localPreview: boolean; multiUser: boolean; initialPage?: string;
 }) {
-  const pages = multiUser ? [...workspacePages, { name: "Intelligence", icon: Activity }] : workspacePages;
+  const { request, demo } = useTelemetry();
+  const [showDemoIntro, setShowDemoIntro] = useState(true);
+  const workspacePath = demo ? "/demo" : "/workspace";
+  const accountOverview = multiUser || demo;
+  const pages = accountOverview ? [...workspacePages, { name: "Intelligence", icon: Activity }] : workspacePages;
+  const visiblePages = demo ? pages.filter(item => item.name !== "Integrations") : pages;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [durationFilter, setDurationFilter] = useState("");
@@ -64,7 +70,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [authBusy, setAuthBusy] = useState(false);
   const sessionEmail = useRef("");
   const verifySession = useRef<() => Promise<void>>(async () => {});
-  const canView = multiUser ? signedIn : localPreview || Boolean(token);
+  const canView = demo || (multiUser ? signedIn : localPreview || Boolean(token));
   const [draft, setDraft] = useState("");
   const [page, setPage] = useState(initialPage);
   const [minutes, setMinutes] = useState("60");
@@ -178,7 +184,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       const validTrace = /^[0-9a-f]{32}$/.test(id) ? id : "";
       const view = Object.keys(workspaceViews).find(name => workspaceViews[name] === params.get("view"));
       const entry: WorkspaceEntry | undefined = history.state?.traceforgeWorkspace;
-      setPage(validTrace ? "Trace Explorer" : view === "Intelligence" && !multiUser ? "Overview" : view ?? (location.pathname === "/workspace/settings" ? "Settings" : "Overview"));
+      setPage(validTrace ? "Trace Explorer" : (view === "Intelligence" && !accountOverview || view === "Integrations" && demo) ? "Overview" : view ?? (location.pathname === "/workspace/settings" ? "Settings" : "Overview"));
       setTraceId(validTrace);
       setDetail(previous => previous?.trace_id === validTrace ? previous : undefined);
       setSelected(undefined);
@@ -218,7 +224,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       window.removeEventListener("popstate", restore);
       window.removeEventListener("keydown", keyboard);
     };
-  }, [initialPage, multiUser]);
+  }, [initialPage, accountOverview, demo]);
 
   useEffect(() => {
     if (scrollTarget === undefined || loading || sessionLoading) return;
@@ -243,10 +249,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const loadedPath = useRef("");
   const requestConfig = useRef<{path: string; revision: number; token: string}>(null);
   useEffect(() => {
-    if (!history.state?.traceforgeWorkspace?.list) {
+    if (!demo && !history.state?.traceforgeWorkspace?.list) {
       setPaused(localStorage.getItem("traceforge-live-paused") === "1");
     }
-  }, []);
+  }, [demo]);
   useEffect(() => {
     if (!canView || !refreshIntervals[page] || page === "Integrations") return;
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
@@ -257,7 +263,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     if (appliedFilters.duration) path += `&minimum_ms=${encodeURIComponent(appliedFilters.duration)}`;
     if (failures) path += "&error=true";
     if (cursor) path += `&cursor=${encodeURIComponent(cursor)}`;
-    if (page === "Overview") path = `${multiUser ? "overview" : "metrics"}?minutes=${minutes}`;
+    if (page === "Overview") path = `${accountOverview ? "overview" : "metrics"}?minutes=${minutes}`;
     if (page === "Service Map") path = `services/graph?minutes=${minutes}`;
     if (page === "Trace Explorer" && traceId) path = `traces/${traceId}`;
     const initial = loadedPath.current !== path;
@@ -272,10 +278,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     }
     setRefreshError("");
     let checkStorage = initial;
-    return liveRefresh(paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 : refreshIntervals[page], async signal => {
+    return liveRefresh(demo || paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 : refreshIntervals[page], async signal => {
       try {
         const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
-        const response = await apiRequest(path, options);
+        const response = await request(path, options);
         if (response.status === 401 && multiUser && !signal.aborted) {
           throw new Error("Workspace access could not be verified.");
         }
@@ -286,7 +292,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         const result = await response.json();
         if (signal.aborted) return;
         loadedPath.current = path;
-        if (page === "Overview" && multiUser) setOverview(result);
+        if (page === "Overview" && accountOverview) setOverview(result);
         else if (page === "Overview") setMetrics(result);
         else if (page === "Service Map") setGraph(result);
         else if (traceId) {
@@ -298,7 +304,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           setRows(unique);
           setNext(result.next_cursor ?? "");
           if (unique.length) setWriterUnavailable(false);
-          else if (checkStorage && !cursor && !query && !failures && !Object.values(appliedFilters).some(Boolean) && !hidePreflight) {
+          else if (!demo && checkStorage && !cursor && !query && !failures && !Object.values(appliedFilters).some(Boolean) && !hidePreflight) {
             checkStorage = false;
             void apiRequest("ingestion/status", { signal }, 5_000)
               .then(reply => reply.ok ? reply.json() : null)
@@ -324,9 +330,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         if (!signal.aborted) setLoading(false);
       }
     });
-  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, hidePreflight, paused]);
+  }, [canView, multiUser, accountOverview, demo, request, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, hidePreflight, paused]);
 
   function navigate(name: string, id = "") {
+    if (demo && (name === "Settings" || name === "Integrations")) return;
     setPalette(false);
     if (page === name && traceId === id) return;
     const list = {
@@ -337,8 +344,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     history.replaceState({...history.state, traceforgeWorkspace: leaving}, "");
     const entering: WorkspaceEntry = {scroll: 0, fromExplorer: Boolean(id && page === "Trace Explorer" && !traceId)};
     const view = workspaceViews[name];
-    const url = id ? `/workspace?trace=${id}` : name === "Settings" ? "/workspace/settings" :
-      view ? `/workspace?view=${view}` : "/workspace";
+    const url = id ? `${workspacePath}?trace=${id}` : name === "Settings" ? "/workspace/settings" :
+      view ? `${workspacePath}?view=${view}` : workspacePath;
     history.pushState({traceforgeWorkspace: entering}, "", url);
     setPage(name);
     setTraceId(id);
@@ -369,9 +376,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   return <div className="shell" data-collapsed={sidebarCollapsed}>
     <aside>
       <Link className="brand" href="/"><Workflow size={22}/><strong>TraceForge</strong></Link>
-      <div className="workspace"><GitBranch size={16}/> {localPreview ? "Local preview" : "Workspace"}</div>
+      <div className="workspace"><GitBranch size={16}/> {demo ? "Demo workspace" : localPreview ? "Local preview" : "Workspace"}</div>
       <nav aria-label="Workspace">
-        {pages.map(({ name, icon: Icon }) => <button key={name} aria-current={name === page ? "page" : undefined}
+        {visiblePages.map(({ name, icon: Icon }) => <button key={name} aria-current={name === page ? "page" : undefined}
           aria-label={name} title={name} onClick={() => navigate(name)}><Icon size={17}/><span>{name}</span></button>)}
       {multiUser && signedIn && <Link className="settings-link" href="/workspace/settings" onClick={event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -388,7 +395,22 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         {token && <button onClick={() => { setToken(""); setDraft(""); }}>Lock</button>}
       </header>
       <section className="content">
-        <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
+        {demo && <div className="demo-banner">
+          <strong>Demo workspace</strong>
+          <span>Synthetic telemetry · Read-only · Model results computed offline</span>
+          {!showDemoIntro && <button type="button" onClick={() => setShowDemoIntro(true)}>Show walkthrough</button>}
+        </div>}
+        {demo && showDemoIntro && <section className="panel demo-intro" aria-labelledby="demo-intro-title">
+          <div className="controls"><h2 id="demo-intro-title">Explore in two minutes</h2>
+            <button type="button" onClick={() => setShowDemoIntro(false)}>Dismiss walkthrough</button></div>
+          <ul>
+            <li><button onClick={() => navigate("Trace Explorer")}>Trace Explorer</button><span>Inspect successful, slow and failed requests in the waterfall.</span></li>
+            <li><button onClick={() => navigate("Service Map")}>Service Map</button><span>Follow calls between services and their dependencies.</span></li>
+            <li><button onClick={() => navigate("Intelligence")}>Intelligence</button><span>Review Isolation Forest findings, DBSCAN incidents and candidate causes.</span></li>
+            <li><button onClick={() => navigate("Sampling Studio")}>Sampling Studio</button><span>Compare estimated retention across sampling policies.</span></li>
+          </ul>
+        </section>}
+        <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (demo ? "Trace activity from the checkout and notification examples." : multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
           page === "Service Map" ? "Instrumented services and observed remote calls in retained traces." :
           page === "Sampling Studio" ? "Estimate trace retention and prepare SDK configuration." :
@@ -399,20 +421,20 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             <option value="15">Last 15 minutes</option><option value="60">Last hour</option>
             <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
           </select><button type="button" title="Refresh now" aria-label="Refresh now" onClick={() => setRevision(value => value + 1)}><RefreshCw size={16}/></button>
-            <button type="button" className="live-toggle" aria-pressed={!paused} onClick={() => {
+            {!demo && <><button type="button" className="live-toggle" aria-pressed={!paused} onClick={() => {
               localStorage.setItem("traceforge-live-paused", paused ? "0" : "1");
               setPaused(!paused);
             }}>{paused ? "Resume live" : "Pause live"}</button>
             <small role="status" className={updated && !paused && !refreshError && !(cursor && !traceId && page === "Trace Explorer") ? "live-active" : ""}>
               {refreshError || (paused ? "Paused" : cursor && !traceId && page === "Trace Explorer" ? "Live on first page" : updated ? "Live" : "Connecting")}
               {updated && ` · ${new Date(updated).toLocaleTimeString()}`}
-            </small></div>}
+            </small></>}</div>}
           {page === "Settings" && signedIn && <button disabled={authBusy} onClick={() => void signOut()}>Sign out</button>}
         </div>
         {palette && <form className="panel search" onSubmit={submit}>
           <input autoFocus aria-label="Search traces" placeholder="Search traces" value={search} onChange={event => setSearch(event.target.value)}/>
           <button>Search traces</button>
-          {pages.map(({name}) => <button key={name} type="button" onClick={() => navigate(name)}>{name}</button>)}
+          {visiblePages.map(({name}) => <button key={name} type="button" onClick={() => navigate(name)}>{name}</button>)}
         </form>}
         {authError && <div role="alert">{authError}{" "}
           {multiUser && <button type="button" onClick={() => {
@@ -422,14 +444,14 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         </div>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab token={token}/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab token={token}/>{accountOverview && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>
           <button className="accent">Unlock workspace</button>
         </form> : loading ? <div className="panel skeleton" role="status">Loading telemetry…</div> :
           error ? <div className="panel" role="alert"><p>{error}</p><button onClick={() => setRevision(value => value + 1)}>Retry</button></div> :
-          page === "Overview" && multiUser ? overview && <WorkspaceOverview data={overview} onTrace={openTrace}
+          page === "Overview" && accountOverview ? overview && <WorkspaceOverview data={overview} onTrace={openTrace}
             onConnect={() => navigate("Integrations")} onExplore={() => navigate("Trace Explorer")}/> : page === "Overview" ? <div className="metrics">
             {Object.entries({requests:"Requests",errors:"Server errors",throughput:"Requests / sec",average_seconds:"Average latency",
               p50_seconds:"P50 latency",p95_seconds:"P95 latency",p99_seconds:"P99 latency",collector_up:"Collector scrape"}).filter(([key]) => key !== "collector_up" || !metrics.source).map(([key,label]) => {
@@ -439,7 +461,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
           </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph} onTrace={openTrace}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
-            onSelect={setSelected} onBack={allTraces} enabled={multiUser}/> : <>
+            onSelect={setSelected} onBack={allTraces} enabled={accountOverview}/> : <>
             <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation, route, destination or trace ID" placeholder="Search operations, routes or traces"
               value={search} onChange={event => setSearch(event.target.value)}/>
               <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
@@ -748,6 +770,7 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
 function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
   detail: Detail; selected?: Span; onSelect: (span: Span | undefined) => void; onBack: () => void; enabled: boolean;
 }) {
+  const { request, demo } = useTelemetry();
   const [result, setResult] = useState<Investigation>();
   const [utc, setUtc] = useState(true);
   const timing = useMemo(() => traceTiming(detail.spans, detail.truncated), [detail]);
@@ -764,7 +787,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
     setError("");
     const pollingEnded = "Automatic updates ended while the model was still preparing. Retry analysis to check again.";
     try {
-      let current = await analyzeTrace(detail.trace_id, controller.signal);
+      let current = await analyzeTrace(detail.trace_id, controller.signal, request, demo);
       if (controller.signal.aborted) return;
       setResult(current);
       setBusy(false);
@@ -780,7 +803,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
           else signal.addEventListener("abort", abort, {once: true});
         });
         try {
-          current = await analyzeTrace(detail.trace_id, signal);
+          current = await analyzeTrace(detail.trace_id, signal, request, demo);
           if (!signal.aborted) setResult(current);
         } catch (reason) {
           if (!(reason instanceof AnalysisRequestError) || reason.status !== 429) throw reason;
@@ -805,7 +828,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
       anomaly={result ? (result.anomaly_score === null ? (result.model?.state === "preparing" ? "Preparing model" : "Model score unavailable") : result.anomaly_score < 0 ? "Flagged by Isolation Forest" : "No model anomaly") : undefined}/>
     {detail.truncated && <p>Showing up to 5,000 recorded steps.</p>}
     {enabled && <section className="panel">
-      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? "Analyzing…" : error || result?.partial_reasons?.length || result?.model?.state === "training_failed" ? "Retry analysis" : "Analyze trace"}</button>
+      <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? (demo ? "Loading investigation…" : "Analyzing…") : demo ? "View trace investigation" : error || result?.partial_reasons?.length || result?.model?.state === "training_failed" ? "Retry analysis" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
     <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} onDismiss={() => onSelect(undefined)} critical={result?.graph.critical_span_ids} utc={utc}/>
@@ -817,6 +840,7 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
 }
 
 function SamplingLab({ token }: { token: string }) {
+  const { request } = useTelemetry();
   const [strategy, setStrategy] = useState("full");
   const [volume, setVolume] = useState(10000);
   const [size, setSize] = useState(8);
@@ -852,7 +876,7 @@ function SamplingLab({ token }: { token: string }) {
     setLoading(true);
     setFeedback("");
     try {
-      const response = await apiRequest("overview?minutes=60", {
+      const response = await request("overview?minutes=60", {
         headers: token ? {authorization: `Bearer ${token}`} : undefined,
       });
       if (!response.ok) throw new Error();

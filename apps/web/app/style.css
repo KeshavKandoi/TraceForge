@@ -502,3 +502,11 @@ select:not([multiple]):not([size]):enabled:hover { border-color: var(--accent); 
 .runtime-matrix dt { font-weight: 600; }
 .runtime-matrix dd { margin: 0; color: var(--muted); line-height: 1.5; }
 @media (max-width: 600px) { .runtime-matrix > div { grid-template-columns: minmax(0, 1fr); } }
+
+.demo-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) var(--group-gap); padding: 12px 16px; margin-block-end: var(--group-gap); border: 1px solid var(--line); border-radius: 8px; background: var(--tint); }
+.demo-banner span { color: var(--muted); }
+.demo-intro .controls { justify-content: space-between; gap: var(--field-gap); }
+.demo-intro h2 { margin: 0; }
+.demo-intro ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: var(--group-gap); padding: 0; margin: var(--group-gap) 0 0; list-style: none; }
+.demo-intro li { display: grid; justify-items: start; align-content: start; gap: var(--field-gap); }
+.demo-intro li span { color: var(--muted); }

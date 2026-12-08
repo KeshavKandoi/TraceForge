@@ -11,6 +11,29 @@
 
 [Operations guide](docs/operations.md) · [Intelligence reference](docs/intelligence.md) · [Performance and testing](docs/hardening.md)
 
+## Explore the public demo
+
+**Demo route** `/demo`. [Hosted demo URL after deployment](https://trace-forge-two.vercel.app/demo)
+
+1. Open **Explore Live Demo** and pick a recent trace. Compare a successful sign-in, a slow customer lookup and a failed external call in the waterfall and Span Inspector.
+2. Open **Service Map** to follow the checkout gateway, identity service and customer store. A notification worker and its remote mail dependency show the background-job scenario.
+3. Open **Intelligence** to inspect Isolation Forest scores and DBSCAN incidents. Open a slow or failed trace and choose **View trace investigation** to see ranked candidates and the recorded evidence.
+4. Open **Sampling Studio** to estimate retention from the demo sample or try another policy.
+
+The demo uses the same workspace UI with a browser-local, read-only data source. It needs no account, ingestion key, database, Collector or API server. Synthetic trace times are positioned relative to the start of each visit so the recent time filters remain populated. The fixed sample spans roughly 12 minutes. Wider windows include the same trace population.
+
+The production Intelligence code fits Isolation Forest and computes historical comparisons, DBSCAN clusters and graph rankings **offline** for this fixture. The demo displays those outputs and computes view summaries from the retained synthetic spans. Model training, ingest and incident writes use no hosted resources during a demo visit. Scores and rankings describe these synthetic examples. A ranked candidate is a clue for investigation, and synthetic evaluations establish no production accuracy.
+
+Run locally with Node.js 22:
+
+```sh
+cd apps/web
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000/demo`. To regenerate the fixture, install the existing API requirements and run `python scripts/generate_demo.py` from the repository root. Only fixture regeneration needs Python.
+
 ## Product preview
 
 ![Trace Explorer showing a five-span waterfall across three services](docs/images/trace-explorer.png)
@@ -190,6 +213,8 @@ Run the disposable Lite ingestion benchmark with Docker and the test dependencie
 TRACEFORGE_TEST_CLICKHOUSE=1 TRACEFORGE_TEST_LOAD=1 python3 -m pytest -s -q tests/test_local_load.py
 ```
 
+In one documented disposable Lite run, the optimized repeat at 5,000 offered spans/s acknowledged 4,999.9 spans/s with a batch P95 of 10.8 ms. A separate 60-second run at 500 spans/s stored all 30,000 spans with P95 28.4 ms. The ramp varied between runs, so it does not establish a production capacity limit. The documented chronological synthetic holdout measured Isolation Forest precision of 0.734, recall of 0.642 and F1 of 0.684.
+
 The [performance report](docs/hardening.md) records controlled local workloads, hardware and test commands. Those results describe the test environment. Ingestion throughput and latency depend on storage, deployment resources, and request patterns.
 
 ## Development and testing
@@ -212,7 +237,7 @@ Open an issue for a reproducible bug or discuss substantial changes before submi
 
 ## Current limitations
 
-Retained traces and derived metrics reflect sampling and buffering. The latest span timestamp indicates historical delivery. Framework and driver compatibility depends on the runtime and versions in use, and application-specific work may require custom spans. Dependency edges require recorded cross-service parent–child relationships.
+Retained traces and derived metrics reflect sampling and buffering. The latest span timestamp indicates historical delivery. Framework and driver compatibility depends on the runtime and versions in use, and application-specific work may require custom spans. Instrumented service edges require recorded cross-service parent–child relationships. External dependency edges rely on client-span metadata.
 
 ## License
 

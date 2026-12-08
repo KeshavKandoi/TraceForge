@@ -291,6 +291,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
                 One OTLP endpoint for services, queues, and databases. Inspect nested spans, trace
                 cross-service dependencies, and identify where requests slow down.
               </p>
+              <Link className="marketing-button primary-cta hero-cta" href="/demo">Explore Live Demo</Link>
             </div>
           </div>
         </section>

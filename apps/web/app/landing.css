@@ -217,6 +217,8 @@
   color: var(--accent-blue);
 }
 
+.hero-copy > .hero-cta { margin-block-start: 24px; }
+
 .hero-description {
   color: var(--muted);
   font-size: var(--fs-body);
