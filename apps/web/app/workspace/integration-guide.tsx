@@ -16,7 +16,9 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [nodeOptions, setNodeOptions] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [language, setLanguage] = useState<"node" | "next" | "python" | "otel">("node");
-  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn">("npm");
+  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm")
+  ;
+  const [pythonManager, setPythonManager] = useState<"pip" | "uv" | "poetry">("pip");
   const [pythonFramework, setPythonFramework] = useState<"fastapi" | "flask" | "django">("fastapi");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
@@ -113,7 +115,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   ] as const;
   const javascript = language === "node" || language === "next";
   const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node` :
-    language === "python" ? "pip install traceforge-observability" : "";
+    language === "python" ? ({pip: "python -m pip install traceforge-observability", uv: "uv add traceforge-observability", poetry: "poetry add traceforge-observability"}[pythonManager]) : "";
   const connected = Boolean(delivery?.connected);
   const deliveryLabel = storageError ? "Trace storage unavailable" : delivery === undefined ? "Checking delivery" : delivery === null ? "Status unavailable" :
     connected ? "Traces received" : "Not connected yet";
@@ -153,8 +155,17 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>Run this in your application directory. <a href={javascript ? "https://www.npmjs.com/package/@traceforge-cloud/node" : "https://pypi.org/project/traceforge-observability/"}>Package registry</a></p>
         {javascript && <label>Package manager{" "}<select value={packageManager}
           onChange={event => setPackageManager(event.target.value as typeof packageManager)}>
-          <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option>
+          <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option><option value="bun">Bun (package manager only)</option>
         </select></label>}
+        {javascript && <p>Requirements: Node.js 22.x. Bun can install dependencies, but the application must run on Node.js, not the Bun runtime.</p>}
+        {language === "python" && <>
+          <p>Requirements: Python 3.10+, an active application virtual environment, and compatible OpenTelemetry dependencies. Check your existing environment before installing.</p>
+          <label>Package manager{" "}<select value={pythonManager} onChange={event => setPythonManager(event.target.value as typeof pythonManager)}>
+            <option value="pip">pip</option><option value="uv">uv</option><option value="poetry">Poetry</option>
+          </select></label>
+          <pre><code>python --version{"\n"}python -m pip check</code></pre>
+          <p>On macOS or Linux, if Python is not on PATH as python, use python3. If needed, create and activate a virtual environment with python3 -m venv .venv and source .venv/bin/activate. On Windows use py -m venv .venv and .venv\Scripts\activate.</p>
+        </>}
         <div className="integration-command">
           <pre><code>{install}</code></pre>
           <button type="button" onClick={() => void copySetting(install, "Install command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
@@ -213,14 +224,15 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
           <option value="fastapi">FastAPI</option><option value="flask">Flask</option><option value="django">Django</option>
         </select></label>
         <p>Run from the directory containing your application’s local <code>.env</code>.</p>
-        <pre><code>{{ fastapi: "traceforge-run uvicorn main:app", flask: "traceforge-run flask --app app run",
-          django: "traceforge-run python manage.py runserver" }[pythonFramework]}</code></pre>
+        <pre><code>{(pythonManager === "uv" ? "uv run " : pythonManager === "poetry" ? "poetry run " : "") + {fastapi: "traceforge-run python -m uvicorn main:app", flask: "traceforge-run python -m flask --app app run", django: "traceforge-run python manage.py runserver"}[pythonFramework]}</code></pre>
+        <p>Replace the module and arguments with your actual application start command. For Docker or Render, add the package to your dependency manifest, rebuild, set the generated variables on the backend service, and prefix your existing start command with traceforge-run.</p>
+        <p>After installation run python -m pip check (or uv pip check). If dependencies conflict or an existing tracing provider is active, use the OpenTelemetry integration instead of installing a second provider.</p>
       </>}
       {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
     </section>
 
     <div className="integration-footer">
-      <p>Send a request to your app, then check the trace in Trace Explorer.</p>
+      <p>Send a request to your app, then filter Trace Explorer by the service name you selected. Workspace-wide delivery status may reflect another application; confirm a fresh trace from this service.</p>
       <button type="button" onClick={onExplore}>Open Trace Explorer <ArrowRight size={16} aria-hidden="true"/></button>
     </div>
     <details><summary>Troubleshoot missing traces</summary>
