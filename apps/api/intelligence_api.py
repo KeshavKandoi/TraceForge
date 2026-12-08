@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 import accounts
 from intelligence import (
     ANALYSIS_RUN, FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit,
-    incident_groups, operation_fields, operation_frequency, operation_key, safe_label, summarize, utc_now, vector,
+    incident_groups, operational_failure, operation_fields, operation_frequency, operation_key, safe_label, summarize, utc_now, vector,
 )
 from queries import (
     DURATION, ERROR, OPERATION_FIELDS, OPERATION_LABELS, ROOT_ORDER, STAMP, TRACE_END, TRACE_ID, WORKSPACE_FILTER,
@@ -42,7 +42,7 @@ IDENTITY = """
        tf_source = 'explicit', tuple('explicit', toString(SpanName), '', '', ''),
        tf_job, tuple('job', tf_job_function, '', '', ''),
        not empty(tf_db), tuple('database', tf_db, tf_db_verb, '', ''),
-       not empty(tf_method), tuple(multiIf(tf_kind IN ('server', 'span_kind_server'), 'http.server',
+       not empty(tf_method), tuple(multiIf(tf_preflight, 'http.preflight', tf_kind IN ('server', 'span_kind_server'), 'http.server',
             tf_kind IN ('client', 'span_kind_client'), 'http.client', 'http'),
                                   tf_method, tf_route, tf_destination,
                                   if(empty(tf_route) AND lower(tf_handler) NOT IN
@@ -75,7 +75,7 @@ FROM (
 FEATURE_QUERY = f"""
 WITH {OPERATION_LABELS}
 SELECT trace_id, start_ms, service, duration_ms, spans, services, errors, database_ms, external_ms,
-       tuple(tf_operation, {IDENTITY}, tf_recorded_name) AS operation_context
+       tuple(tf_operation, {IDENTITY}, tf_recorded_name, tf_status, tf_preflight, {ERROR}) AS operation_context
 FROM (SELECT *, {OPERATION_FIELDS} FROM ({FEATURE_ROOTS}))
 ORDER BY start_ms DESC, trace_id DESC
 """
@@ -95,7 +95,7 @@ ORDER BY Timestamp, SpanId LIMIT {MAX_SPANS + 1}
 GRAPH_SPAN_QUERY = f"""
 WITH {OPERATION_LABELS}
 SELECT span_id, parent_id, service, start_ns, end_ns, failed, kind, exception_observed, link_traces, link_spans,
-       http_status_class, database_span, http_client, tuple(tf_operation, {IDENTITY}, tf_recorded_name) AS operation_context
+       http_status_class, database_span, http_client, tuple(tf_operation, {IDENTITY}, tf_recorded_name, tf_status, tf_preflight, {ERROR}) AS operation_context
 FROM (SELECT *, {OPERATION_FIELDS} FROM ({GRAPH_SPANS}))
 ORDER BY Timestamp, span_id
 """
@@ -118,12 +118,16 @@ def identified(row):
     context = row.get("operation_context")
     if not context:
         return {"operation": safe_label(row["operation"], 256)}
-    label, identity, recorded = context
+    label, identity, recorded, *evidence = context
+    status, preflight, root_error = evidence or (0, False, False)
     kind, name, route, destination, handler = map(lambda part: safe_label(part, 256), identity)
     comparable = "Redacted" not in (kind, name, route, destination, handler) and bool(name)
     missing_http_route = kind.startswith("http") and not (route or handler)
     comparable = comparable and not missing_http_route and (kind != "database" or bool(route))
     return {"operation": safe_label(recorded if missing_http_route and not destination else label, 256),
+            "http_status": status or None, "root_error": bool(root_error),
+            "operation_class": "preflight" if preflight else "health" if label == "Health check" else
+                "sign_in" if kind == "http.server" and label == "Sign-in request" else "job" if kind == "job" else "application",
             "operation_identity": (kind, name, route, destination, handler) if comparable else None}
 
 def feature_from_spans(rows):
@@ -202,8 +206,8 @@ async def persist(workspace, clusters, database=None):
                            for row in rows})
             timeline = sorted(events.values(), key=lambda event: event["start_ms"])[-64:]
             payload = {"timeline": timeline, **operation_fields(rows[0]),
-                       "severity": "high" if any(r["errors"] for r in rows) else "warning",
-                       "pattern": "Failed traces" if any(r["errors"] for r in rows) else "Latency or feature anomalies",
+                       "severity": "high" if any(operational_failure(r) for r in rows) else "warning",
+                       "pattern": "Failed traces" if any(operational_failure(r) for r in rows) else "Latency or feature anomalies",
                        "traces": all_traces, "retained_trace_count": len(all_traces)}
             if existing and all(existing.get(key) == value for key, value in payload.items()) and (
                 first >= existing["first_ms"] and last <= existing["last_ms"]
@@ -491,13 +495,12 @@ def create_router(authorize, query):
                         task.cancel()
                 await asyncio.gather(history_task, current_task, return_exceptions=True)
             findings, regressions, profiles = await measured("evaluate", cpu, evaluate_window, history, current, model, status["features"])
-            flagged = {item["trace_id"]: item for item in findings}
+            flagged = {item["trace_id"]: item for item in findings if item["actionable"]}
             for item in current:
-                if item["errors"]:
+                if operational_failure(item):
                     flagged.setdefault(item["trace_id"], item)
             groups = await measured("clustering", cpu, lambda: list(incident_groups(flagged.values())))
             incidents = await measured("incidents", persist, workspace, groups, storage)
-            anomalous = len(findings)
             priority = len(flagged)
             normal = len(current) - priority
             return {"generated_at": utc_now(), "model": {**status, "operation_baselines": sum(b["samples"] >= MIN_SAMPLES for b in profiles.values())},
@@ -505,10 +508,12 @@ def create_router(authorize, query):
                                 "workspace_baseline": baseline([row["duration_ms"] for row in history])},
                     "anomalies": [{**{key: value for key, value in item.items() if key != "operation_identity"},
                                    **operation_fields(item)} for item in findings],
-                    "regressions": regressions, "incidents": incidents,
+                    "regressions": regressions, "incidents": [
+                        {**item, "observed_in_window": cutoff <= item["last_ms"] < now} for item in incidents
+                    ],
                     "anomaly_trend": [{"start_ms": bucket, "count": count} for bucket, count in sorted(
                         Counter(item["start_ms"] // 900000 * 900000 for item in findings).items())],
-                    "sampling": {"observed": len(current), "priority": priority, "anomalous": anomalous,
+                    "sampling": {"observed": len(current), "priority": priority, "anomalous": sum(item["actionable"] for item in findings),
                                  "priority_operations": operation_frequency(flagged.values()),
                                  "normal_ratio": .1 if normal >= 40 else 1,
                                  "estimated_retained": round(priority + normal * (.1 if normal >= 40 else 1)),
@@ -712,20 +717,21 @@ def create_router(authorize, query):
             await asyncio.gather(enrich_model(), enrich_incidents())
             candidates = [item for item in graph["candidate_ranking"] if item["score"] > 0 and item["evidence"]]
             root_duration = (int(root["end_ns"]) - int(root["start_ns"])) / 1e6
-            significant_issue = any(row["failed"] for row in rows) or (score is not None and score < 0) or (
+            failure_evidence = {**identified(root), "errors": sum(row["failed"] for row in rows)}
+            significant_issue = operational_failure(failure_evidence) or (
                 historical["samples"] >= MIN_SAMPLES and root_duration >
                 max(1.5 * historical["p95"], historical["p50"] + 6 * max(1, historical["mad"]))
             )
             report = [
                 {"title": "Summary", "text": f"{len(graph['exclusive_ms'])} recorded spans across {len(graph['services'])} services. Observed duration {graph['duration_ms']:.2f} ms."},
-                {"title": "Primary suspected contributor", "text": f"{candidates[0]['service']} · {candidates[0]['operation']}" if significant_issue and candidates else "Evidence is insufficient to rank a contributor." if significant_issue else "No recorded failure detected. Historical anomaly assessment is incomplete." if historical_incomplete else "No significant issue detected in the available telemetry."},
+                {"title": "Primary suspected contributor", "text": f"{candidates[0]['service']} · {candidates[0]['operation']}" if significant_issue and candidates else "Evidence is insufficient to rank a contributor." if significant_issue else "Historical anomaly assessment is incomplete." if historical_incomplete else "No significant issue detected in the available telemetry."},
                 {"title": "Historical comparison", "text": f"{historical['samples']} comparable retained traces. P95 {historical['p95']:.2f} ms." if historical["samples"] >= MIN_SAMPLES else f"{historical['samples']} comparable historical traces. At least {MIN_SAMPLES} are required."},
                 {"title": "Observed timing contribution", "text": f"{graph['timing_contribution_ms']:.2f} ms of exclusive time in a compatible sequence, with {graph['parallel_parent_count']} parents containing overlapping children."},
                 {"title": "Recorded failure origins", "text": f"{len(graph['origins'])} failed spans without a directly recorded failed child. See candidates for propagation chains."},
                 {"title": "Related incidents", "text": f"{len(incidents)} incident records include this trace."
                  if incidents or not any(reason.startswith("Related incident") for reason in partial)
                  else "Incident records were unavailable during this analysis."},
-                {"title": "Model finding", "text": "Isolation Forest flagged this feature pattern." if score is not None and score < 0 else
+                {"title": "Model finding", "text": "Isolation Forest flagged an unusual feature pattern. Operational significance depends on failure or comparable latency evidence." if score is not None and score < 0 else
                  "Isolation Forest did not flag this feature pattern." if score is not None else "No comparable model score is available."},
                 {"title": "Limitations", "text": " ".join(graph["limitations"]) or "Recorded timings and parent links do not establish blocking or application-level causality."},
             ]

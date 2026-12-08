@@ -239,7 +239,7 @@ def incident_groups(rows):
     for row in rows:
         key = operation_key(row)
         if key is not None:
-            categories[(*key, bool(row["errors"]))].append(row)
+            categories[(*key, operational_failure(row))].append(row)
     for key, items in categories.items():
         if len(items) < 2:
             continue
@@ -249,6 +249,14 @@ def incident_groups(rows):
         labels = DBSCAN(eps=.85, min_samples=2, n_jobs=1).fit_predict(points)
         for label in sorted(set(labels) - {-1}):
             yield key, [row for row, assigned in zip(items, labels) if assigned == label]
+
+
+def operational_failure(row):
+    errors = row["errors"]
+    expected_rejection = row.get("operation_class") == "sign_in" and row.get("http_status") in (401, 403)
+    if expected_rejection:
+        return errors > int(row.get("root_error", False))
+    return bool(errors or (row.get("http_status") or 0) >= 500)
 
 
 def evaluate_window(history, current, model, features=FEATURES):
@@ -273,9 +281,14 @@ def evaluate_window(history, current, model, features=FEATURES):
         score = float(scores[index]) if len(scores) else None
         robust = bool(normal and normal["samples"] >= MIN_SAMPLES
                       and row["duration_ms"] > max(1.5 * normal["p95"], normal["p50"] + 6 * max(1, normal["mad"])))
-        if robust or (score is not None and score < 0):
-            findings.append({**row, "anomaly_score": score, "method": "isolation_forest" if score is not None and score < 0 else "historical_threshold",
-                             "baseline": normal})
+        novelty = score is not None and score < 0
+        failed = operational_failure(row)
+        if robust or novelty or failed:
+            reason = ("Recorded operational failure" if failed else "Latency exceeds the comparable historical threshold"
+                      if robust else "Unusual feature pattern without failure or comparable latency evidence")
+            findings.append({**row, "anomaly_score": score, "method": "historical_threshold" if robust else
+                             "recorded_failure" if failed else "isolation_forest",
+                             "actionable": robust or failed, "reason": reason, "baseline": normal})
         if key is not None:
             buckets[key][row["start_ms"] // 300000].append(row)
 
