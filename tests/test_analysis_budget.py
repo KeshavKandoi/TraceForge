@@ -464,3 +464,75 @@ def test_expired_model_scores_while_refreshing_but_never_for_older_cutoff(monkey
             assert len(fits) == 2
 
     asyncio.run(run())
+
+
+def test_overview_single_flight_cache_refresh_and_workspace_isolation(monkeypatch):
+    import time
+
+    calls = []
+    entered, release = asyncio.Event(), asyncio.Event()
+    clock = [0]
+    monkeypatch.setattr(intelligence, "time", SimpleNamespace(
+        monotonic=lambda: time.monotonic() + clock[0], time=time.time,
+    ))
+
+    async def query(_request, _sql, **params):
+        calls.append(params)
+        if len(calls) >= 2:
+            entered.set()
+        await release.wait()
+        return []
+
+    async def persist(*_args):
+        return []
+
+    async def ignore_model_metadata(*_args):
+        return None
+
+    monkeypatch.setattr(intelligence, "persist", persist)
+    monkeypatch.setattr(intelligence, "initialize_storage", ignore_model_metadata)
+
+    @asynccontextmanager
+    async def database():
+        async def execute(*_args):
+            return SimpleNamespace(rowcount=1)
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(intelligence.accounts, "database", database)
+    path = "/api/v1/intelligence/overview"
+
+    async def run():
+        async with application(query) as client:
+            first = asyncio.create_task(client.get(path))
+            await asyncio.wait_for(entered.wait(), 2)
+            joined = asyncio.create_task(client.get(path))
+            await asyncio.sleep(.01)
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+            release.set()
+            response = await joined
+            assert response.status_code == 200
+            assert response.json()["cache_state"] == "joined"
+            assert len(calls) == 2
+            current = next(call for call in calls if call["limit"] == intelligence.WINDOW_LIMIT)
+            history = next(call for call in calls if call["limit"] == intelligence.TRAIN_LIMIT)
+            assert history["end"] <= current["start"]
+            cached = (await client.get(path)).json()
+            assert cached["cache_state"] == "hit"
+            assert cached["generated_at"] == response.json()["generated_at"]
+            separate = await client.get(path, headers={"fixture-workspace": "workspace-two"})
+            assert separate.json()["cache_state"] == "computed"
+            assert {call["workspace"] for call in calls} == {"workspace-one", "workspace-two"}
+            refresh = (await client.get(path + "?refresh=true")).json()
+            assert refresh["cache_state"] == "computed" and len(calls) == 5
+            clock[0] += intelligence.OVERVIEW_SECONDS + 1
+            refreshed = await client.get(path)
+            assert refreshed.json()["cache_state"] == "computed" and len(calls) == 6
+            await client.get(path, headers={"fixture-workspace": "workspace-two"})
+            updated = await client.post("/api/v1/intelligence/incidents/fixture/state", json={"state": "resolved"})
+            assert updated.status_code == 200
+            unaffected = await client.get(path, headers={"fixture-workspace": "workspace-two"})
+            assert unaffected.json()["cache_state"] == "hit"
+            assert (await client.get(path)).json()["cache_state"] == "computed"
+
+    asyncio.run(run())
