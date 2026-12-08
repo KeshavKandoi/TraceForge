@@ -1,7 +1,7 @@
 # TraceForge SDK integration and release verification
 
-The local release candidates are `traceforge-observability` **0.1.2** and
-`@traceforge-cloud/node` **0.1.5**. Build and validate both packages before
+The local release candidates are `traceforge-observability` **0.1.3** and
+`@traceforge-cloud/node` **0.1.6**. Build and validate both packages before
 releasing them or deploying the Integrations page that references their CLIs.
 
 ## Install and run
@@ -74,31 +74,38 @@ a fresh trace ID from that application.
 
 ## Operation naming and scheduled jobs
 
-Trace Explorer derives display labels from retained telemetry. Incoming HTTP
-uses the request method and framework route template where available. Outgoing
-HTTP uses the recorded destination and any safe path template. The GitHub REST
-rules require the exact `api.github.com` host, HTTP method and a recognized
-endpoint shape. For example, a POST to the Git commit endpoint is shown as
-**GitHub · Create Git commit**. A database span uses its recorded database
-system and an allowlisted verb, such as **SELECT · sqlite**. [GitHub Git reference endpoints](https://docs.github.com/en/rest/git/refs)
+The published Python 0.1.2 wheel and Node 0.1.5 tarball were inspected
+directly. Their exporters kept HTTP method and status but dropped route and
+destination metadata and did not record preflight evidence. Updated backend
+queries alone cannot restore those attributes for data already stored.
 
-The inspector keeps the safe recorded span name and technical attributes. Use
-a static dotted business name with the span attribute
-`traceforge.operation.source=explicit` to identify an application-defined
-operation. Other recorded names remain searchable. Operation text search
-matches derived and recorded names, route templates and destinations. The
-Route and Destination filters target exact values on a span in the trace.
-**Hide CORS preflight** applies only when both the request method and
-preflight evidence are present. An application’s ordinary OPTIONS route
-stays visible.
+Trace Explorer uses the captured route template, redacted path shape,
+destination, framework handler, job function or database system as evidence.
+For example, a POST to a conventional login route gets **Sign-in request**.
+HTTP 401 displays **Failed** and HTTP 202 displays **Accepted**. A successful
+HTTP response describes the transport outcome. A trace without outcome
+evidence displays **Outcome unconfirmed**. Known GitHub operations use the
+destination, method and exact endpoint template.
+[GitHub Git reference endpoints](https://docs.github.com/en/rest/git/refs)
 
-APScheduler 3.x job execution is captured when running the Python launcher
-with the scheduler installed. The job starts a distinct trace. Instrumented
-HTTP and database operations join it through the active context. Trace
-Explorer displays actual parent/child relationships and explicit OpenTelemetry
-span links. A delayed job can be linked to schedule creation when the
-application retains and records that context. TraceForge does not join
-traces using schedule IDs, times or similar names.
+For an application-defined operation, use a static dotted span name and
+`traceforge.operation.source=explicit`, or supply a static dotted
+`traceforge.operation.name` attribute such as `commit.schedule.execute`.
+Keep credentials and user data out of span names and attributes. Operation
+search also matches the recorded name, route and destination. Route and
+Destination filters target exact values on a span in the trace.
+
+**Hide preflight and unclassified OPTIONS** hides confirmed CORS preflight
+and legacy root OPTIONS spans without enough evidence to classify them.
+When capture can verify an ordinary OPTIONS request, that request stays
+visible. It is possible for an older ordinary OPTIONS request to be hidden
+because its SDK did not collect that distinction.
+
+The Python launcher traces APScheduler 3.x thread and asyncio job execution.
+Each delayed job starts its own trace. Instrumented outbound calls and
+database operations share the job context. If an application carries the
+scheduling span context, it can explicitly link the job to that trace.
+APScheduler 4 and custom executors are outside verified coverage.
 
 SDK exporters retain route templates and destination names, against an
 allowlist for external raw-path shapes. They discard raw request targets,
@@ -142,7 +149,7 @@ not expand that range based on package-manager behavior. The public preload is
 copied from the canonical file via `make sync-node-runtime` and checked byte
 for byte in CI and in the manual release workflow.
 
-### Release candidates 0.1.2 and 0.1.5
+### Earlier verification for 0.1.2 and 0.1.5
 
 Install the SDK through the app’s dependency manifest and resolve it alongside
 the app’s lockfile or constraints. The MeMorae reproduction constrained the
@@ -258,11 +265,11 @@ Install the artifacts in clean temporary projects before publishing.
 ```sh
 release_dir="$PWD/dist"
 node_project="$(mktemp -d)"
-cp "$release_dir/npm/traceforge-cloud-node-0.1.5.tgz" "$node_project/"
-(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.5.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
+cp "$release_dir/npm/traceforge-cloud-node-0.1.6.tgz" "$node_project/"
+(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.6.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
 test_env="$(mktemp -d)"
 python -m venv "$test_env/venv"
-"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.2-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
+"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.3-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
 "$test_env/venv/bin/python" -m pip check
 "$test_env/venv/bin/traceforge" doctor --help
 ```
@@ -271,16 +278,16 @@ Use the manually triggered Publish Instrumentation workflow with trusted
 publishing, or these commands from an authorized registry environment.
 
 ```sh
-npm publish ./dist/npm/traceforge-cloud-node-0.1.5.tgz --access public
-python -m twine upload dist/python/traceforge_observability-0.1.2*
-npm view @traceforge-cloud/node@0.1.5 version
+npm publish ./dist/npm/traceforge-cloud-node-0.1.6.tgz --access public
+python -m twine upload dist/python/traceforge_observability-0.1.3*
+npm view @traceforge-cloud/node@0.1.6 version
 python -m pip index versions traceforge-observability
 ```
 
 For each target deployment, update its dependency manifest and lockfile to the
 reviewed version, build the service with the generated server-side settings,
 restart it, and verify a fresh service trace. For rollback, redeploy the last
-known-good lockfile and settings. The previous Node version is 0.1.3. Python
-0.1.0 retains the old OpenTelemetry pin, so applications with API 1.45.1 should
-restore their previous working environment or retain their existing exporter.
+known-good lockfile and settings. The preceding public versions are Node
+0.1.5 and Python 0.1.2. These versions export method and status without the
+new operation metadata.
 The package release does not require a database migration.

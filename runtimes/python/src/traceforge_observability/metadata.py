@@ -42,6 +42,34 @@ def safe_route(value):
     return None
 
 
+# Raw paths are untrusted. Copy only fixed vocabulary, never arbitrary segments.
+PATH_WORDS = frozenset("""
+api auth authentication login log-in signin sign-in logout log-out signout sign-out
+dashboard dashboards calendar calendars event events workflow workflows execute run runs
+schedule schedules scheduled-commits commit commits health ready live status metrics
+users user accounts account profile profiles projects project tasks task jobs job
+""".split())
+
+
+def path_shape(path):
+    if not isinstance(path, str) or len(path) > 8192 or not path.startswith("/") or path.startswith("//"):
+        return None
+    segments = path.split("?", 1)[0].split("#", 1)[0].strip("/").split("/")
+    if segments == [""]:
+        return "/"
+    safe = [part if part in PATH_WORDS or re.fullmatch(r"v[1-9][0-9]?", part) else "{segment}"
+            for part in segments[:10]]
+    return "/" + "/".join(safe + (["{segment}"] if len(segments) > 10 else []))
+
+
+def handler_name(value):
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value):
+        parts = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", value).lower()
+        if not PRIVATE_NAME.search(parts):
+            return value
+    return None
+
+
 def github_path(path):
     for pattern, template in GITHUB_PATHS:
         if re.fullmatch(pattern, path):
@@ -54,7 +82,7 @@ def github_path(path):
     return None
 
 
-def safe_attributes(source, kind, product):
+def safe_attributes(source, kind, product, request_evidence=None):
     result = {}
     for key in ("http.method", "http.request.method"):
         value = source.get(key)
@@ -69,8 +97,16 @@ def safe_attributes(source, kind, product):
     route = safe_route(source.get("http.route"))
     if route:
         result["http.route"] = route
-    elif kind == "SERVER" and any(source.get(key) == "/" for key in ("url.path", "http.target")):
-        result["traceforge.http.path_template"] = "/"
+    if kind == "SERVER":
+        evidence = request_evidence or {}
+        handler = handler_name(source.get("traceforge.http.handler") or evidence.get("handler"))
+        if handler:
+            result["traceforge.http.handler"] = handler
+        path = evidence.get("path") or path_shape(source.get("url.path") or source.get("http.target"))
+        if path and not route:
+            result["traceforge.http.path_template"] = path
+        if "preflight" in evidence:
+            result["traceforge.http.preflight"] = evidence["preflight"]
     if kind == "CLIENT":
         raw_url = source.get("url.full") or source.get("http.url")
         try:
@@ -84,8 +120,9 @@ def safe_attributes(source, kind, product):
             path = source.get("url.path") or source.get("http.target")
             if url and url.scheme in ("http", "https") and not (url.username or url.password):
                 path = url.path
-            if result.get("server.address") == "api.github.com" and isinstance(path, str) and len(path) <= 8192:
-                template = github_path(path.split("?", 1)[0].split("#", 1)[0])
+            if isinstance(path, str) and len(path) <= 8192:
+                known = github_path(path.split("?", 1)[0].split("#", 1)[0]) if result.get("server.address") == "api.github.com" else None
+                template = known or path_shape(path)
                 if template:
                     result["traceforge.http.path_template"] = template
         except ValueError:
@@ -109,6 +146,8 @@ def safe_attributes(source, kind, product):
         task = source.get("traceforge.job.function")
         if isinstance(task, str) and len(task) <= 64 and re.fullmatch(r"[a-z]+(?:_[a-z]+)*", task) and not PRIVATE_NAME.search(task):
             result["traceforge.job.function"] = task
-    if source.get("traceforge.http.preflight") is True:
-        result["traceforge.http.preflight"] = True
+    if type(source.get("traceforge.http.preflight")) is bool:
+        result["traceforge.http.preflight"] = source["traceforge.http.preflight"]
+    if static_name(source.get("traceforge.operation.name")):
+        result["traceforge.operation.name"] = source["traceforge.operation.name"]
     return result

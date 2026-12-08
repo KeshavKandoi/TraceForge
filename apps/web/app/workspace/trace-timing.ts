@@ -5,6 +5,9 @@ export type OperationContext = {
   route?: string | null;
   destination?: string | null;
   http_status?: number | null;
+  http_method?: string | null;
+  handler?: string | null;
+  operation_outcome?: string | null;
 };
 
 export type Span = OperationContext & {
@@ -176,4 +179,18 @@ export function compactTimestamp(ns: bigint, utc: boolean) {
     second: "2-digit", fractionalSecondDigits: 3, timeZoneName: "short",
     ...(utc && {timeZone:"UTC"}),
   }).format(new Date(Number(ns / 1000000n)));
+}
+
+
+export function operationOutcome(outcome: string | null | undefined, failed: boolean) {
+  switch (outcome) {
+    case "failed": return "Failed";
+    case "accepted": return "Accepted";
+    case "redirected": return "Redirected";
+    case "not_modified": return "Not modified";
+    case "http_3xx": return "HTTP 3xx";
+    case "http_ok": return "HTTP succeeded";
+    case "completed": return "Completed";
+    default: return failed ? "Trace contains errors" : "Outcome unconfirmed";
+  }
 }

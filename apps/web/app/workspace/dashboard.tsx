@@ -10,7 +10,7 @@ import SettingsForm from "./settings-form";
 import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
 import SpanTimeline, { TraceSummary } from "./trace-detail";
-import { absoluteTime, durationLabel, traceTiming, type Detail, type OperationContext, type Span } from "./trace-timing";
+import { absoluteTime, durationLabel, operationOutcome, traceTiming, type Detail, type OperationContext, type Span } from "./trace-timing";
 
 type Trace = OperationContext & { trace_id: string; start_ns: string; operation: string; root_service?: string | null; services: string[]; duration_ms: number; span_count: number; failed: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
@@ -458,7 +458,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 <option value="duration:false">Slowest first</option><option value="duration:true">Fastest first</option>
               </select></label>
               <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label>
-              <label><input type="checkbox" checked={hidePreflight} onChange={event => { setHidePreflight(event.target.checked); setCursorHistory([""]); }}/> Hide CORS preflight</label>
+              <label><input type="checkbox" checked={hidePreflight} onChange={event => { setHidePreflight(event.target.checked); setCursorHistory([""]); }}/> Hide preflight and unclassified OPTIONS</label>
             </form>
             <div className="panel table">
               <table className="trace-results"><thead><tr><th>Operation</th><th>Root service</th><th>Services</th>
@@ -467,9 +467,12 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 <th>Spans</th><th>Status</th></tr></thead>
                 <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button>
                   {row.operation_category && <small className="operation-service">{row.operation_category}</small>}
+                  {(row.http_method || row.route || row.destination) && <small className="operation-service">
+                    {[row.http_method, row.route, row.destination].filter(Boolean).join(" · ")}
+                  </small>}
                   {row.operation_source === "explicit" && <small className="operation-service">Application operation</small>}</td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
                   <td><TraceTime nanos={row.start_ns}/></td><td>{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
-                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed ? "is-failed" : ""}`}>{row.failed ? "Failed" : "No error"}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
+                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed || row.operation_outcome === "failed" ? "is-failed" : ""}`}>{operationOutcome(row.operation_outcome, row.failed)}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
                 ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
                 : <p>No retained traces match these filters.</p>)}

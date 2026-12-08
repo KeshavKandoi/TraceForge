@@ -451,6 +451,22 @@ const databaseSystems = new Set(["postgresql", "sqlite", "redis", "mysql", "mari
 const databaseVerbs = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "COMMIT",
   "ROLLBACK", "BEGIN", "WITH", "GET", "SET", "DEL", "HGET", "HSET", "MGET", "MSET", "PING", "EXEC"]);
 
+// Raw targets are untrusted. Keep fixed vocabulary and replace everything else.
+const pathWords = new Set(`api auth authentication login log-in signin sign-in logout log-out signout sign-out
+dashboard dashboards calendar calendars event events workflow workflows execute run runs
+schedule schedules scheduled-commits commit commits health ready live status metrics
+users user accounts account profile profiles projects project tasks task jobs job`.split(/\s+/));
+
+function pathShape(path) {
+  if (typeof path !== "string" || path.length > 8192 || !path.startsWith("/") || path.startsWith("//")) return;
+  const clean = path.split(/[?#]/, 1)[0].replace(/^\/+|\/+$/g, "");
+  if (!clean) return "/";
+  const segments = clean.split("/");
+  const safe = segments.slice(0, 10).map(part => pathWords.has(part) || /^v[1-9][0-9]?$/.test(part) ? part : "{segment}");
+  if (segments.length > 10) safe.push("{segment}");
+  return "/" + safe.join("/");
+}
+
 function githubPath(path) {
   if (/^\/(?:user|graphql|installation\/repositories)$/.test(path)) return path;
   const match = /^\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(path);
@@ -484,7 +500,10 @@ function safeSpanAttributes(source, kind) {
       !/(?:^|\/)[a-fA-F0-9]{16,}(?:\/|$)/.test(route)) attributes["http.route"] = route;
   const { SpanKind } = require("@opentelemetry/api");
   const target = source["url.path"] ?? source["http.target"];
-  if (kind === SpanKind.SERVER && target === "/" && !attributes["http.route"]) attributes["traceforge.http.path_template"] = "/";
+  if (kind === SpanKind.SERVER && !attributes["http.route"]) {
+    const path = pathShape(target);
+    if (path) attributes["traceforge.http.path_template"] = path;
+  }
   if (kind === SpanKind.CLIENT) {
     const raw = source["url.full"] ?? source["http.url"] ?? source.url;
     let url;
@@ -500,8 +519,9 @@ function safeSpanAttributes(source, kind) {
     const peer = source["peer.service"];
     if (typeof peer === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(peer)) attributes["peer.service"] = peer;
     const path = url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.pathname : target;
-    if (attributes["server.address"] === "api.github.com" && typeof path === "string" && path.length <= 8192) {
-      const template = githubPath(path.split(/[?#]/, 1)[0]);
+    if (typeof path === "string" && path.length <= 8192) {
+      const known = attributes["server.address"] === "api.github.com" && githubPath(path.split(/[?#]/, 1)[0]);
+      const template = known || pathShape(path);
       if (template) attributes["traceforge.http.path_template"] = template;
     }
   }
@@ -513,7 +533,9 @@ function safeSpanAttributes(source, kind) {
       (typeof statement === "string" ? statement.slice(0, 40).trimStart().split(/\s/, 1)[0] : "");
     if (typeof verb === "string" && databaseVerbs.has(verb.toUpperCase())) attributes["db.operation.name"] = verb.toUpperCase();
   }
-  if (source["traceforge.http.preflight"] === true) attributes["traceforge.http.preflight"] = true;
+  if (typeof source["traceforge.http.preflight"] === "boolean") attributes["traceforge.http.preflight"] = source["traceforge.http.preflight"];
+  const business = source["traceforge.operation.name"];
+  if (typeof business === "string" && operationName(business) === business) attributes["traceforge.operation.name"] = business;
   return attributes;
 }
 
@@ -660,8 +682,8 @@ function startTracing(dsn, nextRuntime, directory) {
       new HttpInstrumentation({
         disableIncomingRequestInstrumentation: nextRuntime,
         requestHook(span, request) {
-          if (request.method === "OPTIONS" && request.headers?.origin && request.headers["access-control-request-method"]) {
-            span.setAttribute("traceforge.http.preflight", true);
+          if (request.method === "OPTIONS" && request.headers) {
+            span.setAttribute("traceforge.http.preflight", Boolean(request.headers.origin && request.headers["access-control-request-method"]));
           }
         },
       }),

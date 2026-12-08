@@ -28,6 +28,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   let diagnosticSpan;
   const probeId = "a".repeat(32);
   const outgoingTraceId = "c".repeat(32);
+  const rejectedTraceId = "e".repeat(32);
   const outgoingSpan = {
     span_id: "d".repeat(16), parent_id: "", service: "scheduler", operation: "GitHub · Create Git commit",
     span_name: "POST", operation_source: "automatic", operation_category: "Outgoing HTTP",
@@ -72,6 +73,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
       const query = new URL(req.url, "http://fixture").searchParams;
       const matches = query.get("route") === outgoingSpan.route && query.get("destination") === outgoingSpan.destination &&
         query.get("operation") === "git commit" && query.get("hide_preflight") === "true";
+      if (query.get("operation") === "sign-in") return json(200, { items: [{
+        ...outgoingSpan, trace_id: rejectedTraceId, operation: "Sign-in request", operation_category: "Incoming HTTP",
+        operation_outcome: "failed", http_method: "POST", route: "/auth/login", destination: "",
+        http_status: 401, root_service: "identity", services: ["identity"], span_count: 1,
+      }] });
       return json(200, { items: matches ? [{ ...outgoingSpan, trace_id: outgoingTraceId, root_service: "scheduler",
         services: ["scheduler"], span_count: 1 }] : [] });
     }
@@ -232,7 +238,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   stallTraces = false;
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("No retained traces match these filters.").waitFor();
-  await page.getByRole("checkbox", { name: "Hide CORS preflight" }).check();
+  await page.getByRole("checkbox", { name: "Hide preflight and unclassified OPTIONS" }).check();
   await page.getByLabel("Search by operation, route, destination or trace ID").fill("git commit");
   await page.getByLabel("Filter by exact route").fill(outgoingSpan.route);
   await page.getByLabel("Filter by exact destination host").fill(outgoingSpan.destination);
@@ -248,6 +254,14 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await inspector.getByText("POST", { exact: true }).waitFor();
   await inspector.getByRole("button", { name: "Relationships" }).click();
   await inspector.getByRole("link", { name: probeId }).waitFor();
+  await page.getByRole("button", { name: "Trace Explorer", exact: true }).click();
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await page.getByLabel("Search by operation, route, destination or trace ID").fill("sign-in");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  const rejected = page.getByRole("row").filter({ hasText: "Sign-in request" });
+  await rejected.getByText("Failed", { exact: true }).waitFor();
+  await rejected.getByText("HTTP 401").waitFor();
+
 
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
@@ -257,11 +271,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByLabel("Existing NODE_OPTIONS (optional)").waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
   await page.getByLabel("Package manager").selectOption("pnpm");
-  await page.getByText("pnpm add @traceforge-cloud/node@0.1.5", { exact: true }).waitFor();
+  await page.getByText("pnpm add @traceforge-cloud/node@0.1.6", { exact: true }).waitFor();
   await page.getByRole("radio", { name: /Python/ }).check();
   await page.getByLabel("Application").selectOption("flask");
   await page.getByLabel("Package manager").selectOption("uv");
-  await page.getByText('uv add "traceforge-observability[flask]>=0.1.2,<0.2"', { exact: true }).waitFor();
+  await page.getByText('uv add "traceforge-observability[flask]>=0.1.3,<0.2"', { exact: true }).waitFor();
   await page.getByText("uv run traceforge-run python -m flask --app YOUR_MODULE run", { exact: true }).waitFor();
   await page.getByRole("radio", { name: /OpenTelemetry/ }).check();
   await page.getByText(/keep the existing provider, sampler, and instrumentation/).waitFor();

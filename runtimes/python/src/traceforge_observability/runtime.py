@@ -7,6 +7,7 @@ import signal
 import sys
 import time
 from functools import wraps
+from contextvars import ContextVar
 from threading import current_thread, main_thread
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
@@ -20,7 +21,9 @@ from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
-from .metadata import safe_attributes, static_name
+from .metadata import handler_name, path_shape, safe_attributes, static_name
+
+request_scope = ContextVar("traceforge_request_scope", default=None)
 
 INSTRUMENTATION = (
     ("fastapi", "fastapi", "FastAPIInstrumentor"),
@@ -62,7 +65,7 @@ class Sanitize(SpanProcessor):
         product = scope_name.rsplit(".", 1)[-1]
         approved = {module for _, module, _ in INSTRUMENTATION} | {"apscheduler"}
         product = product if product in approved else "application"
-        attributes = safe_attributes(span.attributes or {}, span.kind.name, product)
+        attributes = safe_attributes(span.attributes or {}, span.kind.name, product, request_scope.get())
         method = attributes.get("http.request.method", attributes.get("http.method"))
         route = attributes.get("http.route")
         explicit = (span.attributes or {}).get("traceforge.operation.source") == "explicit"
@@ -207,27 +210,40 @@ def instrument(dependency, module, name, provider):
         print(f"[TraceForge] {module} instrumentation unavailable", file=sys.stderr)
 
 
-def instrument_preflight():
-    if importlib.util.find_spec("starlette") is None:
+def instrument_asgi_evidence():
+    if importlib.util.find_spec("fastapi") is None:
         return
-    from starlette.middleware.cors import CORSMiddleware
+    from fastapi import FastAPI
 
-    original = CORSMiddleware.__call__
-    if getattr(original, "_traceforge_preflight", False):
+    original = FastAPI.__call__
+    if getattr(original, "_traceforge_evidence", False):
         return
 
     @wraps(original)
     async def handle(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await original(self, scope, receive, send)
+        evidence = {"path": path_shape(scope.get("path"))}
         if scope.get("method") == "OPTIONS":
-            names = {key.lower() for key, _ in scope.get("headers", ())}
-            if {b"origin", b"access-control-request-method"} <= names:
-                span = trace.get_current_span()
-                if getattr(span, "kind", None) is trace.SpanKind.SERVER:
-                    span.set_attribute("traceforge.http.preflight", True)
-        return await original(self, scope, receive, send)
+            names = {key.lower() for key, value in scope.get("headers", ()) if value}
+            evidence["preflight"] = {b"origin", b"access-control-request-method"} <= names
 
-    handle._traceforge_preflight = True
-    CORSMiddleware.__call__ = handle
+        async def observe(message):
+            if message.get("type") == "http.response.start":
+                endpoint = scope.get("endpoint")
+                if callable(endpoint):
+                    evidence["handler"] = handler_name(getattr(endpoint, "__name__", None))
+            await send(message)
+
+        token = request_scope.set(evidence)
+        try:
+            return await original(self, scope, receive, observe)
+        finally:
+            evidence.clear()
+            request_scope.reset(token)
+
+    handle._traceforge_evidence = True
+    FastAPI.__call__ = handle
 
 
 def start():
@@ -258,7 +274,7 @@ def start():
     for dependency, module, name in INSTRUMENTATION:
         instrument(dependency, module, name, provider)
     try:
-        instrument_preflight()
+        instrument_asgi_evidence()
         if importlib.util.find_spec("apscheduler") is not None:
             from .scheduler import instrument as instrument_scheduler
 

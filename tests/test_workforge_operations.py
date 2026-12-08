@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 import uvicorn
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 import setup_clickhouse as setup
 from main import app
@@ -95,7 +96,7 @@ def test_workforge_style_schedule_delivery(disposable_clickhouse, monkeypatch, t
             )
             try:
                 with httpx.Client(verify=ssl.create_default_context(cafile=str(tls_cert)), timeout=2, trust_env=False) as client:
-                    verify_schedule(client, traceforge, workforge, token, requests, process, log_path, mode)
+                    verify_schedule(client, traceforge, workforge, token, key, requests, process, log_path, mode)
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGTERM)
@@ -106,8 +107,10 @@ def test_workforge_style_schedule_delivery(disposable_clickhouse, monkeypatch, t
                 github_worker.join(timeout=10)
 
 
-def verify_schedule(client, traceforge, workforge, token, requests, process, log_path, mode):
-    schedule, preflight, options = (secrets.token_hex(16) for _ in range(3))
+def verify_schedule(client, traceforge, workforge, token, key, requests, process, log_path, mode):
+    schedule, preflight, options, login, bad_login, logout, dashboard, calendar, workflow = (
+        secrets.token_hex(16) for _ in range(9)
+    )
     path = workforge + "/schedules/fixture-private-id?token=fixture-private-query"
 
     def headers(trace_id):
@@ -126,13 +129,36 @@ def verify_schedule(client, traceforge, workforge, token, requests, process, log
         pytest.fail(log_path.read_text())
     assert client.options(path, headers=headers(options)).status_code == 204
     assert client.post(path, headers=headers(schedule), params={"mode": mode}).status_code == 202
+    for trace_id, password, code in (
+        (login, "fixture-private-valid", 204), (bad_login, "fixture-private-invalid", 401),
+    ):
+        assert client.post(workforge + "/auth/login", headers=headers(trace_id),
+                           json={"password": password}).status_code == code
+    assert client.post(workforge + "/auth/logout", headers=headers(logout)).status_code == 204
+    assert client.get(workforge + "/dashboard", headers=headers(dashboard)).status_code == 200
+    assert client.get(workforge + "/calendars/fixture-private-calendar/events", headers=headers(calendar)).status_code == 200
+    assert client.post(workforge + "/workflows/fixture-private-workflow/execute", headers=headers(workflow)).status_code == 202
+    legacy = secrets.token_hex(16)
+    packet = ExportTraceServiceRequest()
+    resource = packet.resource_spans.add()
+    resource.resource.attributes.add(key="service.name").value.string_value = "legacy-fixture"
+    now = time.time_ns()
+    resource.scope_spans.add().spans.add(
+        name="HTTP OPTIONS", kind=2, trace_id=bytes.fromhex(legacy), span_id=secrets.token_bytes(8),
+        start_time_unix_nano=now, end_time_unix_nano=now + 1000,
+    )
+    assert client.post(traceforge + "/v1/traces", content=packet.SerializeToString(), headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/x-protobuf",
+    }).status_code == 200
+    application_traces = {schedule, preflight, options, login, bad_login, logout, dashboard, calendar, workflow, legacy}
+
     auth = {"Authorization": f"Bearer {token}"}
 
     for _ in range(60):
         response = client.get(traceforge + "/api/v1/traces", headers=auth)
         if response.status_code == 200:
             rows = {row["trace_id"]: row for row in response.json()["items"]}
-            if {schedule, preflight, options} <= rows.keys() and requests:
+            if application_traces <= rows.keys() and requests:
                 job = requests[0][1].split("-")[1]
                 if rows.get(job, {}).get("operation_category") == "Background job":
                     break
@@ -140,11 +166,24 @@ def verify_schedule(client, traceforge, workforge, token, requests, process, log
     else:
         pytest.fail(f"Missing scheduled fixture traces. {log_path.read_text()}")
     assert job != schedule
-    assert rows[schedule]["operation"] == "POST /schedules/{schedule_id}"
+    assert rows[schedule]["operation"] == "Create schedule"
     assert rows[schedule]["http_status"] == 202
+    assert rows[schedule]["operation_outcome"] == "accepted"
+    assert rows[login]["operation"] == rows[bad_login]["operation"] == "Sign-in request"
+    assert rows[login]["operation_outcome"] == "http_ok"
+    assert rows[bad_login]["operation_outcome"] == "failed"
+    assert rows[bad_login]["handler"] == "login"
+    assert rows[logout]["operation"] == "Sign-out request"
+    assert rows[dashboard]["operation"] == "Request dashboard"
+    assert rows[calendar]["operation"] == "Fetch calendar events"
+    assert rows[workflow]["operation"] == "Execute workflow"
+    assert rows[workflow]["operation_outcome"] == "accepted"
+    assert rows[legacy]["operation"] == "Check endpoint options"
+    assert rows[legacy]["operation_outcome"] == "unconfirmed"
+    assert "fixture-private" not in client.get(f"{traceforge}/api/v1/traces/{bad_login}", headers=auth).text
     assert rows[schedule]["operation_category"] == "Incoming HTTP"
     expected_job = "execute_commit_sync" if mode == "sync" else "execute_commit"
-    assert rows[job]["operation"] == f"APScheduler · {expected_job}"
+    assert rows[job]["operation"] == expected_job.replace("_", " ").capitalize()
     assert rows[job]["operation_category"] == "Background job"
 
     route = client.get(traceforge + "/api/v1/traces", headers=auth, params={"route": "/schedules/{schedule_id}"})
@@ -153,7 +192,7 @@ def verify_schedule(client, traceforge, workforge, token, requests, process, log
         filtered = client.get(traceforge + "/api/v1/traces", headers=auth, params=filters)
         assert [row["trace_id"] for row in filtered.json()["items"]] == [job]
     filtered = client.get(traceforge + "/api/v1/traces", headers=auth, params={"hide_preflight": True})
-    assert {row["trace_id"] for row in filtered.json()["items"]} == {job, schedule, options}
+    assert {row["trace_id"] for row in filtered.json()["items"]} == (application_traces - {preflight, legacy}) | {job}
     detail = client.get(f"{traceforge}/api/v1/traces/{job}", headers=auth)
     assert "fixture-private" not in detail.text
     spans = detail.json()["spans"]

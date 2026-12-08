@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "traceforge-observability"
-version = "0.1.2"
+version = "0.1.3"
 description = "TraceForge zero-code OpenTelemetry instrumentation for Python"
 readme = "README.md"
 license = "Apache-2.0"

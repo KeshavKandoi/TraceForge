@@ -2,7 +2,7 @@
 
 import { ChevronsDown, ChevronsUp, Columns3, Ellipsis, GitFork, Maximize, Minimize, ScanLine, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { absoluteTime, compactTimestamp, durationLabel, timelineTicks, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
+import { absoluteTime, compactTimestamp, durationLabel, operationOutcome, timelineTicks, ms, type Detail, type Span, type SpanTiming, type TraceTiming } from "./trace-timing";
 
 const tabs = ["Overview", "Timing", "Attributes", "Relationships", "Errors", "Events"] as const;
 const colors = ["#6848ce", "#157e80", "#2f69b4", "#946323", "#527746", "#a74483"];
@@ -94,13 +94,15 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
     </div>
     {tab === "Overview" && <>
       <Facts items={[
-        ["Status", span.failed ? "Failed" : "No error recorded"],
+        ["Outcome", operationOutcome(span.operation_outcome, span.failed)],
         ...(span.http_status ? [["HTTP status", String(span.http_status)] as [string, string]] : []),
         ...(span.operation_category ? [["Operation type", span.operation_category] as [string, string]] : []),
         ["Naming", span.operation_source === "explicit" ? "Application-defined" :
           span.operation_source === "automatic" ? "Identified from telemetry" : "Recorded span name"],
         ...(span.span_name ? [["Recorded span name", span.span_name] as [string, string]] : []),
-        ...(span.route ? [["Route", span.route] as [string, string]] : []),
+        ...(span.http_method ? [["HTTP method", span.http_method] as [string, string]] : []),
+        ...(span.route ? [["Route or redacted path", span.route] as [string, string]] : []),
+        ...(span.handler ? [["Framework handler", span.handler] as [string, string]] : []),
         ...(span.destination ? [["Destination", span.destination] as [string, string]] : []),
         ["Inclusive", ms(entry.inclusive)], ["Trace envelope share", share],
       ]}/>

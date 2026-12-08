@@ -1,7 +1,7 @@
 # TraceForge Python instrumentation
 
 Use Python 3.10–3.14 in your application’s virtual environment. TraceForge
-0.1.2 supports OpenTelemetry SDK 1.44–1.46. The base package covers manual
+0.1.3 supports OpenTelemetry SDK 1.44–1.46. The base package covers manual
 OpenTelemetry spans and native FastAPI tracing (FastAPI 0.142+).
 Install the extra for the framework or library you want traced:
 
@@ -18,9 +18,9 @@ are discovered on startup. Upgrade users of 0.1.0 can select multiple extras,
 for example `traceforge-observability[flask,requests,redis]`.
 
 ```sh
-python -m pip install "traceforge-observability[flask]>=0.1.2,<0.2"
-uv add "traceforge-observability[flask]>=0.1.2,<0.2"
-poetry add "traceforge-observability[flask]>=0.1.2,<0.2"
+python -m pip install "traceforge-observability[flask]>=0.1.3,<0.2"
+uv add "traceforge-observability[flask]>=0.1.3,<0.2"
+poetry add "traceforge-observability[flask]>=0.1.3,<0.2"
 ```
 
 Use `python3 -m pip` or the Windows launcher `py -m pip` when appropriate.
