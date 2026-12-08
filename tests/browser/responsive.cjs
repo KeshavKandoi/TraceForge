@@ -221,6 +221,17 @@ async function audit() {
       }
     }
     if (!baseline) {
+      for (const width of [320, 1440]) {
+        const integration = await open("/workspace?view=integrations", width, 900);
+        await waitForView(integration, "integrations");
+        const summaries = integration.locator(".integration-guide details > summary");
+        for (const summary of await summaries.all()) await summary.click();
+        const gaps = await summaries.evaluateAll(elements => elements.map(summary =>
+          summary.nextElementSibling.getBoundingClientRect().top - summary.getBoundingClientRect().bottom));
+        assert.ok(gaps.every(gap => gap >= 8), "Expanded Integrations sections separate headings from content");
+        assert.ok(await integration.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await integration.screenshot({ path: path.join(screenshots, `integrations-expanded-${width}.png`), fullPage: true });
+      }
       await auditBrowserZoom(origin, pages, report);
 
       await page.goto(origin + "/workspace?view=intelligence");
