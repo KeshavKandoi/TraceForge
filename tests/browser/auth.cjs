@@ -26,6 +26,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   let stallTraces = false;
   let overviewStatus = 200;
   let diagnosticSpan;
+  let freshApplicationSpan;
   const probeId = "a".repeat(32);
   const outgoingTraceId = "c".repeat(32);
   const rejectedTraceId = "e".repeat(32);
@@ -71,6 +72,10 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
     if (path === "traces" && stallTraces) return;
     if (path === "traces") {
       const query = new URL(req.url, "http://fixture").searchParams;
+      if (query.get("service") === "sdk-fixture") return json(200, { items: [
+        { trace_id: probeId, start_ns: diagnosticSpan.start_ns },
+        ...(freshApplicationSpan ? [{ trace_id: outgoingTraceId, start_ns: freshApplicationSpan.start_ns }] : []),
+      ] });
       const matches = query.get("route") === outgoingSpan.route && query.get("destination") === outgoingSpan.destination &&
         query.get("operation") === "git commit" && query.get("hide_preflight") === "true";
       if (query.get("operation") === "sign-in") return json(200, { items: [{
@@ -82,7 +87,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
         services: ["scheduler"], span_count: 1 }] : [] });
     }
     if (path === `traces/${outgoingTraceId}`) {
-      return json(200, { trace_id: outgoingTraceId, spans: [outgoingSpan], truncated: false });
+      return json(200, { trace_id: outgoingTraceId, spans: [freshApplicationSpan ?? outgoingSpan], truncated: false });
     }
     if (path === "integrations/ingestion-key") return json(200, { key: "k".repeat(48) });
     if (path === "integrations/status") return json(200, { connected: true });
@@ -202,12 +207,13 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByText("Retained traces", { exact: false }).first().waitFor();
   await page.getByRole("button", { name: "Service Map" }).click();
   await page.waitForURL("**/workspace?view=services");
-  await page.getByText("No services were observed in the selected window.").waitFor();
+  await page.getByText("No matching dependencies were observed in the selected window.").waitFor();
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
-  await page.getByText("Workspace trace history available").waitFor();
+  await page.getByText("Not connected").waitFor();
   const serviceInput = page.getByLabel("Service name", { exact: true });
   await serviceInput.fill("sdk-fixture");
+  await page.getByText("Verify a specific trace ID").click();
   await page.getByLabel("Trace ID", { exact: true }).fill(probeId);
   const verifyTrace = page.getByRole("button", { name: "Verify trace", exact: true });
   await verifyTrace.click();
@@ -228,6 +234,15 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByText("Fresh trace is stored and queryable", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Open trace", exact: true }).click();
   await page.waitForURL(url => url.searchParams.get("trace") === probeId);
+  await page.getByRole("button", { name: "Integrations", exact: true }).click();
+  await page.getByLabel("Service name", { exact: true }).fill("sdk-fixture");
+  await page.getByRole("button", { name: "Start verification" }).click();
+  await page.getByRole("button", { name: "Check for app traces" }).click();
+  await page.getByText(/No fresh application trace found yet/).waitFor();
+  freshApplicationSpan = { ...outgoingSpan, service: "sdk-fixture", start_ns: String(BigInt(Date.now()) * 1_000_000n) };
+  await page.getByRole("button", { name: "Check for app traces" }).click();
+  await page.getByText("Application connected", { exact: true }).waitFor();
+  freshApplicationSpan = undefined;
 
   stallTraces = true;
   await page.getByRole("button", { name: "Trace Explorer", exact: true }).click();
@@ -265,28 +280,33 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
 
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
-  await page.getByRole("radio", { name: /Next.js/ }).check();
+  await page.getByLabel("Runtime").selectOption("next");
   await page.getByRole("button", { name: "Show URL" }).click();
   await page.getByText(/NODE_OPTIONS="--require=@traceforge-cloud\/node"/).waitFor();
-  await page.getByLabel("Existing NODE_OPTIONS (optional)").waitFor();
+  await page.getByText("Preserve existing Node.js options").click();
+  await page.getByLabel("Existing NODE_OPTIONS (optional)").fill("--max-old-space-size=4096");
+  await page.getByText(/NODE_OPTIONS="--max-old-space-size=4096 --require=@traceforge-cloud\/node"/).waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
   await page.getByLabel("Package manager").selectOption("pnpm");
   await page.getByText("pnpm add @traceforge-cloud/node@0.1.7", { exact: true }).waitFor();
-  await page.getByRole("radio", { name: /Python/ }).check();
+  await page.getByLabel("Runtime").selectOption("python");
   await page.getByLabel("Application").selectOption("flask");
   await page.getByLabel("Package manager").selectOption("uv");
   await page.getByText('uv add "traceforge-observability[flask]>=0.1.4,<0.2"', { exact: true }).waitFor();
   await page.getByText("uv run traceforge-run python -m flask --app YOUR_MODULE run", { exact: true }).waitFor();
+  await page.getByLabel("Existing startup command (optional)").fill('uv run gunicorn app:app --workers 4');
+  await page.getByText("uv run traceforge-run gunicorn app:app --workers 4", { exact: true }).waitFor();
   await page.getByLabel("Deployment").selectOption("render-docker");
-  await page.getByText(/update your application Dockerfile/i).waitFor();
   await page.getByRole("button", { name: "Copy Dockerfile example" }).waitFor();
+  await page.getByLabel("Existing startup command (optional)").fill('ENTRYPOINT ["uv","run","gunicorn","app:app","--workers","4"]');
+  await page.getByText('ENTRYPOINT ["uv","run","traceforge-run","gunicorn","app:app","--workers","4"]', { exact: true }).waitFor();
   await page.getByLabel("Deployment").selectOption("compose");
   await page.getByText(/docker compose up -d --build YOUR_SERVICE/).waitFor();
   await page.getByLabel("Deployment").selectOption("render-native");
   await page.getByText(/prefix the existing Render Start Command/i).waitFor();
 
-  await page.getByRole("radio", { name: /OpenTelemetry/ }).check();
-  await page.getByText(/keep the existing provider, sampler, and instrumentation/).waitFor();
+  await page.getByLabel("Runtime").selectOption("otel");
+  await page.getByText(/keep your existing start command and configure/i).waitFor();
 
   const secondTab = await context.newPage();
   for (const path of ["/", "/login", "/signup"]) {
