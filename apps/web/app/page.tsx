@@ -10,6 +10,6 @@ export default async function Home({ searchParams }: {
     redirect(`/workspace?trace=${trace}`);
   }
   const accountMode = process.env.TRACEFORGE_MULTI_USER === "1";
-  const signedIn = accountMode && await hasAccountSession();
-  return <Landing accountMode={accountMode} signedIn={signedIn} />;
+  if (accountMode && await hasAccountSession()) redirect("/workspace");
+  return <Landing accountMode={accountMode} />;
 }

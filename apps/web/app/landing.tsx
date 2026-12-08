@@ -222,10 +222,8 @@ function TracePreview() {
   );
 }
 
-export default function Landing({ accountMode, signedIn }: { accountMode: boolean; signedIn: boolean }) {
-  const needsAccount = accountMode && !signedIn;
-  const workspaceLabel = signedIn ? "Dashboard" : "Open workspace";
-  const primaryHref = needsAccount ? "/signup" : "/workspace";
+export default function Landing({ accountMode }: { accountMode: boolean }) {
+  const primaryHref = accountMode ? "/signup" : "/workspace";
   const [activeTabId, setActiveTabId] = useState(runtimeTabs[0].id);
   const activeTab = runtimeTabs.find((t) => t.id === activeTabId) ?? runtimeTabs[0];
 
@@ -254,7 +252,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
           </div>
 
           <div className="marketing-account-links">
-            {needsAccount ? (
+            {accountMode ? (
               <>
                 <Link className="marketing-button nav-cta" href="/login?next=%2Fworkspace">
                   Log in
@@ -269,7 +267,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
                   Integrations
                 </Link>
                 <Link className="marketing-button primary-cta" href="/workspace">
-                  {workspaceLabel}
+                  Open workspace
                 </Link>
               </>
             )}
@@ -614,7 +612,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
                 </span>
               </Link>
               <Link className="marketing-button navy-secondary-cta" href={primaryHref}>
-                {workspaceLabel}
+                Open workspace
               </Link>
             </div>
           </div>

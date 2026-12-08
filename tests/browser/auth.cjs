@@ -97,6 +97,10 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   async function duplicateSubmit() {
     await page.locator("form").evaluate(form => form.requestSubmit());
   }
+  await page.goto(origin);
+  await page.getByRole("link", { name: "Log in", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/");
+
   await page.goto(origin + "/signup");
   await page.getByLabel("Username").fill("Fixture account");
   await credentials();
@@ -182,6 +186,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByText("pnpm add @traceforge-cloud/node", { exact: true }).waitFor();
 
   const secondTab = await context.newPage();
+  for (const path of ["/", "/login", "/signup"]) {
+    await secondTab.goto(origin + path);
+    await secondTab.waitForURL("**/workspace");
+    await secondTab.getByText("Retained traces", { exact: false }).first().waitFor();
+  }
   await secondTab.goto(origin + "/workspace/settings");
   await secondTab.getByRole("button", { name: "Sign out" }).click();
   await secondTab.waitForURL("**/login");
