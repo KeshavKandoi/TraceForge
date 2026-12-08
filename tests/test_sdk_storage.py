@@ -192,3 +192,39 @@ def test_installed_sdk_stores_request_trace(runtime, request, clean_environment,
         assert len(server_spans) == 1, detail
         assert server_spans[0]["service"] == service
         assert server_spans[0]["parent_id"] == parent
+
+
+@pytest.mark.parametrize("runtime", ["python", "node"])
+def test_installed_sdk_respects_head_sampler(runtime, request, clean_environment, tmp_path):
+    project = os.getenv("TRACEFORGE_TEST_NODE_PROJECT")
+    python_bin = os.getenv("TRACEFORGE_TEST_PYTHON_BIN")
+    if not project or not python_bin:
+        pytest.skip("Requires installed SDK artifacts")
+    backend, key, authorization, cert = request.getfixturevalue("lite_backend")
+    env = dict(clean_environment, TRACEFORGE_DSN=f"{backend.base_url.join('/v1/traces')}#{key}",
+               SSL_CERT_FILE=str(cert), NODE_EXTRA_CA_CERTS=str(cert),
+               OTEL_TRACES_SAMPLER="parentbased_traceidratio")
+    for ratio in ("0", "1"):
+        name = f"sampler-{runtime}-{ratio}"
+        env.update(OTEL_TRACES_SAMPLER_ARG=ratio, OTEL_SERVICE_NAME=name)
+        if runtime == "python":
+            command = [str(Path(python_bin) / "traceforge-run"), "python", "-c",
+                       "from opentelemetry import trace; "
+                       "span = trace.get_tracer('fixture').start_span('sampler.fixture'); "
+                       "print(int(span.is_recording())); span.end(); trace.get_tracer_provider().force_flush()"]
+            cwd = tmp_path
+        else:
+            command = ["node", "--require=@traceforge-cloud/node", "-e",
+                       "const http = require('node:http');"
+                       "const child = require('node:child_process');"
+                       "const srv = http.createServer((req, res) => res.end('ok'));"
+                       "srv.listen(0, '127.0.0.1', () => { "
+                       "const url = 'http://127.0.0.1:' + srv.address().port;"
+                       "child.execFile(process.execPath, ['-e', 'fetch(process.argv[1])', url],"
+                       "err => { if (err) process.exitCode = 1; setTimeout(() => srv.close(), 1500); }); });"]
+            cwd = project
+        result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0, result.stderr
+        traces = backend.get("/api/v1/traces", params={"service": name}, headers=authorization)
+        assert traces.is_success
+        assert bool(traces.json()["items"]) == (ratio == "1")

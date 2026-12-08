@@ -189,6 +189,11 @@ def verify_schedule(client, traceforge, workforge, token, key, requests, process
     if os.getenv("TRACEFORGE_TEST_EXPECT_ASGI") == "1":
         login_detail = client.get(f"{traceforge}/api/v1/traces/{login}", headers=auth).json()
         assert {"ASGI request receive", "ASGI response send"} <= {span["operation"] for span in login_detail["spans"]}
+    graph = client.get(traceforge + "/api/v1/services/graph", headers=auth)
+    assert graph.is_success, graph.text
+    assert {("fixture.supabase.co", "http"), ("api.github.com", "http"), ("www.googleapis.com", "http"),
+            ("sqlite", "database")} <= {(edge["destination"], edge["dependency_kind"]) for edge in graph.json()["remote"]}
+    assert "fixture-private" not in graph.text
     assert rows[calendar]["operation"] == "Fetch calendar events"
     assert rows[workflow]["operation"] == "Execute workflow"
     assert rows[workflow]["operation_outcome"] == "accepted"

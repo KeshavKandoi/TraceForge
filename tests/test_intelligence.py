@@ -154,6 +154,7 @@ def test_clickhouse_rollup_and_graph_use_shared_operation_context(disposable_cli
     import httpx
     import setup_clickhouse as setup
     from intelligence_api import FEATURE_QUERY, GRAPH_SPAN_QUERY, identified
+    from queries import REMOTE_DEPENDENCIES_QUERY
 
     admin, url, password, _, _ = disposable_clickhouse
     setup.apply_migrations(admin, setup.discover(setup.MIGRATIONS))
@@ -190,3 +191,28 @@ def test_clickhouse_rollup_and_graph_use_shared_operation_context(disposable_cli
     graph = run(GRAPH_SPAN_QUERY, workspace="workspace-a", trace_id="a" * 32)
     assert [identified(row)["operation"] for row in graph] == ["Health check", "GitHub · Fetch repositories"]
     assert run(GRAPH_SPAN_QUERY, workspace="workspace-b", trace_id="a" * 32) == []
+    remote = run(REMOTE_DEPENDENCIES_QUERY, workspace="workspace-a", minutes=5)
+    assert len(remote) == 1
+    assert remote[0]["destination"] == "api.github.com" and remote[0]["dependency_kind"] == "http"
+    assert remote[0]["p95_ms"] is None and remote[0]["trace_id"] == "a" * 32
+    assert run(REMOTE_DEPENDENCIES_QUERY, workspace="workspace-b", minutes=5) == []
+
+
+def test_statistical_novelty_and_expected_rejection_are_not_operational_failures():
+    from types import SimpleNamespace
+    from intelligence import operational_failure
+
+    requests = [
+        {**feature(4, 1), "operation_class": "health", "http_status": 200},
+        {**feature(5, 1), "operation_class": "preflight", "http_status": 204},
+        {**feature(6, 1, 1), "operation_class": "sign_in", "http_status": 401, "root_error": True},
+        {**feature(7, 1, 2), "operation_class": "sign_in", "http_status": 401, "root_error": True},
+        {**feature(8, 1), "operation_class": "health", "http_status": 503},
+    ]
+    findings, _, _ = evaluate_window([], requests, SimpleNamespace(decision_function=lambda _: [-1] * 5))
+    assert [row["actionable"] for row in findings] == [False, False, False, True, True]
+    assert all(operational_failure(row) == row["actionable"] for row in findings)
+    history = [{**feature(i, 3), "operation": "Health check"} for i in range(50)]
+    slow = {**requests[0], "trace_id": "slow-health", "operation": "Health check", "duration_ms": 500}
+    slow_findings, _, _ = evaluate_window(history, [slow], None)
+    assert slow_findings[0]["actionable"] and slow_findings[0]["method"] == "historical_threshold"

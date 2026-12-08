@@ -44,7 +44,10 @@ const server = createServer(async (req, res) => {
   if (endpoint === "overview") body = { summary: { traces: 1, failed_traces: 0, services: 1, p95_ms: 100 }, recent: [trace] };
   if (endpoint === "traces") body = { items: [trace] };
   if (endpoint === "traces/" + traceId) body = { trace_id: traceId, spans: [span], truncated: false };
-  if (endpoint === "services/graph") body = { nodes: [{ service }], edges: [] };
+  if (endpoint === "services/graph") body = { nodes: [{ service }], edges: [], remote: [
+    { source: service, destination: "api.external.example", dependency_kind: "http",
+      retained_calls: "21", failed_calls: "2", average_ms: 10, p95_ms: 18, trace_id: traceId },
+  ] };
   if (endpoint === "integrations/status") body = { connected: true };
   if (endpoint === "integrations/ingestion-key") body = { key: "k".repeat(48) };
   if (endpoint === "intelligence/sampling/recommendations") body = analysis.sampling;
@@ -65,6 +68,18 @@ async function listen(socket) {
   socket.listen(0, "127.0.0.1");
   await once(socket, "listening");
   return socket.address().port;
+}
+
+async function waitForView(page, label) {
+  const checks = {
+    sampling: () => page.getByRole("heading", { name: "Compare sampling strategies" }),
+    "service-map": () => page.getByRole("cell", { name: "External HTTP API" }),
+    integrations: () => page.getByRole("button", { name: "Show URL" }),
+    settings: () => page.getByRole("heading", { name: "Security", exact: true }),
+    traces: () => page.getByLabel("Search by operation, route, destination or trace ID"),
+    overview: () => page.getByText("Retained traces", { exact: true }).first(),
+  };
+  if (!baseline && checks[label]) await checks[label]().waitFor();
 }
 
 async function auditBrowserZoom(origin, pages, report) {
@@ -89,6 +104,7 @@ async function auditBrowserZoom(origin, pages, report) {
         if (route.startsWith("/workspace")) await context.addCookies([cookie]);
         else await context.clearCookies();
         await page.goto(origin + route);
+        await waitForView(page, label);
         const activeZoom = await worker.evaluate(async ({ origin, zoom }) => {
           const [tab] = (await chrome.tabs.query({})).filter(tab => tab.url?.startsWith(origin));
           await chrome.tabs.setZoom(tab.id, zoom);
@@ -162,6 +178,7 @@ async function audit() {
     for (const width of widths) {
       for (const [label, route] of pages) {
         const page = await open(route, width, 900);
+        await waitForView(page, label);
         if (label === "intelligence") {
           await page.getByLabel("Analysis window").waitFor();
           const shell = await page.evaluate(() => performance.getEntriesByName("analysis-shell")[0].startTime);
@@ -233,6 +250,21 @@ async function audit() {
       await page.getByText("1440", { exact: true }).waitFor();
       assert.ok(calls.includes("1440"));
 
+      await page.goto(origin + "/workspace?view=services");
+      await page.getByLabel("Show dependencies").selectOption("external");
+      await page.getByRole("cell", { name: "External HTTP API" }).waitFor();
+      await page.getByRole("button", { name: "Open recent trace" }).click();
+      await page.waitForURL(url => url.searchParams.get("trace") === traceId);
+      await page.goto(origin + "/workspace?view=sampling");
+      await page.getByRole("combobox", { name: "Strategy" }).selectOption("head");
+      await page.getByText(/OTEL_TRACES_SAMPLER=parentbased_traceidratio/).waitFor();
+      await page.getByRole("button", { name: "Use retained workspace data" }).click();
+      await page.getByText(/Loaded the last hour/).waitFor();
+      await page.getByRole("combobox", { name: "Strategy" }).selectOption("tail");
+      await page.getByText("Advanced settings and deployment").click();
+      await page.getByRole("button", { name: "Copy Collector processor example" }).waitFor();
+      await page.goto(origin + "/workspace?view=intelligence");
+      await page.getByText("Isolation Forest ·", { exact: false }).waitFor();
       empty = true;
       await window.selectOption("60");
       await page.getByText("Anomaly detection is unavailable for this sample.").waitFor();

@@ -489,7 +489,7 @@ def verify_python_artifact(api, admin, origin, cert, key, tmp_path, accepted):
         edge = next(edge for edge in graph["edges"] if edge["source"] == "python-delivery-fixture")
         assert edge["target"] == "node-cross-language-fixture"
         assert int(edge["retained_calls"]) == 1 and int(edge["failed_calls"]) == 0
-        assert edge["p95_ms"] >= 0
+        assert edge["average_ms"] >= 0 and edge["p95_ms"] is None
     python_ids = {item["trace_id"] for item in traces if item["services"] == ["python-delivery-fixture"]}
     assert len(python_ids) >= 2
     stored = admin.execute(
