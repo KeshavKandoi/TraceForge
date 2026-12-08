@@ -10,9 +10,7 @@ function startupMode(devDirectory) {
     return isMainThread ? "next" : "skip";
   }
   if (process.env.NEXT_RUNTIME === "edge") return "skip";
-  // A direct eval is a Node entry point even when launched from a Next
-  // checkout. Keep print-mode probes and package-script subprocesses on
-  // the regular startup detection path.
+  
   const evalFlag = process.execArgv.find(arg => /^(?:-[ep]+$|--(?:eval|print)(?:=|$))/.test(arg));
   if (isMainThread && !process.send && !process.env.npm_lifecycle_event &&
       (evalFlag === "-e" || evalFlag?.startsWith("--eval"))) return "node";
