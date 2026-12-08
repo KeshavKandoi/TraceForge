@@ -17,3 +17,8 @@ infrastructure/collector/tail.local.yaml
 /runtimes/python/build/
 /runtimes/python/dist/
 /runtimes/python/src/*.egg-info/
+
+# Local SDK release artifacts
+/dist/npm/*.tgz
+/dist/python/*.whl
+/dist/python/*.tar.gz
