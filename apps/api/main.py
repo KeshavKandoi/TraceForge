@@ -24,7 +24,7 @@ from intelligence import ANALYSIS_RUN
 from intelligence_api import create_router
 
 from queries import (
-    GRAPH_QUERY, LITE_METRICS_QUERY, OVERVIEW_OPERATIONS_QUERY, OVERVIEW_QUERY,
+    GRAPH_QUERY, REMOTE_DEPENDENCIES_QUERY, LITE_METRICS_QUERY, OVERVIEW_OPERATIONS_QUERY, OVERVIEW_QUERY,
     OVERVIEW_SERVICES_QUERY, OVERVIEW_TRENDS_QUERY, SPAN_QUERY, TRACE_ID, WORKSPACE_FILTER, trace_search,
 )
 
@@ -440,14 +440,16 @@ async def trace(request: Request, trace_id: str):
 
 @app.get("/api/v1/services/graph", dependencies=[Depends(authorize)])
 async def graph(request: Request, minutes: Annotated[int, Query(ge=1, le=10080)] = 60):
-    edges = await clickhouse(request, GRAPH_QUERY, minutes=minutes, workspace=request.state.workspace)
-    nodes = await clickhouse(
-        request,
-        "SELECT DISTINCT ServiceName AS service FROM otel_traces "
-        f"WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}}) ORDER BY service LIMIT 501",
-        minutes=minutes, workspace=request.state.workspace,
+    params = {"minutes": minutes, "workspace": request.state.workspace}
+    edges, nodes, remote = await asyncio.gather(
+        clickhouse(request, GRAPH_QUERY, **params),
+        clickhouse(request, "SELECT DISTINCT ServiceName AS service FROM otel_traces "
+                   f"WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}}) "
+                   "ORDER BY service LIMIT 501", **params),
+        clickhouse(request, REMOTE_DEPENDENCIES_QUERY, **params),
     )
-    return {"nodes": nodes[:500], "edges": edges[:500], "truncated": max(len(nodes), len(edges)) > 500}
+    return {"nodes": nodes[:500], "edges": edges[:500], "remote": remote[:500],
+            "truncated": max(len(nodes), len(edges), len(remote)) > 500}
 
 
 @app.get("/api/v1/metrics", dependencies=[Depends(authorize)])

@@ -273,7 +273,9 @@ GRAPH_QUERY = f"""
     SELECT parent.ServiceName AS source, child.ServiceName AS target,
       uniqExact(tuple(child.TraceId, child.SpanId)) AS retained_calls,
       uniqExactIf(tuple(child.TraceId, child.SpanId), {ERROR.replace("StatusCode", "child.StatusCode")}) AS failed_calls,
-      quantileTDigest(0.95)(child.Duration) / 1000000 AS p95_ms
+      avg(child.Duration) / 1000000 AS average_ms,
+      if(retained_calls >= 20, quantileTDigest(0.95)(child.Duration) / 1000000, NULL) AS p95_ms,
+      argMax(child.TraceId, child.Timestamp) AS trace_id
     FROM {TABLE} AS child
     ANY INNER JOIN (
       SELECT TraceId, SpanId, ServiceName FROM {TABLE}
@@ -283,6 +285,36 @@ GRAPH_QUERY = f"""
       AND child.ServiceName != parent.ServiceName
     GROUP BY source, target
     ORDER BY retained_calls DESC, source, target
+    LIMIT 501
+"""
+
+
+REMOTE_DEPENDENCIES_QUERY = f"""
+    WITH {OPERATION_FIELDS},
+      multiIf(tf_db = 'redis', 'cache', tf_db != '', 'database',
+              tf_method != '', 'http', 'remote') AS dependency_kind,
+      if(tf_destination != '', tf_destination, tf_db) AS destination
+    SELECT ServiceName AS source, destination, dependency_kind,
+      uniqExact(tuple(TraceId, SpanId)) AS retained_calls,
+      uniqExactIf(tuple(TraceId, SpanId), {ERROR} OR tf_status >= 400) AS failed_calls,
+      avg({DURATION}) / 1000000 AS average_ms,
+      if(retained_calls >= 20, quantileTDigest(0.95)({DURATION}) / 1000000, NULL) AS p95_ms,
+      argMax(TraceId, Timestamp) AS trace_id
+    FROM {TABLE}
+    WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+      AND TraceId != '' AND tf_kind IN ('client', 'span_kind_client') AND destination != ''
+      AND (TraceId, SpanId) NOT IN (
+        SELECT child.TraceId, child.ParentSpanId
+        FROM {TABLE} AS child
+        ANY INNER JOIN (
+          SELECT TraceId, SpanId, ServiceName FROM {TABLE}
+          WHERE {WORKSPACE_FILTER} AND Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+        ) AS parent ON child.TraceId = parent.TraceId AND child.ParentSpanId = parent.SpanId
+        WHERE child.{WORKSPACE_FILTER} AND child.Timestamp >= now() - toIntervalMinute({{minutes:UInt32}})
+          AND parent.ServiceName != child.ServiceName
+      )
+    GROUP BY source, destination, dependency_kind
+    ORDER BY retained_calls DESC, source, destination
     LIMIT 501
 """
 
