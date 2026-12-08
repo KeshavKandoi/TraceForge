@@ -76,8 +76,17 @@ in the master and falls outside automatic framework coverage. Use the
 application’s exporter or worker setup for that configuration. Automatic Celery
 task instrumentation has not been verified.
 
-Automatic export sends bounded, allowlisted operation metadata. The exporter
-omits URLs, headers, SQL statements, Redis commands, payloads and exception
-messages. Set `TRACEFORGE_LOG_EXPORTS=1` for acknowledgement logs.
+The launcher detects an installed APScheduler 3.x and instruments job
+execution through its built-in thread-pool and asyncio runners. A delayed job
+starts its own trace. Instrumented outbound requests and database operations
+are its children. If an application carries the earlier scheduling span
+context, it can record an OpenTelemetry span link. APScheduler 4 and custom
+executors require separate instrumentation.
+
+Automatic export retains framework route templates, outbound destination hosts,
+allowlisted database commands and HTTP status codes. The exporter omits raw
+URLs and paths, headers, SQL text, Redis keys, payloads and exception messages.
+Use a static dotted name and the attribute `traceforge.operation.source=explicit`
+for an application-defined business operation. Set `TRACEFORGE_LOG_EXPORTS=1` for acknowledgement logs.
 `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` and `OTEL_BSP_EXPORT_TIMEOUT` are in
 milliseconds. The batch timeout must exceed the transport timeout.

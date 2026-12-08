@@ -27,6 +27,14 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   let overviewStatus = 200;
   let diagnosticSpan;
   const probeId = "a".repeat(32);
+  const outgoingTraceId = "c".repeat(32);
+  const outgoingSpan = {
+    span_id: "d".repeat(16), parent_id: "", service: "scheduler", operation: "GitHub · Create Git commit",
+    span_name: "POST", operation_source: "automatic", operation_category: "Outgoing HTTP",
+    http_status: 201, destination: "api.github.com", route: "/repos/{owner}/{repo}/git/commits",
+    kind: "Client", start_ns: "1700000000000000000", end_ns: "1700000000001000000",
+    duration_ms: 1, failed: false, link_traces: [probeId], link_spans: ["b".repeat(16)],
+  };
   const upstream = createServer(async (req, res) => {
     const path = req.url.split("?")[0].replace("/api/v1/", "");
     calls[path] = (calls[path] || 0) + 1;
@@ -60,6 +68,16 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
     if (path === "overview" && overviewStatus !== 200) return json(overviewStatus, { detail: "Trace storage unavailable" });
     if (path === "overview") return json(200, { summary: { traces: 0, failed_traces: 0, services: 0, p95_ms: null }, recent: [] });
     if (path === "traces" && stallTraces) return;
+    if (path === "traces") {
+      const query = new URL(req.url, "http://fixture").searchParams;
+      const matches = query.get("route") === outgoingSpan.route && query.get("destination") === outgoingSpan.destination &&
+        query.get("operation") === "git commit" && query.get("hide_preflight") === "true";
+      return json(200, { items: matches ? [{ ...outgoingSpan, trace_id: outgoingTraceId, root_service: "scheduler",
+        services: ["scheduler"], span_count: 1 }] : [] });
+    }
+    if (path === `traces/${outgoingTraceId}`) {
+      return json(200, { trace_id: outgoingTraceId, spans: [outgoingSpan], truncated: false });
+    }
     if (path === "integrations/ingestion-key") return json(200, { key: "k".repeat(48) });
     if (path === "integrations/status") return json(200, { connected: true });
     if (path === `traces/${probeId}`) {
@@ -214,6 +232,23 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   stallTraces = false;
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("No retained traces match these filters.").waitFor();
+  await page.getByRole("checkbox", { name: "Hide CORS preflight" }).check();
+  await page.getByLabel("Search by operation, route, destination or trace ID").fill("git commit");
+  await page.getByLabel("Filter by exact route").fill(outgoingSpan.route);
+  await page.getByLabel("Filter by exact destination host").fill(outgoingSpan.destination);
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  const row = page.getByRole("row").filter({ hasText: outgoingSpan.operation });
+  await row.getByText("HTTP 201").waitFor();
+  await row.getByRole("button", { name: outgoingSpan.operation }).click();
+  await page.locator(".timing-operation").getByRole("button", { name: new RegExp(outgoingSpan.operation) }).click();
+  const inspector = page.getByRole("complementary", { name: "Span inspector" });
+  await inspector.getByRole("button", { name: "Overview", exact: true }).click();
+  await inspector.getByText("Identified from telemetry").waitFor();
+  await inspector.getByText("Recorded span name").waitFor();
+  await inspector.getByText("POST", { exact: true }).waitFor();
+  await inspector.getByRole("button", { name: "Relationships" }).click();
+  await inspector.getByRole("link", { name: probeId }).waitFor();
+
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
   await page.getByRole("radio", { name: /Next.js/ }).check();
