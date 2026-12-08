@@ -323,20 +323,24 @@ async def overview(request: Request, minutes: Annotated[int, Query(ge=1, le=1008
     limit = 5
     sql, parameters = trace_search(minutes, limit, None, None, None, None, 0, workspace=workspace)
     bucket_ms = max(1, (minutes + 23) // 24) * 60000
-    summary, recent, trend, services, operations = await asyncio.gather(
+    lite = getattr(request.app.state, "mode", "standard") == "lite"
+    queries = [
         clickhouse(request, OVERVIEW_QUERY, workspace=workspace, minutes=minutes),
         clickhouse(request, sql, **parameters),
         clickhouse(request, OVERVIEW_TRENDS_QUERY, workspace=workspace, minutes=minutes, bucket_ms=bucket_ms),
         clickhouse(request, OVERVIEW_SERVICES_QUERY, workspace=workspace, minutes=minutes),
         clickhouse(request, OVERVIEW_OPERATIONS_QUERY, workspace=workspace, minutes=minutes),
-    )
+    ]
+    if lite:
+        queries.append(metrics(request, minutes))
+    summary, recent, trend, services, operations, *performance = await asyncio.gather(*queries)
     for row in recent[:limit]:
         row["start_ns"] = str(row["start_ns"])
     result = {"summary": summary[0], "recent": recent[:limit], "trend": trend, "bucket_ms": bucket_ms,
               "services": services, "slow_operations": operations}
-    if getattr(request.app.state, "mode", "standard") == "lite":
+    if lite:
         result["source"] = "retained_server_spans"
-        result["performance"] = await metrics(request, minutes)
+        result["performance"] = performance[0]
     return result
 
 
