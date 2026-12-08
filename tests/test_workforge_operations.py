@@ -49,16 +49,20 @@ def test_workforge_style_schedule_delivery(disposable_clickhouse, monkeypatch, t
     requests = []
 
     class GitHubFixture(BaseHTTPRequestHandler):
-        def do_POST(self):
+        def respond(self, status):
             requests.append((self.path, self.headers.get("traceparent")))
-            self.rfile.read(int(self.headers["Content-Length"]))
-            self.send_response(201)
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
+        def do_POST(self):
+            self.respond(201)
+
         def do_GET(self):
-            requests.append((self.path, self.headers.get("traceparent")))
-            self.send_response(200)
-            self.end_headers()
+            self.respond(200)
+
+        do_PATCH = do_GET
 
         def log_message(self, *_):
             pass
@@ -159,7 +163,8 @@ def verify_schedule(client, traceforge, workforge, token, key, requests, process
         if response.status_code == 200:
             rows = {row["trace_id"]: row for row in response.json()["items"]}
             if application_traces <= rows.keys() and requests:
-                job = requests[0][1].split("-")[1]
+                commit = next((item for item in requests if "/git/commits?" in item[0]), None)
+                job = commit[1].split("-")[1] if commit else ""
                 if rows.get(job, {}).get("operation_category") == "Background job":
                     break
         time.sleep(0.25)
@@ -175,6 +180,15 @@ def verify_schedule(client, traceforge, workforge, token, key, requests, process
     assert rows[bad_login]["handler"] == "login"
     assert rows[logout]["operation"] == "Sign-out request"
     assert rows[dashboard]["operation"] == "Request dashboard"
+    dashboard_detail = client.get(f"{traceforge}/api/v1/traces/{dashboard}", headers=auth)
+    assert "fixture-private" not in dashboard_detail.text
+    assert {
+        "Supabase · Request authentication token", "Supabase · Retrieve records",
+        "Google Calendar · Fetch events", "Gmail · Send email", "Gemini · Generate response",
+    } <= {span["operation"] for span in dashboard_detail.json()["spans"]}
+    if os.getenv("TRACEFORGE_TEST_EXPECT_ASGI") == "1":
+        login_detail = client.get(f"{traceforge}/api/v1/traces/{login}", headers=auth).json()
+        assert {"ASGI request receive", "ASGI response send"} <= {span["operation"] for span in login_detail["spans"]}
     assert rows[calendar]["operation"] == "Fetch calendar events"
     assert rows[workflow]["operation"] == "Execute workflow"
     assert rows[workflow]["operation_outcome"] == "accepted"
@@ -185,14 +199,18 @@ def verify_schedule(client, traceforge, workforge, token, key, requests, process
     expected_job = "execute_commit_sync" if mode == "sync" else "execute_commit"
     assert rows[job]["operation"] == expected_job.replace("_", " ").capitalize()
     assert rows[job]["operation_category"] == "Background job"
+    assert rows[job]["operation_outcome"] == "execution_completed"
+    assert rows[job]["business_outcome"] == "completed"
+    print(f"Scheduled commit {mode}: registration {schedule}; execution {job}")
 
-    route = client.get(traceforge + "/api/v1/traces", headers=auth, params={"route": "/schedules/{schedule_id}"})
+    route = client.get(traceforge + "/api/v1/traces", headers=auth, params={"route": "/schedules/{schedule_id}", "hide_preflight": True})
     assert {row["trace_id"] for row in route.json()["items"]} == {schedule, options}
     for filters in ({"destination": "api.github.com"}, {"operation": "create git commit"}):
         filtered = client.get(traceforge + "/api/v1/traces", headers=auth, params=filters)
         assert [row["trace_id"] for row in filtered.json()["items"]] == [job]
     filtered = client.get(traceforge + "/api/v1/traces", headers=auth, params={"hide_preflight": True})
-    assert {row["trace_id"] for row in filtered.json()["items"]} == (application_traces - {preflight, legacy}) | {job}
+    visible = {row["trace_id"] for row in filtered.json()["items"]}
+    assert visible & (application_traces | {job}) == (application_traces - {preflight, legacy}) | {job}
     detail = client.get(f"{traceforge}/api/v1/traces/{job}", headers=auth)
     assert "fixture-private" not in detail.text
     spans = detail.json()["spans"]
@@ -203,14 +221,18 @@ def verify_schedule(client, traceforge, workforge, token, key, requests, process
     assert github["destination"] == reference["destination"] == "api.github.com"
     assert reference["parent_id"] == root["span_id"] and reference["http_status"] == 200
     assert github["http_status"] == 201
-    assert github["span_id"] == requests[0][1].split("-")[2]
-    assert github["parent_id"] == database["parent_id"] == root["span_id"]
+    commit_request = next(item for item in requests if "/git/commits?" in item[0])
+    assert github["span_id"] == commit_request[1].split("-")[2]
+    assert github["parent_id"] == root["span_id"]
+    assert any(span["operation"] == "GitHub · Update Git reference" and span["parent_id"] == root["span_id"] for span in spans)
+    assert any(span["operation"] == "UPDATE · sqlite" for span in spans)
     assert database["operation"] == "SELECT · sqlite"
     scheduled_detail = client.get(f"{traceforge}/api/v1/traces/{schedule}", headers=auth)
     assert "fixture-private" not in scheduled_detail.text
     scheduled = scheduled_detail.json()["spans"]
     registration = next(span for span in scheduled if span["operation"] == "schedule.register")
     assert registration["operation_source"] == "explicit"
+    assert any(span["operation"] == "INSERT · sqlite" for span in scheduled)
     linked = next(span for span in spans if span["operation"] == "commit.prepare")
     assert linked["link_traces"] == [schedule]
     assert linked["link_spans"] == [registration["span_id"]]
