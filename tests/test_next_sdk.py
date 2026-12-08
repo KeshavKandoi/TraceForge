@@ -26,6 +26,8 @@ RUNTIME = ROOT / "runtimes/node"
     ("dev", "preload", "npm"),
     ("dev", "preload", "pnpm"),
     ("start", "preload", "npm"),
+    ("dev", "pages", "npm"),
+    ("start", "pages", "npm"),
     ("dev", "passive-hook", "npm"),
     ("dev", "existing-provider", "npm"),
     ("dev", "sentry-inactive", "npm"),
@@ -50,8 +52,29 @@ def test_next_sdk(mode, setup, manager, tmp_path):
         pytest.skip("Sentry fixture requires dependencies with @sentry/nextjs")
     if setup != "hook":
         hook = fixture / "instrumentation.ts"
-        if setup == "preload":
+        if setup in ("preload", "pages"):
             hook.unlink()
+            if setup == "pages":
+                (fixture / "app/api/check/route.ts").unlink()
+                pages = fixture / "pages/api"
+                pages.mkdir(parents=True)
+                (pages / "check.ts").write_text("""
+import type { NextApiRequest, NextApiResponse } from "next";
+import { trace } from "@opentelemetry/api";
+import { execFileSync } from "node:child_process";
+
+export default async function handler(_req: NextApiRequest, res: NextApiResponse) {
+  const child = execFileSync(process.execPath, ["-p", "JSON.stringify({ clean: true })"], { encoding: "utf8" });
+  await trace.getTracer("fixture").startActiveSpan("cache.lease.acquire", async span => {
+    try {
+      const downstream = await fetch(process.env.FIXTURE_DOWNSTREAM!, { cache: "no-store" });
+      res.status(200).json({ ...JSON.parse(child), downstream: await downstream.text() });
+    } finally {
+      span.end();
+    }
+  });
+}
+""")
         elif setup == "passive-hook":
             hook.write_text("export async function register() {}\n")
         elif setup == "existing-provider":
@@ -183,7 +206,7 @@ export async function GET(req: Request) {
                 build = subprocess.run(commands["build"], cwd=fixture, env=env,
                                        stdout=log, stderr=log, timeout=150)
                 assert build.returncode == 0, log_path.read_text()
-                if setup == "preload":
+                if setup in ("preload", "pages"):
                     assert "[TraceForge]" not in log_path.read_text()
                     assert not batches
             with socket.socket() as port_reservation:
@@ -207,7 +230,7 @@ export async function GET(req: Request) {
                 assert result.status_code == 200, log_path.read_text()
                 assert result.json() == {"clean": True, "downstream": "fixture downstream"}
                 assert "Rendered on the server: " in client.get(origin).text
-                if setup not in ("hook", "preload"):
+                if setup not in ("hook", "preload", "pages"):
                     assert client.get(origin + "/api/check").status_code == 200
             if preserves_provider:
                 time.sleep(1.5)
@@ -255,9 +278,12 @@ export async function GET(req: Request) {
         client_id = bytes.fromhex(traceparent.split("-")[2])
         client_span = next(span for span in spans if span.span_id == client_id)
         assert client_span.kind == 3
-        framework_span = next(span for span in spans if span.span_id == client_span.parent_span_id)
-        assert framework_span.name == "Next.js fetch" and framework_span.kind == 1
-        assert framework_span.parent_span_id == operation.span_id
+        parent_span = next(span for span in spans if span.span_id == client_span.parent_span_id)
+        if setup == "pages" and parent_span.span_id == operation.span_id:
+            assert parent_span.kind == 1
+        else:
+            assert parent_span.name == "Next.js fetch" and parent_span.kind == 1
+            assert parent_span.parent_span_id == operation.span_id
         assert sum(span.kind == 3 and span.trace_id == operation.trace_id for span in spans) == 1
         assert all(header is None for header in exporter_headers)
     finally:

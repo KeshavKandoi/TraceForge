@@ -1,6 +1,7 @@
 """Run the Node preload against Lite ingestion and disposable ClickHouse."""
 import asyncio
 import os
+import re
 import socket
 import json
 import sys
@@ -240,6 +241,8 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
                 assert int(recovered.headers["X-TraceForge-Stored-Spans"]) > 0
                 assert all(api.get(f"/api/v1/traces/{trace_id}").status_code == 200 for trace_id in trace_ids)
 
+                verify_installed_doctors(api, origin, cert, workspace_key, tmp_path)
+
                 digest = accounts.session_digest(api.cookies[accounts.COOKIE])
                 with psycopg.connect(disposable_postgres) as conn:
                     conn.execute(
@@ -267,6 +270,39 @@ def test_node_https_delivery_to_lite_dashboard(disposable_clickhouse, disposable
             server.should_exit = True
             thread.join(timeout=5)
         assert not thread.is_alive()
+
+
+def verify_installed_doctors(api, origin, cert, key, tmp_path):
+    commands = {}
+    if directory := os.getenv("TRACEFORGE_TEST_PYTHON_BIN"):
+        commands["python"] = [str(Path(directory) / "traceforge")]
+    if project := os.getenv("TRACEFORGE_TEST_NODE_PROJECT"):
+        package = Path(project) / "node_modules/@traceforge-cloud/node"
+        doctor = json.loads((package / "package.json").read_text())["bin"]["traceforge"]
+        commands["node"] = ["node", str(package / doctor)]
+    for runtime, command in commands.items():
+        service = f"fixture-doctor-{runtime}"
+        env = {
+            name: value for name, value in os.environ.items()
+            if name != "NODE_OPTIONS" and not name.startswith(("TRACEFORGE_", "OTEL_"))
+        }
+        env.update({
+            "TRACEFORGE_DSN": f"{origin}/v1/traces#{key}", "OTEL_SERVICE_NAME": service,
+            "NODE_EXTRA_CA_CERTS": str(cert), "SSL_CERT_FILE": str(cert),
+        })
+        result = subprocess.run(
+            [*command, "doctor", "--send"], env=env, cwd=tmp_path,
+            capture_output=True, text=True, timeout=20,
+        )
+        assert key not in result.stderr + result.stdout
+        assert result.returncode == 0, result.stderr
+        assert "storage acknowledged" in result.stdout.lower()
+        trace_id = re.search(r"diagnostic trace ([a-f0-9]{32})", result.stdout).group(1)
+        detail = api.get(f"/api/v1/traces/{trace_id}")
+        assert detail.status_code == 200
+        span, = detail.json()["spans"]
+        assert span["service"] == service
+        assert span["operation"] == "traceforge.diagnostic"
 
 
 def verify_delivery(api, admin, origin, cert, key, accepted):

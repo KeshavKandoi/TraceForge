@@ -25,6 +25,8 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   let stallLogin = false;
   let stallTraces = false;
   let overviewStatus = 200;
+  let diagnosticSpan;
+  const probeId = "a".repeat(32);
   const upstream = createServer(async (req, res) => {
     const path = req.url.split("?")[0].replace("/api/v1/", "");
     calls[path] = (calls[path] || 0) + 1;
@@ -59,7 +61,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
     if (path === "overview") return json(200, { summary: { traces: 0, failed_traces: 0, services: 0, p95_ms: null }, recent: [] });
     if (path === "traces" && stallTraces) return;
     if (path === "integrations/ingestion-key") return json(200, { key: "k".repeat(48) });
-    if (path === "integrations/status") return json(200, { connected: false });
+    if (path === "integrations/status") return json(200, { connected: true });
+    if (path === `traces/${probeId}`) {
+      return diagnosticSpan ? json(200, { trace_id: probeId, spans: [diagnosticSpan], truncated: false }) :
+        json(404, { detail: "Trace not found" });
+    }
     if (path === "services/graph") return json(200, { nodes: [], edges: [] });
     return json(200, { items: [] });
   });
@@ -69,7 +75,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   const webPort = await listen(reservation);
   await new Promise(resolve => reservation.close(resolve));
   const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(webPort)], {
-    cwd: web, env: { ...process.env, TRACEFORGE_MULTI_USER: "1", TRACEFORGE_API_URL: `http://127.0.0.1:${upstreamPort}` },
+    cwd: web, env: { ...process.env, TRACEFORGE_MULTI_USER: "1", TRACEFORGE_INGESTION_ENDPOINT: "https://ingest.example.test/v1/traces", TRACEFORGE_API_URL: `http://127.0.0.1:${upstreamPort}` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let logs = "";
@@ -173,6 +179,31 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Service Map" }).click();
   await page.waitForURL("**/workspace?view=services");
   await page.getByText("No services were observed in the selected window.").waitFor();
+
+  await page.getByRole("button", { name: "Integrations", exact: true }).click();
+  await page.getByText("Workspace trace history available").waitFor();
+  const serviceInput = page.getByLabel("Service name", { exact: true });
+  await serviceInput.fill("sdk-fixture");
+  await page.getByLabel("Diagnostic trace ID").fill(probeId);
+  const verifyTrace = page.getByRole("button", { name: "Verify trace", exact: true });
+  await verifyTrace.click();
+  await page.getByText("Trace not found in this workspace", { exact: false }).waitFor();
+  diagnosticSpan = {
+    span_id: "b".repeat(16), parent_id: "", service: "other-service",
+    operation: "traceforge.diagnostic", start_ns: String(BigInt(Date.now()) * 1_000_000n),
+    end_ns: String(BigInt(Date.now()) * 1_000_000n + 1_000_000n), duration_ms: 1, failed: false,
+  };
+  await verifyTrace.click();
+  await page.getByText("This trace has no matching span", { exact: false }).waitFor();
+  diagnosticSpan.service = "sdk-fixture";
+  diagnosticSpan.start_ns = String(BigInt(Date.now() - 16 * 60 * 1000) * 1_000_000n);
+  await verifyTrace.click();
+  await page.getByText("This trace has no matching span", { exact: false }).waitFor();
+  diagnosticSpan.start_ns = String(BigInt(Date.now()) * 1_000_000n);
+  await verifyTrace.click();
+  await page.getByText("Fresh trace is stored and queryable", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Open trace", exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get("trace") === probeId);
 
   stallTraces = true;
   await page.getByRole("button", { name: "Trace Explorer", exact: true }).click();
