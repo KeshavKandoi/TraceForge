@@ -4,25 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "traceforge-observability"
-version = "0.1.1"
+version = "0.1.2"
 description = "TraceForge zero-code OpenTelemetry instrumentation for Python"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
   "python-dotenv>=1.0,<2",
+  "opentelemetry-api>=1.44,<1.47",
   "opentelemetry-sdk>=1.44,<1.47",
   "opentelemetry-exporter-otlp-proto-common>=1.44,<1.47",
-  "opentelemetry-instrumentation-fastapi>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-flask>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-django>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-requests>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-httpx>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-sqlalchemy>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-psycopg>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-psycopg2>=0.65b0,<0.68b0",
-  "opentelemetry-instrumentation-redis>=0.65b0,<0.68b0",
 ]
+
+[project.optional-dependencies]
+fastapi = ["opentelemetry-instrumentation-fastapi>=0.65b0,<0.68b0"]
+flask = ["opentelemetry-instrumentation-flask>=0.65b0,<0.68b0"]
+django = ["opentelemetry-instrumentation-django>=0.65b0,<0.68b0"]
+requests = ["opentelemetry-instrumentation-requests>=0.65b0,<0.68b0"]
+httpx = ["opentelemetry-instrumentation-httpx>=0.65b0,<0.68b0"]
+sqlalchemy = ["opentelemetry-instrumentation-sqlalchemy>=0.65b0,<0.68b0"]
+psycopg = ["opentelemetry-instrumentation-psycopg>=0.65b0,<0.68b0"]
+psycopg2 = ["opentelemetry-instrumentation-psycopg2>=0.65b0,<0.68b0"]
+redis = ["opentelemetry-instrumentation-redis>=0.65b0,<0.68b0"]
 
 [project.urls]
 Repository = "https://github.com/KeshavKandoi/TraceForge"

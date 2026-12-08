@@ -3,10 +3,15 @@
 Install the SDK in a Node.js 22.x application running 22.15 or later.
 
 ```sh
-npm install @traceforge-cloud/node
+npm install @traceforge-cloud/node@0.1.5
 ```
 
-For pnpm or Yarn, use `pnpm add @traceforge-cloud/node` or `yarn add @traceforge-cloud/node`.
+Use `pnpm add @traceforge-cloud/node@0.1.5`, `yarn add @traceforge-cloud/node@0.1.5`,
+or `bun add @traceforge-cloud/node@0.1.5` to install with those package managers.
+Start the application with Node.js. Express and PostgreSQL instrumentation
+are optional dependencies. HTTP and native fetch instrumentation also work
+when the app omits optional dependencies. TraceForge keeps its OpenTelemetry
+SDK dependency private to its package; do not add an app-level override for it.
 
 ## Plain Node.js, Express and Fastify
 
@@ -139,7 +144,9 @@ The adapter handles Sentry transactions
 and their child spans. Sentry errors, logs, and separately streamed spans
 stay with Sentry.
 
-Existing OpenTelemetry providers can send to TraceForge through an
+For a plain Node.js application that initializes its own OpenTelemetry or
+Sentry provider after preloads, keep the application’s normal startup and use
+its existing provider. Existing OpenTelemetry providers can send to TraceForge through an
 OTLP/HTTP protobuf exporter configured at provider creation. If the app
 already exports OTLP, use its Collector to add a TraceForge destination
 while retaining the existing exporters. Get the endpoint and authorization
@@ -205,7 +212,7 @@ an authentication, network, or storage failure.
 
 ## Diagnose a connection
 
-With 0.1.4 installed, run the following in the configured application directory.
+With 0.1.5 installed, run the following in the configured application directory.
 
 ```sh
 npm exec --no -- traceforge doctor

@@ -1,16 +1,14 @@
 {
   "name": "@traceforge-cloud/node",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "engines": {
     "node": ">=22.15 <23"
   },
   "dependencies": {
-    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/api": "~1.10.0",
     "@opentelemetry/core": "3.1.1",
-    "@opentelemetry/instrumentation-express": "0.73.0",
-    "@opentelemetry/instrumentation-http": "0.301.2",
-    "@opentelemetry/instrumentation-pg": "0.78.0",
-    "@opentelemetry/instrumentation-undici": "0.35.1",
+    "@opentelemetry/instrumentation-http": "~0.301.2",
+    "@opentelemetry/instrumentation-undici": "~0.35.1",
     "@opentelemetry/otlp-transformer": "0.301.2",
     "@opentelemetry/resources": "3.1.1",
     "@opentelemetry/sdk-node": "0.301.2",
@@ -38,5 +36,9 @@
   },
   "bin": {
     "traceforge": "doctor.cjs"
+  },
+  "optionalDependencies": {
+    "@opentelemetry/instrumentation-express": "~0.73.0",
+    "@opentelemetry/instrumentation-pg": "~0.78.0"
   }
 }

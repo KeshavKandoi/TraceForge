@@ -58,8 +58,13 @@ function startupMode(devDirectory) {
   return "next";
 }
 
+function supportedNode() {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return !process.versions.bun && major === 22 && minor >= 15;
+}
+
 function initialize(devDirectory) {
-  if (globalThis[initialized] || process.env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true") return;
+  if (!supportedNode() || globalThis[initialized] || process.env.OTEL_SDK_DISABLED?.trim().toLowerCase() === "true") return;
   let mode;
   try {
     mode = startupMode(devDirectory);
@@ -106,8 +111,8 @@ function initialize(devDirectory) {
   try {
     // Older API versions share this registry but may be invisible through
     // this package's newer trace.getTracerProvider().
-    if (globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) {
-      diagnostic("[TraceForge] Existing OpenTelemetry provider detected. Configure its OTLP exporter for TraceForge.");
+    if (hasTracingGlobals()) {
+      diagnostic("[TraceForge] Existing OpenTelemetry provider detected or tracing globals configured. Use the existing SDK’s OTLP exporter for TraceForge.");
       return;
     }
     startTracing(dsn, mode === "next", devDirectory);
@@ -117,6 +122,11 @@ function initialize(devDirectory) {
     const reason = failure instanceof ConfigurationError ? failure.message : "runtime initialization failed";
     diagnostic(`[TraceForge] HTTP tracing disabled: ${reason}`);
   }
+}
+
+function hasTracingGlobals() {
+  const api = globalThis[Symbol.for("opentelemetry.js.api.1")];
+  return Boolean(api?.trace || api?.context || api?.propagation);
 }
 
 function alignNextTracingApi(directory) {
@@ -232,7 +242,7 @@ function observeNextHook(dsn, directory) {
   };
   function afterResponse() {
     if (settled) return;
-    if (registeredProvider()) {
+    if (hasTracingGlobals()) {
       attach();
       if (!settled) reportProvider();
       return;
@@ -530,9 +540,18 @@ function spanProcessor(value, nextRuntime, runWithoutTracing, counts) {
   });
 }
 
+function optionalInstrumentation(load, name) {
+  try {
+    return [load()];
+  } catch (failure) {
+    if (failure.code !== "MODULE_NOT_FOUND" || process.env.TRACEFORGE_LOG_EXPORTS === "1") {
+      diagnostic(`[TraceForge] ${name} instrumentation unavailable`);
+    }
+    return [];
+  }
+}
+
 function startTracing(dsn, nextRuntime, directory) {
-  const { ExpressInstrumentation } = require("@opentelemetry/instrumentation-express");
-  const { PgInstrumentation } = require("@opentelemetry/instrumentation-pg");
   const { UndiciInstrumentation } = require("@opentelemetry/instrumentation-undici");
   const { context } = require("@opentelemetry/api");
   const { suppressTracing } = require("@opentelemetry/core");
@@ -549,8 +568,8 @@ function startTracing(dsn, nextRuntime, directory) {
     instrumentations: [
       new HttpInstrumentation({ disableIncomingRequestInstrumentation: nextRuntime }),
       new UndiciInstrumentation(),
-      new ExpressInstrumentation(),
-      new PgInstrumentation(),
+      ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-express").ExpressInstrumentation)(), "Express"),
+      ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-pg").PgInstrumentation)(), "PostgreSQL"),
     ],
   };
   // NodeSDK's constructor installs a console logger when OTEL_LOG_LEVEL is
@@ -695,8 +714,7 @@ function connection(value) {
 async function doctor(send) {
   const { version } = require("./package.json");
   console.log(`Node.js ${process.versions.node}, TraceForge ${version}`);
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (process.versions.bun || major !== 22 || minor < 15) {
+  if (!supportedNode()) {
     diagnostic("TraceForge doctor requires Node.js 22.15 or later in the 22.x release line.");
     return 1;
   }
