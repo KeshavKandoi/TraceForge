@@ -1,6 +1,36 @@
 name: TraceForge CI
 on: [push, pull_request]
 jobs:
+  python-package-compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install build
+      - run: python -m build --wheel runtimes/python --outdir dist
+      - name: Install into an existing application environment
+        run: |
+          python -m venv .compat
+          .compat/bin/python -m pip install fastapi uvicorn httpx requests flask 'django>=4.2,<6' 'sqlalchemy>=2,<2.1' 'opentelemetry-api>=1.44,<1.47'
+          .compat/bin/python -m pip check
+          .compat/bin/python -m pip install dist/*.whl
+          .compat/bin/python -m pip check
+          .compat/bin/traceforge-run --help
+          .compat/bin/python -c 'from traceforge_observability.runtime import start; import fastapi, flask, django'
+      - name: Verify reported MeMorae dependency conflict
+        if: matrix.python == '3.14'
+        run: |
+          python -m venv .memorae-compat
+          .memorae-compat/bin/python -m pip install fastapi==0.142.2 opentelemetry-api==1.45.1
+          .memorae-compat/bin/python -m pip install dist/*.whl
+          .memorae-compat/bin/python -m pip check
+          .memorae-compat/bin/traceforge-run --help
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -26,6 +56,7 @@ jobs:
           python -m build --wheel runtimes/python --outdir "$RUNNER_TEMP/traceforge-dist"
           python -m venv "$RUNNER_TEMP/traceforge-python"
           "$RUNNER_TEMP/traceforge-python/bin/pip" install "$RUNNER_TEMP"/traceforge-dist/*.whl fastapi flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1'
+          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip check
           echo "TRACEFORGE_TEST_NODE_PROJECT=$RUNNER_TEMP/traceforge-node" >> "$GITHUB_ENV"
           echo "TRACEFORGE_TEST_PYTHON_BIN=$RUNNER_TEMP/traceforge-python/bin" >> "$GITHUB_ENV"
       - run: python -m pytest -q tests
