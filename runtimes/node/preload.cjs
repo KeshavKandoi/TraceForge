@@ -1,5 +1,6 @@
 // Canonical runtime. Keep apps/web/public/traceforge.cjs byte-identical.
 const initialized = Symbol.for("traceforge.node.initialized");
+const safeMetadata = Symbol("traceforge.safeMetadata");
 
 function startupMode(devDirectory) {
   const { isInternalThread, isMainThread } = require("node:worker_threads");
@@ -398,19 +399,35 @@ function enqueueSentryTransaction(event, processor, resource, counts) {
       if (counts) counts.spansInvalidTimestamp += 1;
       return;
     }
-    const attributes = safeHttpAttributes(span.data ?? {});
+    const attributes = { ...span.data };
     const nextSpan = span.data?.["next.span_type"];
+    delete attributes["next.span_type"];
     if (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch") attributes["next.span_type"] = nextSpan;
     if (root && event.request?.method) attributes["http.request.method"] = event.request.method;
+    if (root && event.transaction_info?.source === "route" && typeof event.transaction === "string") {
+      attributes["http.route"] ??= event.transaction.replace(/^[A-Z]+ /, "");
+    }
+    if (root && event.request?.method === "OPTIONS") {
+      const headers = event.request.headers ?? {};
+      if ((headers.origin ?? headers.Origin) && (headers["access-control-request-method"] ?? headers["Access-Control-Request-Method"])) {
+        attributes["traceforge.http.preflight"] = true;
+      }
+    }
     const kind = kinds.get(span.data?.["otel.kind"]) ?? (
       span.op === "http.server" || (root && event.request?.method) ? SpanKind.SERVER :
       span.op === "http.client" ? SpanKind.CLIENT : SpanKind.INTERNAL);
+    const sanitized = safeSpanAttributes(attributes, kind);
+    const customName = root && event.transaction_info?.source === "custom" && typeof event.transaction === "string" ?
+      operationName(event.transaction) : null;
+    if (customName && customName !== "Application operation") sanitized["traceforge.operation.source"] = "explicit";
     const spanContext = { traceId: span.trace_id, spanId: span.span_id, traceFlags: 1 };
     processor.onEnd({
-      name: span.op ?? "Sentry operation",
+      [safeMetadata]: true,
+      name: sanitized["traceforge.operation.source"] === "explicit" ? customName : root && sanitized["http.route"] && sanitized["http.request.method"] ?
+        `${sanitized["http.request.method"]} ${sanitized["http.route"]}` : span.op ?? "Sentry operation",
       resource,
       instrumentationScope: { name: attributes["next.span_type"] ? "next.js" : "sentry" },
-      attributes,
+      attributes: attributes["next.span_type"] ? { ...sanitized, "next.span_type": attributes["next.span_type"] } : sanitized,
       kind,
       startTime: time(span.start_timestamp),
       endTime: time(span.timestamp),
@@ -428,13 +445,75 @@ function enqueueSentryTransaction(event, processor, resource, counts) {
   }
 }
 
-function safeHttpAttributes(source) {
+const routeSegment = /^(?:[A-Za-z][A-Za-z0-9_.-]{0,31}|\{[A-Za-z_][A-Za-z0-9_:]{0,31}\}|\[\[?\.{0,3}[A-Za-z_][A-Za-z0-9_]{0,31}\]\]?|:[A-Za-z_][A-Za-z0-9_]{0,31}|\*)$/;
+const hostShape = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+const databaseSystems = new Set(["postgresql", "sqlite", "redis", "mysql", "mariadb", "mongodb", "mssql"]);
+const databaseVerbs = new Set(["SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "COMMIT",
+  "ROLLBACK", "BEGIN", "WITH", "GET", "SET", "DEL", "HGET", "HSET", "MGET", "MSET", "PING", "EXEC"]);
+
+function githubPath(path) {
+  if (/^\/(?:user|graphql|installation\/repositories)$/.test(path)) return path;
+  const match = /^\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(path);
+  if (!match) return;
+  const suffix = match[1] ?? "";
+  const base = "/repos/{owner}/{repo}";
+  if (!suffix || suffix === "/commits") return base + suffix;
+  if (/^\/commits\/[^/]+$/.test(suffix)) return base + "/commits/{ref}";
+  if (/^\/contents\/.+$/.test(suffix)) return base + "/contents/{path}";
+  if (suffix === "/contents" || suffix === "/contents/") return base + "/contents";
+  const reference = /^\/git\/(ref|refs|matching-refs)\/.+$/.exec(suffix);
+  if (reference) return base + "/git/" + reference[1] + "/{ref}";
+  const git = /^\/git\/(refs|blobs|trees|commits)(\/[^/]+)?$/.exec(suffix);
+  if (git && (!git[2] || git[1] !== "refs")) return base + "/git/" + git[1] + (git[2] ? "/{sha}" : "");
+  if (/^\/actions\/workflows\/[^/]+\/dispatches$/.test(suffix)) return base + "/actions/workflows/{workflow}/dispatches";
+}
+
+function safeSpanAttributes(source, kind) {
   const attributes = {};
-  for (const key of ["http.request.method", "http.method", "http.response.status_code", "http.status_code"]) {
+  for (const key of ["http.request.method", "http.method"]) {
     const value = source[key];
-    if ((typeof value === "string" && /^[A-Z]{1,16}$/.test(value)) ||
-        (Number.isInteger(value) && value >= 100 && value <= 599)) attributes[key] = value;
+    if (typeof value === "string" && /^[A-Z]{1,16}$/.test(value)) attributes[key] = value;
   }
+  for (const key of ["http.response.status_code", "http.status_code"]) {
+    const raw = source[key];
+    const value = typeof raw === "string" && /^[1-5][0-9]{2}$/.test(raw) ? Number(raw) : raw;
+    if (Number.isInteger(value) && value >= 100 && value <= 599) attributes[key] = value;
+  }
+  const route = source["http.route"];
+  if (typeof route === "string" && route.length <= 192 && route.startsWith("/") && route.split("/").every(segment => !segment || routeSegment.test(segment)) &&
+      !/(?:^|\/)[a-fA-F0-9]{16,}(?:\/|$)/.test(route)) attributes["http.route"] = route;
+  const { SpanKind } = require("@opentelemetry/api");
+  const target = source["url.path"] ?? source["http.target"];
+  if (kind === SpanKind.SERVER && target === "/" && !attributes["http.route"]) attributes["traceforge.http.path_template"] = "/";
+  if (kind === SpanKind.CLIENT) {
+    const raw = source["url.full"] ?? source["http.url"] ?? source.url;
+    let url;
+    try {
+      if (typeof raw === "string" && raw.length <= 8192) url = new URL(raw);
+    } catch {
+      // An instrumentor may only provide a server address.
+    }
+    const host = url?.hostname || source["server.address"] || source["net.peer.name"];
+    if (typeof host === "string" && host.length <= 253 && hostShape.test(host.toLowerCase())) {
+      attributes["server.address"] = host.toLowerCase();
+    }
+    const peer = source["peer.service"];
+    if (typeof peer === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(peer)) attributes["peer.service"] = peer;
+    const path = url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.pathname : target;
+    if (attributes["server.address"] === "api.github.com" && typeof path === "string" && path.length <= 8192) {
+      const template = githubPath(path.split(/[?#]/, 1)[0]);
+      if (template) attributes["traceforge.http.path_template"] = template;
+    }
+  }
+  const system = source["db.system.name"] ?? source["db.system"];
+  if (system === "postgres" || databaseSystems.has(system)) {
+    attributes["db.system.name"] = system === "postgres" ? "postgresql" : system;
+    const statement = source["db.query.text"] ?? source["db.statement"];
+    const verb = source["db.operation.name"] ?? source["db.operation"] ??
+      (typeof statement === "string" ? statement.slice(0, 40).trimStart().split(/\s/, 1)[0] : "");
+    if (typeof verb === "string" && databaseVerbs.has(verb.toUpperCase())) attributes["db.operation.name"] = verb.toUpperCase();
+  }
+  if (source["traceforge.http.preflight"] === true) attributes["traceforge.http.preflight"] = true;
   return attributes;
 }
 
@@ -477,8 +556,17 @@ function spanProcessor(value, nextRuntime, runWithoutTracing, counts) {
           // transport span, including the outgoing traceparent.
           const frameworkFetch = nextRuntime && span.instrumentationScope.name === "next.js" &&
             (nextSpan === "AppRender.fetch" || nextSpan === "internalFetch");
-          const attributes = safeHttpAttributes(span.attributes);
+          const attributes = span[safeMetadata] ? { ...span.attributes } : safeSpanAttributes(span.attributes, span.kind);
+          delete attributes["next.span_type"];
           const method = attributes["http.request.method"] ?? attributes["http.method"];
+          const route = attributes["http.route"];
+          const safeName = operationName(span.name);
+          const explicit = span.attributes["traceforge.operation.source"] === "explicit" &&
+            safeName !== "Application operation";
+          if (explicit) attributes["traceforge.operation.source"] = "explicit";
+          if (method && [method, `HTTP ${method}`, route && `${method} ${route}`].includes(span.name)) {
+            attributes["traceforge.span.original_name"] = span.name;
+          }
           return {
             resource: span.resource,
             instrumentationScope: span.instrumentationScope,
@@ -489,11 +577,14 @@ function spanProcessor(value, nextRuntime, runWithoutTracing, counts) {
             droppedAttributesCount: span.droppedAttributesCount,
             droppedEventsCount: span.droppedEventsCount,
             droppedLinksCount: span.droppedLinksCount,
-            name: frameworkFetch ? "Next.js fetch" : typeof method === "string" && /^[A-Z]{1,16}$/.test(method) ? `HTTP ${method}` : span.instrumentationScope.name === "@opentelemetry/instrumentation-pg"
-              ? "PostgreSQL operation" : operationName(span.name),
+            name: explicit ? safeName : frameworkFetch ? "Next.js fetch" : method ? `HTTP ${method}` :
+              span.instrumentationScope.name === "@opentelemetry/instrumentation-pg" ? "PostgreSQL operation" : safeName,
             attributes,
             events: [],
-            links: [],
+            links: (span.links ?? []).slice(0, 128).filter(({context}) =>
+              /^[a-f0-9]{32}$/.test(context.traceId) && !/^0+$/.test(context.traceId) &&
+              /^[a-f0-9]{16}$/.test(context.spanId) && !/^0+$/.test(context.spanId)
+            ).map(({context}) => ({ context: { traceId: context.traceId, spanId: context.spanId, traceFlags: context.traceFlags } })),
             status: { code: span.status.code },
             spanContext: () => span.spanContext(),
           };
@@ -566,7 +657,14 @@ function startTracing(dsn, nextRuntime, directory) {
     spanProcessors: [spanProcessor(dsn, nextRuntime, callback =>
       context.with(suppressTracing(context.active()), callback))],
     instrumentations: [
-      new HttpInstrumentation({ disableIncomingRequestInstrumentation: nextRuntime }),
+      new HttpInstrumentation({
+        disableIncomingRequestInstrumentation: nextRuntime,
+        requestHook(span, request) {
+          if (request.method === "OPTIONS" && request.headers?.origin && request.headers["access-control-request-method"]) {
+            span.setAttribute("traceforge.http.preflight", true);
+          }
+        },
+      }),
       new UndiciInstrumentation(),
       ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-express").ExpressInstrumentation)(), "Express"),
       ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-pg").PgInstrumentation)(), "PostgreSQL"),

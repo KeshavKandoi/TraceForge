@@ -24,6 +24,14 @@ processors:
       - {key: db.query.text, action: delete}
       - {key: gen_ai.input.messages, action: delete}
       - {key: gen_ai.output.messages, action: delete}
+  transform/http_privacy:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["traceforge.http.preflight"], true) where kind == SPAN_KIND_SERVER and (attributes["http.request.method"] == "OPTIONS" or attributes["http.method"] == "OPTIONS") and attributes["http.request.header.origin"] != nil and attributes["http.request.header.access_control_request_method"] != nil
+          - delete_matching_keys(attributes, "^http[.](request|response)[.]header[.]")
+          - delete_matching_keys(attributes, "^(url[.](full|original|path|query)|http[.](url|target|request[.]target))$")
   batch:
     timeout: 1s
     send_batch_size: 2048
@@ -53,5 +61,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp, zipkin]
-      processors: [memory_limiter, attributes/redact, batch]
+      processors: [memory_limiter, transform/http_privacy, attributes/redact, batch]
       exporters: [clickhouse]

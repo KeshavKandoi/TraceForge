@@ -72,6 +72,48 @@ a fresh trace ID from that application.
 | Partial OTLP rejection or storage unavailable | Check the receiver receipt or ingestion health. For Standard, check collector and ClickHouse health separately. |
 | Accepted but query fails | Check the service name and workspace, then retry after collector processing. A Lite receipt with zero retained spans can reflect sampling. |
 
+## Operation naming and scheduled jobs
+
+Trace Explorer derives display labels from retained telemetry. Incoming HTTP
+uses the request method and framework route template where available. Outgoing
+HTTP uses the recorded destination and any safe path template. The GitHub REST
+rules require the exact `api.github.com` host, HTTP method and a recognized
+endpoint shape. For example, a POST to the Git commit endpoint is shown as
+**GitHub · Create Git commit**. A database span uses its recorded database
+system and an allowlisted verb, such as **SELECT · sqlite**. [GitHub Git reference endpoints](https://docs.github.com/en/rest/git/refs)
+
+The inspector keeps the safe recorded span name and technical attributes. Use
+a static dotted business name with the span attribute
+`traceforge.operation.source=explicit` to identify an application-defined
+operation. Other recorded names remain searchable. Operation text search
+matches derived and recorded names, route templates and destinations. The
+Route and Destination filters target exact values on a span in the trace.
+**Hide CORS preflight** applies only when both the request method and
+preflight evidence are present. An application’s ordinary OPTIONS route
+stays visible.
+
+APScheduler 3.x job execution is captured when running the Python launcher
+with the scheduler installed. The job starts a distinct trace. Instrumented
+HTTP and database operations join it through the active context. Trace
+Explorer displays actual parent/child relationships and explicit OpenTelemetry
+span links. A delayed job can be linked to schedule creation when the
+application retains and records that context. TraceForge does not join
+traces using schedule IDs, times or similar names.
+
+SDK exporters retain route templates and destination names, against an
+allowlist for external raw-path shapes. They discard raw request targets,
+query values, headers, SQL statements, database parameters, job IDs and job
+arguments. Lite ingestion and the bundled Standard collector drop raw HTTP
+targets and headers from incoming telemetry. Existing exporter users should
+continue to ensure their custom span names and arbitrary attributes contain
+only safe telemetry.
+
+Existing traces can display richer labels when they already contain suitable
+structured attributes. Any route, destination or job context dropped at
+export cannot be recovered. Use updated SDK and TraceForge application builds
+for new captures. Keep the existing OpenTelemetry provider when it already
+owns tracing.
+
 ## Audit findings and verification matrix
 
 The old Python wheel resolved the OpenTelemetry API to 1.34.1 through SDK

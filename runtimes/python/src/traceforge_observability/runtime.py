@@ -6,6 +6,7 @@ import re
 import signal
 import sys
 import time
+from functools import wraps
 from threading import current_thread, main_thread
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
@@ -18,6 +19,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+
+from .metadata import safe_attributes, static_name
 
 INSTRUMENTATION = (
     ("fastapi", "fastapi", "FastAPIInstrumentor"),
@@ -55,22 +58,31 @@ class Sanitize(SpanProcessor):
         self.resource = resource
 
     def on_end(self, span):
-        attributes = {}
-        for key in ("http.method", "http.request.method", "http.status_code", "http.response.status_code"):
-            value = (span.attributes or {}).get(key)
-            if type(value) is int and 100 <= value <= 599:
-                attributes[key] = value
-            elif isinstance(value, str) and re.fullmatch(r"[A-Z]{1,16}", value):
-                attributes[key] = value
-        method = attributes.get("http.request.method", attributes.get("http.method"))
         scope_name = span.instrumentation_scope.name if span.instrumentation_scope else ""
         product = scope_name.rsplit(".", 1)[-1]
-        approved = {module for _, module, _ in INSTRUMENTATION}
+        approved = {module for _, module, _ in INSTRUMENTATION} | {"apscheduler"}
         product = product if product in approved else "application"
+        attributes = safe_attributes(span.attributes or {}, span.kind.name, product)
+        method = attributes.get("http.request.method", attributes.get("http.method"))
+        route = attributes.get("http.route")
+        explicit = (span.attributes or {}).get("traceforge.operation.source") == "explicit"
+        if explicit and static_name(span.name):
+            name = span.name
+            attributes["traceforge.operation.source"] = "explicit"
+        elif method and span.name in (method, f"HTTP {method}", f"{method} {route}" if route else method):
+            name = f"HTTP {method}"
+            attributes["traceforge.span.original_name"] = span.name
+        elif product == "apscheduler":
+            name = "APScheduler job"
+        elif product == "application" and not method and not attributes.get("db.system.name") and static_name(span.name):
+            name = span.name
+        else:
+            name = "HTTP " + method if method else product + " operation"
         safe = ReadableSpan(
-            "HTTP " + method if isinstance(method, str) else product + " operation",
+            name,
             context=safe_context(span.context), parent=safe_context(span.parent),
-            resource=self.resource, attributes=attributes, events=(), links=(),
+            resource=self.resource, attributes=attributes, events=(),
+            links=tuple(trace.Link(safe_context(link.context)) for link in span.links[:128] if link.context.is_valid),
             kind=span.kind, status=trace.Status(span.status.status_code),
             start_time=span.start_time, end_time=span.end_time,
             instrumentation_scope=InstrumentationScope(f"traceforge.{product}"),
@@ -195,6 +207,29 @@ def instrument(dependency, module, name, provider):
         print(f"[TraceForge] {module} instrumentation unavailable", file=sys.stderr)
 
 
+def instrument_preflight():
+    if importlib.util.find_spec("starlette") is None:
+        return
+    from starlette.middleware.cors import CORSMiddleware
+
+    original = CORSMiddleware.__call__
+    if getattr(original, "_traceforge_preflight", False):
+        return
+
+    @wraps(original)
+    async def handle(self, scope, receive, send):
+        if scope.get("method") == "OPTIONS":
+            names = {key.lower() for key, _ in scope.get("headers", ())}
+            if {b"origin", b"access-control-request-method"} <= names:
+                span = trace.get_current_span()
+                if getattr(span, "kind", None) is trace.SpanKind.SERVER:
+                    span.set_attribute("traceforge.http.preflight", True)
+        return await original(self, scope, receive, send)
+
+    handle._traceforge_preflight = True
+    CORSMiddleware.__call__ = handle
+
+
 def start():
     value = os.getenv("TRACEFORGE_DSN")
     if not value:
@@ -222,6 +257,14 @@ def start():
         return
     for dependency, module, name in INSTRUMENTATION:
         instrument(dependency, module, name, provider)
+    try:
+        instrument_preflight()
+        if importlib.util.find_spec("apscheduler") is not None:
+            from .scheduler import instrument as instrument_scheduler
+
+            instrument_scheduler()
+    except Exception:
+        print("[TraceForge] Optional job or preflight instrumentation unavailable", file=sys.stderr)
 
     def flush_on_term(signum, frame):
         signal.signal(signum, signal.SIG_DFL)
