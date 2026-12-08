@@ -23,7 +23,7 @@ A slow or failed request can cross several services, queues, and databases. Trac
 
 ## Core features
 
-- Search retained traces by operation, service, duration, failure status, or trace ID.
+- Search retained traces by operation, route, destination, service, duration, failure status, or trace ID. Hide confirmed CORS preflight requests.
 - Inspect nested spans and span attributes in a timeline.
 - View workspace activity and service dependencies derived from retained data.
 - Estimate the effect of sampling policies before configuring your SDK or Collector.
@@ -96,6 +96,8 @@ Choose **OpenTelemetry** in Integrations and copy its OTLP settings. Use an init
 Use the SDK's diagnostic to submit a uniquely identified trace, then verify its
 ID and service in **Workspace → Integrations**. See the
 [compatibility matrix, troubleshooting and release instructions](docs/sdk-integration.md).
+
+See [operation naming and scheduled jobs](docs/sdk-integration.md#operation-naming-and-scheduled-jobs).
 
 ## Waterfall and execution timing
 

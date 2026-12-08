@@ -104,7 +104,7 @@ jobs:
           python -m build --wheel runtimes/python --outdir "$RUNNER_TEMP/traceforge-dist"
           python -m venv "$RUNNER_TEMP/traceforge-python"
           wheel=("$RUNNER_TEMP"/traceforge-dist/*.whl)
-          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip install "${wheel[0]}[fastapi,flask,django,httpx,requests,sqlalchemy,redis,psycopg,psycopg2]" 'fastapi==0.142.2' 'opentelemetry-sdk==1.45.1' 'opentelemetry-exporter-otlp-proto-http==1.45.1' flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1' redis 'psycopg[binary]' psycopg2-binary uvicorn gunicorn
+          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip install "${wheel[0]}[fastapi,flask,django,httpx,requests,sqlalchemy,redis,psycopg,psycopg2]" 'fastapi==0.142.2' 'opentelemetry-sdk==1.45.1' 'opentelemetry-exporter-otlp-proto-http==1.45.1' flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1' redis 'psycopg[binary]' psycopg2-binary uvicorn gunicorn 'apscheduler>=3.10,<4'
           "$RUNNER_TEMP/traceforge-python/bin/python" -m pip check
           echo "TRACEFORGE_TEST_NODE_PROJECT=$RUNNER_TEMP/traceforge-node" >> "$GITHUB_ENV"
           echo "TRACEFORGE_TEST_PYTHON_BIN=$RUNNER_TEMP/traceforge-python/bin" >> "$GITHUB_ENV"
