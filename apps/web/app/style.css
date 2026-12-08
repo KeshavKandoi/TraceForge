@@ -148,6 +148,14 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .integration-command pre { flex: 1 1 240px; }
 .integration-guide .integration-feedback[role="status"] { margin: 0; }
 .integration-guide details { margin: 0; }
+.integration-guide details[open] > summary { margin-block-end: var(--field-gap); }
+.integration-guide details > p { max-inline-size: 85ch; }
+.integration-guide details > p:last-child { margin-block-end: 0; }
+.integration-detail-fields { display: grid; gap: var(--group-gap); max-inline-size: 85ch; }
+.integration-detail-fields p { margin: 0; }
+.integration-checkbox { display: flex; align-items: center; gap: var(--field-gap); }
+.integration-checkbox input { margin: 0; flex: none; }
+.integration-trace-lookup .field-stack { inline-size: min(100%, 25rem); }
 
 /* Workspace surfaces and layout */
 .shell {
