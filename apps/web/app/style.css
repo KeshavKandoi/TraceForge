@@ -474,3 +474,12 @@ select:not([multiple]):not([size]):enabled:hover { border-color: var(--accent); 
 .dependencies .field-stack { max-inline-size: min(100%, 30rem); }
 .dependencies td { max-width: 24rem; white-space: normal; overflow-wrap: anywhere; }
 .dependency-viewport button.remote-node { border-style: dashed; background: var(--code-surface); }
+.integration-step h4 { margin: 20px 0 8px; }
+.integration-step .field-stack { width: fit-content; }
+.integration-step > .field-stack { width: 100%; }
+.integration-step pre { min-width: 0; max-width: 100%; }
+.runtime-matrix { margin: 0; }
+.runtime-matrix > div { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 3fr); gap: 8px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.runtime-matrix dt { font-weight: 600; }
+.runtime-matrix dd { margin: 0; color: var(--muted); line-height: 1.5; }
+@media (max-width: 600px) { .runtime-matrix > div { grid-template-columns: minmax(0, 1fr); } }
