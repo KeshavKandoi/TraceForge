@@ -47,12 +47,11 @@ GITHUB_OPERATIONS = {
     ("POST", "/repos/{owner}/{repo}/git/commits"): "Create Git commit",
     ("POST", "/repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches"): "Dispatch workflow",
 }
-GITHUB_LABEL = ", ".join(
-    f"tf_method = '{method}' AND tf_route = '{route}', 'GitHub · {label}'"
-    for (method, route), label in GITHUB_OPERATIONS.items()
-)
+_GITHUB_KEYS = ", ".join(f"'{method} {route}'" for method, route in GITHUB_OPERATIONS)
+_GITHUB_LABELS = ", ".join(f"'GitHub · {label}'" for label in GITHUB_OPERATIONS.values())
+GITHUB_LABEL = f"transform(concat(tf_method, ' ', tf_route), [{_GITHUB_KEYS}], [{_GITHUB_LABELS}], '')"
 
-OPERATION_CONTEXT = f"""
+OPERATION_FIELDS = f"""
     if(match({METHOD}, '^[A-Z]{{1,16}}$'), {METHOD},
        if(match(toString(SpanName), '^(HTTP )?(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$'),
           replaceOne(toString(SpanName), 'HTTP ', ''), '')) AS tf_method,
@@ -82,7 +81,10 @@ OPERATION_CONTEXT = f"""
        (tf_preflight OR {ATTR}['traceforge.http.preflight'] NOT IN ('false', '0')) AS tf_hidden_options,
     if(length({ATTR}['traceforge.http.handler']) <= 64
        AND match({ATTR}['traceforge.http.handler'], '^[A-Za-z][A-Za-z0-9_]*$'),
-       {ATTR}['traceforge.http.handler'], '') AS tf_handler,
+       {ATTR}['traceforge.http.handler'], '') AS tf_handler
+"""
+
+OPERATION_LABELS = f"""
     not empty({ATTR}['http.route']) OR match(tf_route,
        '^/(api/)?(v[1-9][0-9]?/)?((auth/)?(login|log-in|signin|sign-in|logout|log-out|signout|sign-out)|dashboards?|calendars?/events|schedules|scheduled-commits|health|ready|live)/?$')
        AS tf_intent_evidence,
@@ -111,7 +113,7 @@ OPERATION_CONTEXT = f"""
        {ATTR}['traceforge.span.original_name'], toString(SpanName)) AS tf_recorded_name,
     multiIf(tf_has_business OR {ATTR}['traceforge.operation.source'] = 'explicit', 'explicit',
        not empty(tf_category), 'automatic', 'recorded') AS tf_source,
-    multiIf(tf_destination = 'api.github.com', multiIf({GITHUB_LABEL}, ''),
+    multiIf(tf_destination = 'api.github.com', {GITHUB_LABEL},
        endsWith(tf_destination, '.supabase.co') AND tf_method = 'POST' AND tf_route = '/auth/v1/token', 'Supabase · Request authentication token',
        endsWith(tf_destination, '.supabase.co') AND tf_method = 'GET' AND tf_route = '/rest/v1/{{table}}', 'Supabase · Retrieve records',
        tf_destination IN ('www.googleapis.com', 'googleapis.com', 'calendar.googleapis.com') AND
@@ -165,6 +167,8 @@ OPERATION_CONTEXT = f"""
        toString(SpanName)) AS tf_operation
 
 """
+
+OPERATION_CONTEXT = f"{OPERATION_FIELDS}, {OPERATION_LABELS}"
 
 
 def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, *,
