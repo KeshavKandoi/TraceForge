@@ -260,7 +260,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Apply filters" }).click();
   const row = page.getByRole("row").filter({ hasText: outgoingSpan.operation });
   await row.getByText("HTTP 201").waitFor();
-  await row.getByRole("button", { name: outgoingSpan.operation }).click();
+  await row.getByText("1 service", { exact: true }).click();
+  await row.locator("details[open]").waitFor();
+  assert.equal(new URL(page.url()).searchParams.has("trace"), false);
+  await row.getByText("HTTP 201").click();
+  await page.waitForURL(url => url.searchParams.get("trace") === outgoingTraceId);
   await page.locator(".timing-operation").getByRole("button", { name: new RegExp(outgoingSpan.operation) }).click();
   const inspector = page.getByRole("complementary", { name: "Span inspector" });
   await inspector.getByRole("button", { name: "Overview", exact: true }).click();

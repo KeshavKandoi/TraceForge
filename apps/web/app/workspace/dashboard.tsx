@@ -468,7 +468,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 <th aria-sort={traceSort.column === "start" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Start</th>
                 <th aria-sort={traceSort.column === "duration" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Duration</th>
                 <th>Spans</th><th>Status</th></tr></thead>
-                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button>
+                <tbody>{sortedRows.map(row => <tr key={row.trace_id} onClick={event => {
+                  if ((event.target as Element).closest("button, details")) return;
+                  openTrace(row.trace_id);
+                }}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button>
                   {row.operation_category && <small className="operation-service">{row.operation_category}</small>}
                   {(row.http_method || row.route || row.destination) && <small className="operation-service">
                     {[row.http_method, row.route, row.destination].filter(Boolean).join(" · ")}

@@ -306,6 +306,8 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .shell .accent { background: var(--accent); box-shadow: none; }
 .shell .table tbody tr:hover { background: var(--code-surface); }
 .shell .table th, .shell .table td { padding: 11px 12px; }
+.trace-results tbody tr { cursor: pointer; }
+.trace-results tbody tr:focus-within { background: var(--code-surface); }
 .trace-results td:first-child button { font-weight: 620; max-width: 42ch; overflow-wrap: anywhere; }
 .trace-services summary, .timing-summary summary, .timing-inspector summary { cursor: pointer; color: var(--accent); }
 .trace-services ul { overflow-wrap: anywhere; margin: 8px 0 0; padding-left: 16px; }
