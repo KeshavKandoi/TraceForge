@@ -250,6 +250,7 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
               Architecture <ChevronDown size={14} />
             </a>
             <a href="#integrations">Integrations</a>
+            <Link className="marketing-demo-link" href="/demo">Live Demo</Link>
           </div>
 
           <div className="marketing-account-links">
@@ -291,7 +292,10 @@ export default function Landing({ accountMode, signedIn }: { accountMode: boolea
                 One OTLP endpoint for services, queues, and databases. Inspect nested spans, trace
                 cross-service dependencies, and identify where requests slow down.
               </p>
-              <Link className="marketing-button primary-cta hero-cta" href="/demo">Explore Live Demo</Link>
+              <div className="hero-demo">
+                <Link className="marketing-button primary-cta hero-cta" href="/demo">Explore Live Demo</Link>
+                <small>No account required</small>
+              </div>
             </div>
           </div>
         </section>

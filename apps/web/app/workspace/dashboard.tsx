@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowRight, ChevronRight, CircleHelp, GitBranch, Layers3, PanelLeft, RefreshCw, Network, Search, Settings, SlidersHorizontal, Workflow } from "lucide-react";
+import { Activity, ArrowRight, ChevronRight, CircleHelp, Filter, GitBranch, Layers3, PanelLeft, RefreshCw, Network, Search, Settings, SlidersHorizontal, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { notifySessionChange, sessionChangeKey } from "../session-events";
@@ -48,17 +48,18 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   ingestionEndpoint: string; localPreview: boolean; multiUser: boolean; initialPage?: string;
 }) {
   const { request, demo } = useTelemetry();
-  const [showDemoIntro, setShowDemoIntro] = useState(true);
   const workspacePath = demo ? "/demo" : "/workspace";
   const accountOverview = multiUser || demo;
   const pages = accountOverview ? [...workspacePages, { name: "Intelligence", icon: Activity }] : workspacePages;
   const visiblePages = demo ? pages.filter(item => item.name !== "Integrations") : pages;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [durationFilter, setDurationFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [destinationFilter, setDestinationFilter] = useState("");
   const [hidePreflight, setHidePreflight] = useState(false);
+  const [draftHidePreflight, setDraftHidePreflight] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
   const [traceSort, setTraceSort] = useState<{ column: "start" | "duration"; ascending: boolean }>({ column: "start", ascending: false });
   const [token, setToken] = useState("");
@@ -199,6 +200,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         setRouteFilter(list.routeFilter ?? "");
         setDestinationFilter(list.destinationFilter ?? "");
         setHidePreflight(list.hidePreflight ?? false);
+        setDraftHidePreflight(list.hidePreflight ?? false);
         setAppliedFilters({ ...emptyFilters, ...list.appliedFilters });
         setTraceSort(list.traceSort);
         setCursorHistory(list.cursorHistory);
@@ -367,8 +369,39 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     event.preventDefault();
     setPalette(false);
     if (/^[0-9a-f]{32}$/.test(search.trim())) openTrace(search.trim());
-    else { navigate("Trace Explorer"); setQuery(search.trim()); setAppliedFilters({service: serviceFilter.trim(), duration: durationFilter, route: routeFilter.trim(), destination: destinationFilter.trim()}); setCursorHistory([""]); }
+    else { navigate("Trace Explorer"); setQuery(search.trim()); setCursorHistory([""]); }
   }
+
+  function applyFilters(event: FormEvent) {
+    event.preventDefault();
+    setAppliedFilters({ service: serviceFilter.trim(), duration: durationFilter, route: routeFilter.trim(), destination: destinationFilter.trim() });
+    setHidePreflight(draftHidePreflight);
+    setCursorHistory([""]);
+  }
+
+  function resetFilters() {
+    setSearch(""); setQuery(""); setServiceFilter(""); setDurationFilter(""); setRouteFilter("");
+    setDestinationFilter(""); setHidePreflight(false); setDraftHidePreflight(false);
+    setAppliedFilters(emptyFilters); setFailures(false); setCursorHistory([""]);
+  }
+
+  function clearFilter(key: keyof typeof emptyFilters, clearDraft: (value: string) => void) {
+    setAppliedFilters(previous => ({ ...previous, [key]: "" }));
+    clearDraft("");
+    setCursorHistory([""]);
+  }
+
+  const activeFilters = [
+    { label: query && `Search: ${query}`, clear: () => { setSearch(""); setQuery(""); setCursorHistory([""]); } },
+    { label: appliedFilters.service && `Service: ${appliedFilters.service}`, clear: () => clearFilter("service", setServiceFilter) },
+    { label: appliedFilters.route && `Route: ${appliedFilters.route}`, clear: () => clearFilter("route", setRouteFilter) },
+    { label: appliedFilters.destination && `Destination: ${appliedFilters.destination}`, clear: () => clearFilter("destination", setDestinationFilter) },
+    { label: appliedFilters.duration && `At least ${appliedFilters.duration} ms`, clear: () => clearFilter("duration", setDurationFilter) },
+    { label: hidePreflight && "Preflight and unclassified OPTIONS hidden", clear: () => {
+      setHidePreflight(false); setDraftHidePreflight(false); setCursorHistory([""]);
+    } },
+    { label: failures && "Errors only", clear: () => { setFailures(false); setCursorHistory([""]); } },
+  ].filter(item => item.label);
 
   const sortedRows = traceSort.column === "start" ? (traceSort.ascending ? [...rows].reverse() : rows) :
     [...rows].sort((a, b) => (a.duration_ms - b.duration_ms) * (traceSort.ascending ? 1 : -1));
@@ -396,20 +429,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       </header>
       <section className="content">
         {demo && <div className="demo-banner">
-          <strong>Demo workspace</strong>
-          <span>Synthetic telemetry · Read-only · Model results computed offline</span>
-          {!showDemoIntro && <button type="button" onClick={() => setShowDemoIntro(true)}>Show walkthrough</button>}
+          <div><strong>Demo workspace</strong>
+            <p>Explore synthetic traces, service dependencies and prerecorded AI investigations. No setup required.</p></div>
+          <small>Read-only · Model results computed offline</small>
         </div>}
-        {demo && showDemoIntro && <section className="panel demo-intro" aria-labelledby="demo-intro-title">
-          <div className="controls"><h2 id="demo-intro-title">Explore in two minutes</h2>
-            <button type="button" onClick={() => setShowDemoIntro(false)}>Dismiss walkthrough</button></div>
-          <ul>
-            <li><button onClick={() => navigate("Trace Explorer")}>Trace Explorer</button><span>Inspect successful, slow and failed requests in the waterfall.</span></li>
-            <li><button onClick={() => navigate("Service Map")}>Service Map</button><span>Follow calls between services and their dependencies.</span></li>
-            <li><button onClick={() => navigate("Intelligence")}>Intelligence</button><span>Review Isolation Forest findings, DBSCAN incidents and candidate causes.</span></li>
-            <li><button onClick={() => navigate("Sampling Studio")}>Sampling Studio</button><span>Compare estimated retention across sampling policies.</span></li>
-          </ul>
-        </section>}
         <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (demo ? "Trace activity from the checkout and notification examples." : multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
           page === "Service Map" ? "Instrumented services and observed remote calls in retained traces." :
@@ -462,34 +485,47 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             })}
           </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph} onTrace={openTrace}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
             onSelect={setSelected} onBack={allTraces} enabled={accountOverview}/> : <>
-            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation, route, destination or trace ID" placeholder="Search operations, routes or traces"
-              value={search} onChange={event => setSearch(event.target.value)}/>
-              <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
-              <input aria-label="Filter by exact route" placeholder="Route template" maxLength={192} value={routeFilter} onChange={event => setRouteFilter(event.target.value)}/>
-              <input aria-label="Filter by exact destination host" placeholder="Destination host" maxLength={253} value={destinationFilter} onChange={event => setDestinationFilter(event.target.value)}/>
-              <input aria-label="Minimum duration in milliseconds" placeholder="Min duration (ms)" type="number" min="0" max="31536000000" step="any" value={durationFilter} onChange={event => setDurationFilter(event.target.value)}/>
-              <button>Apply filters</button>
-              <button type="button" onClick={() => {
-                setSearch(""); setQuery(""); setServiceFilter(""); setDurationFilter("");
-                setRouteFilter(""); setDestinationFilter(""); setHidePreflight(false);
-                setAppliedFilters(emptyFilters); setFailures(false); setCursorHistory([""]);
-              }}>Clear filters</button>
-              <label className="field-stack">Sort this page<select aria-label="Sort this page"
+            <div className="trace-toolbar">
+              <form className="trace-search" onSubmit={submit}>
+                <input aria-label="Search by operation, route, destination or trace ID" placeholder="Search traces"
+                  value={search} onChange={event => setSearch(event.target.value)}/>
+                <button type="submit"><Search size={15} aria-hidden="true"/> Search</button>
+              </form>
+              <button type="button" className="trace-filter-toggle" aria-expanded={filtersOpen} aria-controls="trace-filter-fields"
+                onClick={() => setFiltersOpen(open => !open)}><Filter size={15} aria-hidden="true"/> Filters</button>
+              <label className="checkbox-field trace-errors"><input type="checkbox" checked={failures}
+                onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label>
+              <label className="trace-sort">Sort by<select aria-label="Sort by"
                 value={`${traceSort.column}:${traceSort.ascending}`} onChange={event => {
                   const [column, ascending] = event.target.value.split(":");
-                  setTraceSort({column: column === "duration" ? "duration" : "start", ascending: ascending === "true"});
+                  setTraceSort({ column: column === "duration" ? "duration" : "start", ascending: ascending === "true" });
                 }}>
                 <option value="start:false">Newest first</option><option value="start:true">Oldest first</option>
                 <option value="duration:false">Slowest first</option><option value="duration:true">Fastest first</option>
               </select></label>
-              <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label>
-              <label><input type="checkbox" checked={hidePreflight} onChange={event => { setHidePreflight(event.target.checked); setCursorHistory([""]); }}/> Hide preflight and unclassified OPTIONS</label>
-            </form>
+              <form hidden={!filtersOpen} id="trace-filter-fields" onSubmit={applyFilters} className="trace-filter-fields">
+                  <label className="field-stack">Service name<input aria-label="Filter by exact service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/></label>
+                  <label className="field-stack">Route template<input aria-label="Filter by exact route" maxLength={192} value={routeFilter} onChange={event => setRouteFilter(event.target.value)}/></label>
+                  <label className="field-stack">Destination host<input aria-label="Filter by exact destination host" maxLength={253} value={destinationFilter} onChange={event => setDestinationFilter(event.target.value)}/></label>
+                  <label className="field-stack">Minimum duration (ms)<input aria-label="Minimum duration in milliseconds" type="number" min="0" max="31536000000" step="any" value={durationFilter} onChange={event => setDurationFilter(event.target.value)}/></label>
+                  <label className="checkbox-field trace-filter-wide"><input type="checkbox" checked={draftHidePreflight}
+                    onChange={event => setDraftHidePreflight(event.target.checked)}/> Hide preflight and unclassified OPTIONS</label>
+                  <div className="controls trace-filter-wide">
+                    <button type="submit" className="accent">Apply filters</button>
+                    <button type="button" onClick={resetFilters}>Clear filters</button>
+                  </div>
+              </form>
+              {!!activeFilters.length && <ul className="active-trace-filters" aria-label="Active filters">
+                {activeFilters.map(({label, clear}) => <li key={String(label)}>
+                  <button type="button" onClick={clear} aria-label={`Remove filter: ${label}`}><span>{label}</span><X size={14} aria-hidden="true"/></button>
+                </li>)}
+              </ul>}
+            </div>
             <div className="panel table">
               <table className="trace-results"><thead><tr><th>Operation</th><th>Root service</th><th>Services</th>
                 <th aria-sort={traceSort.column === "start" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Start</th>
-                <th aria-sort={traceSort.column === "duration" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Duration</th>
-                <th>Spans</th><th>Status</th></tr></thead>
+                <th className="trace-number" aria-sort={traceSort.column === "duration" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Duration</th>
+                <th className="trace-number">Spans</th><th>Status</th></tr></thead>
                 <tbody>{sortedRows.map(row => <tr key={row.trace_id} onClick={event => {
                   if ((event.target as Element).closest("button, details")) return;
                   openTrace(row.trace_id);
@@ -499,8 +535,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                     {[row.http_method, row.route, row.destination].filter(Boolean).join(" · ")}
                   </small>}
                   {row.operation_source === "explicit" && <small className="operation-service">Application operation</small>}</td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
-                  <td><TraceTime nanos={row.start_ns}/></td><td>{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
-                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed || row.operation_outcome === "failed" ? "is-failed" : ""}`}>{operationOutcome(row.operation_outcome, row.failed)}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
+                  <td><TraceTime nanos={row.start_ns}/></td><td className="trace-number">{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
+                  <td className="trace-number">{row.span_count}</td><td><span className={`trace-status ${row.failed || row.operation_outcome === "failed" ? "is-failed" : ""}`}>{operationOutcome(row.operation_outcome, row.failed, row.http_status)}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
                 ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
                 : <p>No retained traces match these filters.</p>)}

@@ -253,8 +253,10 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   stallTraces = false;
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("No retained traces match these filters.").waitFor();
-  await page.getByRole("checkbox", { name: "Hide preflight and unclassified OPTIONS" }).check();
   await page.getByLabel("Search by operation, route, destination or trace ID").fill("git commit");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Hide preflight and unclassified OPTIONS" }).check();
   await page.getByLabel("Filter by exact route").fill(outgoingSpan.route);
   await page.getByLabel("Filter by exact destination host").fill(outgoingSpan.destination);
   await page.getByRole("button", { name: "Apply filters" }).click();
@@ -276,7 +278,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Trace Explorer", exact: true }).click();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await page.getByLabel("Search by operation, route, destination or trace ID").fill("sign-in");
-  await page.getByRole("button", { name: "Apply filters" }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   const rejected = page.getByRole("row").filter({ hasText: "Sign-in request" });
   await rejected.getByText("Failed", { exact: true }).waitFor();
   await rejected.getByText("HTTP 401").waitFor();

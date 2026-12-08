@@ -94,7 +94,7 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
     </div>
     {tab === "Overview" && <>
       <Facts items={[
-        ["Outcome", operationOutcome(span.operation_outcome, span.failed)],
+        ["Outcome", operationOutcome(span.operation_outcome, span.failed, span.http_status)],
         ...(span.operation_category === "Background job" ? [
           ["Scheduler", span.attributes?.["traceforge.job.system"] ?? "Unavailable"],
           ["Business outcome", span.business_outcome === "completed" ? "Completion confirmed" :

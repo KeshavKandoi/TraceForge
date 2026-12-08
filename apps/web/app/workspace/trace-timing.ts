@@ -184,7 +184,7 @@ export function compactTimestamp(ns: bigint, utc: boolean) {
 }
 
 
-export function operationOutcome(outcome: string | null | undefined, failed: boolean) {
+export function operationOutcome(outcome: string | null | undefined, failed: boolean, httpStatus?: number | null) {
   switch (outcome) {
     case "failed": return "Failed";
     case "accepted": return "Accepted";
@@ -195,6 +195,10 @@ export function operationOutcome(outcome: string | null | undefined, failed: boo
     case "completed": return "Completed";
     case "execution_completed": return "Execution completed";
     case "cancelled": return "Cancelled";
-    default: return failed ? "Trace contains errors" : "Outcome unconfirmed";
+    default:
+      if (failed) return "Trace contains errors";
+      if (httpStatus === 202) return "Accepted";
+      if (httpStatus != null && httpStatus >= 200 && httpStatus < 300) return "HTTP succeeded";
+      return "Outcome unconfirmed";
   }
 }
