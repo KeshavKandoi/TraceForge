@@ -74,7 +74,7 @@ async function waitForView(page, label) {
   const checks = {
     sampling: () => page.getByRole("heading", { name: "Compare sampling strategies" }),
     "service-map": () => page.getByRole("cell", { name: "External HTTP API" }),
-    integrations: () => page.getByRole("button", { name: "Show URL" }),
+    integrations: () => page.getByRole("button", { name: "Show credentials" }),
     settings: () => page.getByRole("heading", { name: "Security", exact: true }),
     traces: () => page.getByLabel("Search by operation, route, destination or trace ID"),
     overview: () => page.getByText("Retained traces", { exact: true }).first(),
@@ -116,8 +116,8 @@ async function auditBrowserZoom(origin, pages, report) {
         if (label === "detail") await page.getByRole("button", { name: "Waterfall", exact: true }).waitFor();
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         report.push({ label, zoom, overflow });
-        if (label === "intelligence") {
-          await page.screenshot({ path: path.join(screenshots, `intelligence-zoom-${zoom * 100}.png`) });
+        if (label === "intelligence" || label === "integrations") {
+          await page.screenshot({ path: path.join(screenshots, `${label}-zoom-${zoom * 100}.png`) });
         }
       }
     }
@@ -154,7 +154,7 @@ async function audit() {
       ["traces", "/workspace?view=traces"], ["detail", `/workspace?trace=${traceId}`],
       ["service-map", "/workspace?view=services"], ["sampling", "/workspace?view=sampling"],
       ["integrations", "/workspace?view=integrations"], ["intelligence", "/workspace?view=intelligence"],
-      ["settings", "/workspace/settings"],
+      ["settings", "/workspace/settings"], ["compatibility", "/runtime-compatibility"],
     ];
     const context = await browser.newContext();
     await context.addInitScript(() => {

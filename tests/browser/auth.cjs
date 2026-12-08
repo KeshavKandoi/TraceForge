@@ -281,9 +281,10 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
   await page.getByLabel("Runtime").selectOption("next");
-  await page.getByRole("button", { name: "Show URL" }).click();
+  await page.getByRole("button", { name: "Show credentials" }).click();
   await page.getByText(/NODE_OPTIONS="--require=@traceforge-cloud\/node"/).waitFor();
-  await page.getByText("Preserve existing Node.js options").click();
+  assert.equal(await page.getByText(/TRACEFORGE_LOG_EXPORTS=1/).count(), 0);
+  await page.getByText("Advanced settings", { exact: true }).click();
   await page.getByLabel("Existing NODE_OPTIONS (optional)").fill("--max-old-space-size=4096");
   await page.getByText(/NODE_OPTIONS="--max-old-space-size=4096 --require=@traceforge-cloud\/node"/).waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
@@ -296,18 +297,26 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByText("uv run traceforge-run python -m flask --app YOUR_MODULE run", { exact: true }).waitFor();
   await page.getByLabel("Existing startup command (optional)").fill('uv run gunicorn app:app --workers 4');
   await page.getByText("uv run traceforge-run gunicorn app:app --workers 4", { exact: true }).waitFor();
-  await page.getByLabel("Deployment").selectOption("render-docker");
-  await page.getByRole("button", { name: "Copy Dockerfile example" }).waitFor();
+  await page.getByLabel("Deployment").selectOption("docker");
   await page.getByLabel("Existing startup command (optional)").fill('ENTRYPOINT ["uv","run","gunicorn","app:app","--workers","4"]');
+  await page.getByRole("button", { name: "Copy Dockerfile example" }).waitFor();
   await page.getByText('ENTRYPOINT ["uv","run","traceforge-run","gunicorn","app:app","--workers","4"]', { exact: true }).waitFor();
   await page.getByLabel("Deployment").selectOption("compose");
+  await page.getByLabel("Existing startup command (optional)").fill('["python","-m","gunicorn","app:app"]');
   await page.getByText(/docker compose up -d --build YOUR_SERVICE/).waitFor();
-  await page.getByLabel("Deployment").selectOption("render-native");
-  await page.getByText(/prefix the existing Render Start Command/i).waitFor();
+  await page.getByLabel("Deployment").selectOption("managed");
+  await page.getByText(/update its Start Command if needed/i).waitFor();
 
   await page.getByLabel("Runtime").selectOption("otel");
   await page.getByText(/keep your existing start command and configure/i).waitFor();
 
+  await page.getByLabel("Deployment").selectOption("edge");
+  assert.equal(await page.getByLabel("Runtime").inputValue(), "otel");
+  assert.equal(await page.getByLabel("Existing startup command (optional)").count(), 0);
+  await page.getByRole("link", { name: "Configure the Collector bridge" }).waitFor();
+  await page.getByLabel("Deployment").selectOption("browser");
+  assert.equal(await page.getByRole("button", { name: "Copy environment variables" }).count(), 0);
+  assert.equal(await page.locator(".integration-step").count(), 3);
   const secondTab = await context.newPage();
   for (const path of ["/", "/login", "/signup"]) {
     await secondTab.goto(origin + path);
