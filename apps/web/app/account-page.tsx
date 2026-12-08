@@ -8,7 +8,7 @@ export async function accountPage(mode: "login" | "signup", { searchParams }: Ac
   if (process.env.TRACEFORGE_MULTI_USER !== "1") redirect("/workspace");
   const { next, created } = await searchParams;
   const nextPath = typeof next === "string" && /^\/workspace(?:\/settings|\?(?:trace=[a-f0-9]{32}|view=(?:integrations|traces|services|sampling|intelligence)))?$/.test(next)
-    ? next : "/workspace";
+    ? next : "/";
   if (await hasAccountSession()) redirect(nextPath);
   return <AccountForm mode={mode} nextPath={nextPath} accountCreated={mode === "login" && created === "1"} />;
 }

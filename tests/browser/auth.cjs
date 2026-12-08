@@ -99,6 +99,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   }
   await page.goto(origin);
   await page.getByRole("link", { name: "Log in", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Sign up", exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/");
 
   await page.goto(origin + "/signup");
@@ -121,10 +122,17 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await duplicateSubmit();
   await login;
   timings.loginToResponseMs = Math.round(performance.now() - start);
+  await page.waitForURL(origin + "/");
+  const dashboard = page.getByRole("link", { name: "Dashboard", exact: true });
+  const overviewLoaded = page.waitForResponse(response => response.url().includes("/api/overview?") && response.ok());
+  await dashboard.click();
+  await page.waitForURL("**/workspace");
+  await overviewLoaded;
   await page.getByText("Retained traces", { exact: false }).first().waitFor();
   timings.loginToWorkspaceMs = Math.round(performance.now() - start);
   assert.equal(calls["auth/login"], 2);
-  assert.equal(calls["auth/session"], 1);
+  const initialSessionChecks = calls["auth/session"];
+  assert.ok(initialSessionChecks >= 1);
   assert.equal(calls.overview, 1);
   assert.ok((await context.cookies()).some(value => value.name === cookie && value.httpOnly && value.secure));
 
@@ -132,7 +140,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
   await page.getByText("Telemetry temporarily unavailable").waitFor();
   assert.match(page.url(), /workspace/);
-  assert.equal(calls["auth/session"], 1);
+  assert.equal(calls["auth/session"], initialSessionChecks);
   await page.getByText("Retained traces", { exact: false }).first().waitFor();
   overviewStatus = 200;
   start = performance.now();
@@ -145,7 +153,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("button", { name: "Refresh now", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "Connection unavailable" }).waitFor();
   assert.match(page.url(), /workspace/);
-  assert.equal(calls["auth/session"], 1);
+  assert.equal(calls["auth/session"], initialSessionChecks);
   await page.getByText("Retained traces", { exact: false }).first().waitFor();
 
   overviewStatus = 401;
@@ -188,10 +196,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   const secondTab = await context.newPage();
   for (const path of ["/", "/login", "/signup"]) {
     await secondTab.goto(origin + path);
-    await secondTab.waitForURL("**/workspace");
-    await secondTab.getByText("Retained traces", { exact: false }).first().waitFor();
+    await secondTab.waitForURL(origin + "/");
+    await secondTab.getByRole("link", { name: "Dashboard", exact: true }).waitFor();
   }
-  await secondTab.goto(origin + "/workspace/settings");
+  await secondTab.goto(origin + "/login?next=%2Fworkspace%2Fsettings");
+  await secondTab.waitForURL("**/workspace/settings");
   await secondTab.getByRole("button", { name: "Sign out" }).click();
   await secondTab.waitForURL("**/login");
   await page.waitForURL("**/login?next=*");
