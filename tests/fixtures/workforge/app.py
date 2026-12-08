@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from opentelemetry import trace
 from sqlalchemy import create_engine, text
 from starlette.middleware.cors import CORSMiddleware
@@ -70,3 +70,29 @@ async def create_schedule(schedule_id: str, mode: str = "async"):
 @app.options("/schedules/{schedule_id}", status_code=204)
 async def options(schedule_id: str):
     return None
+
+
+@app.post("/auth/login")
+async def login(request: Request):
+    payload = await request.json()
+    return Response(status_code=204 if payload.get("password") == "fixture-private-valid" else 401)
+
+
+@app.post("/auth/logout", status_code=204)
+async def logout():
+    return None
+
+
+@app.get("/dashboard")
+async def dashboard():
+    return {"jobs": len(scheduler.get_jobs())}
+
+
+@app.get("/calendars/{calendar_id}/events")
+async def calendar_events(calendar_id: str):
+    return {"events": []}
+
+
+@app.post("/workflows/{workflow_id}/execute", status_code=202)
+async def execute_workflow(workflow_id: str):
+    return {"accepted": True}
