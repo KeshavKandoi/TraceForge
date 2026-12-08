@@ -23,14 +23,12 @@ jobs:
       - name: Install the wheel with existing application dependencies
         shell: bash
         run: |
-          python -m pip install 'fastapi>=0.115,<1' 'opentelemetry-api==1.45.1' uvicorn flask 'django>=4.2,<6' httpx
-          python -m pip install dist/*.whl
+          wheel=(dist/*.whl)
+          python -m pip install 'fastapi==0.142.2' 'opentelemetry-api==1.45.1' uvicorn flask 'django>=4.2,<6' httpx
+          python -m pip install "${wheel[0]}[fastapi,flask,django,httpx]" 'opentelemetry-api==1.45.1'
           python -m pip check
           traceforge-run python -c 'import fastapi, flask, django, uvicorn'
           traceforge doctor --help
-      - name: Check exact MeMorae conflict combination
-        if: matrix.python == '3.14'
-        run: python -m pip install fastapi==0.142.2 opentelemetry-api==1.45.1 && python -m pip check
 
   node-package-compatibility:
     strategy:
@@ -67,7 +65,7 @@ jobs:
           npm pack ./runtimes/node --pack-destination package-smoke
           cd package-smoke
           npm init --yes
-          npm install --ignore-scripts ./traceforge-cloud-node-*.tgz
+          npm install --ignore-scripts --save-exact ./traceforge-cloud-node-*.tgz @opentelemetry/api@1.9.1
           npm exec --no -- traceforge doctor --help
           export TRACEFORGE_DSN="http://127.0.0.1:8000/v1/traces#fixture.key.fixture.key.fixture.key"
           if [ "$SUPPORTED" = "1" ]; then
@@ -105,17 +103,25 @@ jobs:
           python -m pip install build
           python -m build --wheel runtimes/python --outdir "$RUNNER_TEMP/traceforge-dist"
           python -m venv "$RUNNER_TEMP/traceforge-python"
-          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip install "$RUNNER_TEMP"/traceforge-dist/*.whl fastapi flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1' redis 'psycopg[binary]' psycopg2-binary uvicorn gunicorn
+          wheel=("$RUNNER_TEMP"/traceforge-dist/*.whl)
+          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip install "${wheel[0]}[fastapi,flask,django,httpx,requests,sqlalchemy,redis,psycopg,psycopg2]" 'fastapi==0.142.2' 'opentelemetry-sdk==1.45.1' 'opentelemetry-exporter-otlp-proto-http==1.45.1' flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1' redis 'psycopg[binary]' psycopg2-binary uvicorn gunicorn
           "$RUNNER_TEMP/traceforge-python/bin/python" -m pip check
           echo "TRACEFORGE_TEST_NODE_PROJECT=$RUNNER_TEMP/traceforge-node" >> "$GITHUB_ENV"
           echo "TRACEFORGE_TEST_PYTHON_BIN=$RUNNER_TEMP/traceforge-python/bin" >> "$GITHUB_ENV"
       - run: python -m pytest -q tests
         env:
           TRACEFORGE_TEST_CLICKHOUSE: "1"
+          TRACEFORGE_TEST_OTEL_EXPORTER: "1"
       - run: npm ci && npm run typecheck && npm run build
         working-directory: apps/web
       - run: node --test tests/*.cjs
       - run: TRACEFORGE_TEST_NEXT=1 python -m pytest -q tests/test_next_sdk.py
+      - name: Verify the installed Node package with Next.js 16 and Sentry
+        run: |
+          fixture="$RUNNER_TEMP/traceforge-next16"
+          mkdir -p "$fixture"
+          npm install --ignore-scripts --prefix "$fixture" next@16.4.6 react@19.2.8 react-dom@19.2.8 typescript@5.9.3 @types/node@22.20.5 @types/react@19.2.18 @types/react-dom@19.2.4 @sentry/nextjs@10.78.0
+          TRACEFORGE_TEST_NEXT=1 TRACEFORGE_TEST_NEXT_MODULES="$fixture/node_modules" python -m pytest -q tests/test_next_sdk.py
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       - run: node --test tests/browser/auth.cjs

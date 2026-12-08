@@ -72,7 +72,7 @@ Next.js App Router, package-manager options and integration with existing provid
 
 ### Python
 
-Use Python 3.10 or later, with the application’s virtual environment active.
+Use Python 3.10–3.14, with the application’s virtual environment active.
 
 ```sh
 python -m pip install traceforge-observability
@@ -80,7 +80,9 @@ python -m pip check
 traceforge-run uvicorn main:app
 ```
 
-For Flask, use `traceforge-run flask --app app run`. For Django development, use
+FastAPI 0.142+ uses native tracing. Install the `fastapi` extra for earlier versions.
+For Flask or Django, install the `flask` or `django` extra. Start Flask with
+`traceforge-run python -m flask --app app run` or Django with
 `traceforge-run python manage.py runserver`. For a script, use
 `traceforge-run python app.py`. The launcher loads `.env` from the current directory
 and gives inherited environment variables precedence. See the [Python integration guide](runtimes/python/README.md).

@@ -1,23 +1,32 @@
 # TraceForge Python instrumentation
 
-Use Python 3.10–3.14 in your application's virtual environment. TraceForge
-0.1.1 allows OpenTelemetry SDK 1.44–1.46 and matching instrumentors. OpenTelemetry
-packages enforce their SDK and semantic-convention dependencies via package
-metadata. Keep your application lockfile and run a dependency check after
-installation. The instrumentors stay bundled so existing installations continue
-to discover supported installed libraries automatically.
+Use Python 3.10–3.14 in your application’s virtual environment. TraceForge
+0.1.2 supports OpenTelemetry SDK 1.44–1.46. The base package covers manual
+OpenTelemetry spans and native FastAPI tracing (FastAPI 0.142+).
+Install the extra for the framework or library you want traced:
+
+| Application or client | Package |
+| --- | --- |
+| FastAPI 0.142+ or manual spans | `traceforge-observability` |
+| FastAPI before 0.142 | `traceforge-observability[fastapi]` |
+| Flask or Django | `traceforge-observability[flask]` or `traceforge-observability[django]` |
+| HTTP and data clients | Extras `requests`, `httpx`, `sqlalchemy`, `psycopg`, `psycopg2`, `redis` |
+
+Keep the app’s own framework dependencies in its manifest. Extras install the
+matching OpenTelemetry instrumentors. Libraries with installed instrumentors
+are discovered on startup. Upgrade users of 0.1.0 can select multiple extras,
+for example `traceforge-observability[flask,requests,redis]`.
 
 ```sh
-python -m pip install traceforge-observability
-python -m pip check
+python -m pip install "traceforge-observability[flask]>=0.1.2,<0.2"
+uv add "traceforge-observability[flask]>=0.1.2,<0.2"
+poetry add "traceforge-observability[flask]>=0.1.2,<0.2"
 ```
 
-Use `python3 -m pip` if your interpreter is named `python3`, or `py -m pip`
-with the Windows Python launcher. Create a virtual environment using
-`python -m venv .venv`. Managed projects can use
-`uv add traceforge-observability` or `poetry add traceforge-observability`.
-Include the dependency in your existing `requirements.txt` or `pyproject.toml`
-when building a Docker image or deploying a service.
+Use `python3 -m pip` or the Windows launcher `py -m pip` when appropriate.
+Add the selected package and extras to your existing deployment manifest.
+MeMorae’s FastAPI 0.142.2 requires OpenTelemetry API 1.44 or later. It
+resolves with the existing API 1.45.1 constraint and matching SDK 1.45.1.
 
 Copy the workspace connection URL into `TRACEFORGE_DSN` and set
 `OTEL_SERVICE_NAME` to the service shown in Trace Explorer. Keep the DSN on the
@@ -54,10 +63,12 @@ storage receipt when available. Enter the printed trace ID in
 application request to verify that the launcher and its instrumentors work.
 Run `python -m pip check` for dependency incompatibilities.
 
-The SDK leaves an already active OpenTelemetry provider and Python startup hook in place. Where your
-application initializes its own provider later in startup, launch it normally
-and add an OTLP/HTTP protobuf span exporter through the provider's supported
-setup. Avoid running multiple auto-instrumentation launchers. Framework and
+TraceForge leaves an already active OpenTelemetry provider and Python startup hook
+in place. For an app that initializes OpenTelemetry or an OpenTelemetry-backed
+Sentry provider during startup, use the app’s usual command and add an
+OTLP/HTTP protobuf span exporter through the existing provider or Collector.
+Use the endpoint and authorization shown under **Workspace → Integrations →
+OpenTelemetry**. Framework and
 library coverage depends on the installed versions and upstream instrumentors.
 For Gunicorn, let workers load the app after fork. The launcher initializes
 tracing in those workers. Gunicorn’s `--preload` (`preload_app`) imports the app

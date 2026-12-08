@@ -1,7 +1,7 @@
 # TraceForge SDK integration and release verification
 
-The local release candidates are `traceforge-observability` **0.1.1** and
-`@traceforge-cloud/node` **0.1.4**. Build and validate both packages before
+The local release candidates are `traceforge-observability` **0.1.2** and
+`@traceforge-cloud/node` **0.1.5**. Build and validate both packages before
 releasing them or deploying the Integrations page that references their CLIs.
 
 ## Install and run
@@ -78,9 +78,12 @@ The old Python wheel resolved the OpenTelemetry API to 1.34.1 through SDK
 1.34.1, so the exact FastAPI 0.142.2 and OpenTelemetry API 1.45.1 environment
 failed to resolve. The new wheel permits SDK 1.44–1.46 and the corresponding
 instrumentor families. The reported fixture resolved SDK 1.45.1 and
-instrumentation 0.66b1, and passed the dependency check. The protobuf common
-encoder has an independent patch version and resolved to 1.46.1. The
-instrumentors stay bundled to preserve existing installation coverage.
+instrumentation 0.66b1, and passed the dependency check. Version 0.1.2 makes
+Python instrumentors optional extras. FastAPI 0.142 and later use their native
+instrumentation and skip the contrib middleware to avoid duplicate request
+spans, even when the extra is installed. The Node package keeps its core
+OpenTelemetry release train coordinated and makes Express and PostgreSQL
+instrumentation optional.
 
 The Python launcher used to attempt a second provider and change propagation
 after an existing provider had already registered. The launcher lets the existing
@@ -96,6 +99,27 @@ OpenTelemetry dependencies. Its engine range now starts at 22.15. The SDK does
 not expand that range based on package-manager behavior. The public preload is
 copied from the canonical file via `make sync-node-runtime` and checked byte
 for byte in CI and in the manual release workflow.
+
+### Release candidates 0.1.2 and 0.1.5
+
+Install the SDK through the app’s dependency manifest and resolve it alongside
+the app’s lockfile or constraints. The MeMorae reproduction constrained the
+OpenTelemetry API to 1.45.1 and resolved SDK 1.45.1 from TraceForge’s range.
+
+| Installed artifact | Locally verified against |
+| --- | --- |
+| Python wheel, OpenTelemetry 1.44.0 | FastAPI 0.115.14 with the FastAPI extra and Flask 3.0.3 on Python 3.10. |
+| Python wheel, OpenTelemetry 1.45.1 | FastAPI 0.142.2 with the exact MeMorae API constraint. MeMorae's unchanged local `/health` route was exercised with its database-dependent lifespan disabled. |
+| Python wheel, OpenTelemetry 1.46.1 | FastAPI 0.165.2, Django 5.2.20 and the standard OTLP exporter on Python 3.13. |
+| Node tarball, Node 22.15 | Express 4.22.3 with an app dependency on API 1.9.1, and Fastify 5.12.8 with API 1.10.0. |
+| Node tarball, Next.js | Next.js 15.5.29 and 16.4.6 integration fixtures. Unchanged DevTrack with Sentry 10.78.0 delivered a correlated debug health trace using local transport and a test Supabase endpoint. |
+| Package managers | pip, uv and Poetry installed the Python distributions. npm, pnpm, Yarn Classic and Bun installed the tarball. The Node CLI ran on Node 22 in each case. |
+
+The application-request checks used real OTLP ingestion into disposable
+TraceForge Lite and ClickHouse, then retrieved the recorded span by trace ID.
+The Next.js fixtures also check OTLP payload contents and provider preservation.
+
+The following matrix records earlier verification. The current release storage regression runs against the installed wheel and tarball in CI.
 
 | Combination | Evidence |
 | --- | --- |
@@ -125,7 +149,7 @@ No source or deployment changes were made to DevTrack or MeMorae. No
 candidate packages were published, no deployment was made, and database
 tests used disposable local instances.
 
-## Local verification summary
+## Previous release verification
 
 The backend suite passed 82 tests with disposable PostgreSQL and ClickHouse.
 Fourteen opt-in cases were skipped in that run. Separate Next.js runs passed
@@ -145,7 +169,7 @@ workflows, the synchronization target, SDK guides, and backend and Chromium
 tests. The SDK diagnostics and this guide are new. Ingestion, authorization,
 query and storage implementations keep their existing interfaces.
 
-## Local performance measurements
+## Previous local performance measurements
 
 On an Apple M1 Pro (8 cores, 16 GiB, macOS arm64), an in-process ASGI client
 submitted uncompressed OTLP batches of 50 spans to Lite through Docker-backed
@@ -192,11 +216,11 @@ Install the artifacts in clean temporary projects before publishing.
 ```sh
 release_dir="$PWD/dist"
 node_project="$(mktemp -d)"
-cp "$release_dir/npm/traceforge-cloud-node-0.1.4.tgz" "$node_project/"
-(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.4.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
+cp "$release_dir/npm/traceforge-cloud-node-0.1.5.tgz" "$node_project/"
+(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.5.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
 test_env="$(mktemp -d)"
 python -m venv "$test_env/venv"
-"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.1-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
+"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.2-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
 "$test_env/venv/bin/python" -m pip check
 "$test_env/venv/bin/traceforge" doctor --help
 ```
@@ -205,9 +229,9 @@ Use the manually triggered Publish Instrumentation workflow with trusted
 publishing, or these commands from an authorized registry environment.
 
 ```sh
-npm publish ./dist/npm/traceforge-cloud-node-0.1.4.tgz --access public
-python -m twine upload dist/python/traceforge_observability-0.1.1*
-npm view @traceforge-cloud/node@0.1.4 version
+npm publish ./dist/npm/traceforge-cloud-node-0.1.5.tgz --access public
+python -m twine upload dist/python/traceforge_observability-0.1.2*
+npm view @traceforge-cloud/node@0.1.5 version
 python -m pip index versions traceforge-observability
 ```
 

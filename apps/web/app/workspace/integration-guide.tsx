@@ -23,7 +23,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [verification, setVerification] = useState<{ id: string; service: string; runtime: string; message: string; found?: boolean }>();
   const [pythonManager, setPythonManager] = useState<"python" | "python3" | "uv" | "poetry" | "py">("python");
   const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm");
-  const [pythonFramework, setPythonFramework] = useState<"fastapi" | "flask" | "django" | "standalone">("fastapi");
+  const [pythonFramework, setPythonFramework] = useState<"fastapi" | "fastapi-legacy" | "flask" | "django" | "standalone">("fastapi");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
@@ -76,8 +76,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       const now = BigInt(Date.now()) * 1_000_000n;
       const freshnessWindow = 15n * 60n * 1_000_000_000n;
       const found = trace.trace_id === traceId && trace.spans.some(span =>
-        span.service === result.service && (language === "otel" || span.operation === "traceforge.diagnostic") &&
-        BigInt(span.start_ns) >= now - freshnessWindow && BigInt(span.start_ns) <= now + freshnessWindow);
+        span.service === result.service && BigInt(span.start_ns) >= now - freshnessWindow && BigInt(span.start_ns) <= now + freshnessWindow);
       setVerification({ ...result, found, message: found ?
         "Fresh trace is stored and queryable for this service in this workspace." :
         "This trace has no matching span from the last 15 minutes. Check the service name and run a fresh test." });
@@ -148,22 +147,25 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     { id: "otel", name: "OpenTelemetry", detail: "Existing instrumentation", icon: Activity },
   ] as const;
   const javascript = language === "node" || language === "next";
-  const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node` :
+  const pythonExtra = { fastapi: "", "fastapi-legacy": "[fastapi]", flask: "[flask]", django: "[django]", standalone: "" }[pythonFramework];
+  const pythonPackage = `"traceforge-observability${pythonExtra}>=0.1.2,<0.2"`;
+  const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node@0.1.5` :
     language === "python" ? ({
-      python: "python -m pip install traceforge-observability",
-      python3: "python3 -m pip install traceforge-observability",
-      py: "py -m pip install traceforge-observability",
-      uv: "uv add traceforge-observability",
-      poetry: "poetry add traceforge-observability",
+      python: `python -m pip install ${pythonPackage}`,
+      python3: `python3 -m pip install ${pythonPackage}`,
+      py: `py -m pip install ${pythonPackage}`,
+      uv: `uv add ${pythonPackage}`,
+      poetry: `poetry add ${pythonPackage}`,
     })[pythonManager] : "";
   const pythonPrefix = (pythonManager === "uv" ? "uv run " : pythonManager === "poetry" ? "poetry run " : "") + "traceforge-run ";
   const startCommand = language === "python" ? pythonPrefix + {
     fastapi: "python -m uvicorn YOUR_MODULE:app",
+    "fastapi-legacy": "python -m uvicorn YOUR_MODULE:app",
     flask: "python -m flask --app YOUR_MODULE run",
     django: "python manage.py runserver",
     standalone: "python -m YOUR_MODULE",
   }[pythonFramework] : language === "node" && nodeFramework !== "typescript" && deployment === "local" ?
-    "node --env-file=.env --require @traceforge-cloud/node YOUR_ENTRY.js" :
+    "node --env-file-if-exists=.env --require @traceforge-cloud/node YOUR_ENTRY.js" :
     language === "next" || language === "node" ? {
       npm: deployment === "local" ? "npm run dev" : "npm start",
       pnpm: deployment === "local" ? "pnpm dev" : "pnpm start",
@@ -223,9 +225,14 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
           onChange={event => setPackageManager(event.target.value as typeof packageManager)}>
           <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option><option value="bun">Bun (installation)</option>
         </select></label>}
-        {javascript && <p>Use Node.js 22.15 or later in the 22.x release line. Keep Sentry or existing OpenTelemetry enabled and follow the provider-specific startup instructions below.</p>}
+        {javascript && <p>Use Node.js 22.15 or later in the 22.x release line. For an app that initializes its own provider, use the OpenTelemetry option. The Next.js option also describes the Sentry transaction adapter.</p>}
         {javascript && packageManager === "bun" && <p>Bun can install the package. Run the application on Node.js.</p>}
-        {language === "python" && <p>Use Python 3.10–3.14 in the application’s virtual environment. For an existing provider, use the OpenTelemetry option. TraceForge 0.1.1 accepts the OpenTelemetry SDK 1.44–1.46 families.</p>}
+        {language === "python" && <p>Use Python 3.10–3.14 in your application’s virtual environment. The package supports OpenTelemetry SDK 1.44–1.46. FastAPI 0.142+ provides its own instrumentation. Select the legacy FastAPI extra for older versions.</p>}
+        {language === "python" && <label>Application{" "}<select value={pythonFramework}
+          onChange={event => setPythonFramework(event.target.value as typeof pythonFramework)}>
+          <option value="fastapi">FastAPI 0.142+</option><option value="fastapi-legacy">FastAPI before 0.142</option>
+          <option value="flask">Flask</option><option value="django">Django</option><option value="standalone">Standalone</option>
+        </select></label>}
         {language === "python" && <label>Package manager{" "}<select value={pythonManager}
           onChange={event => setPythonManager(event.target.value as typeof pythonManager)}>
           <option value="python">python -m pip</option><option value="python3">python3 -m pip</option>
@@ -235,7 +242,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
           <pre><code>{install}</code></pre>
           <button type="button" onClick={() => void copySetting(install, "Install command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
         </div>
-      </> : <p>Use your existing initialized OpenTelemetry SDK and OTLP/HTTP protobuf exporter. This setup requires no TraceForge package.</p>}
+      </> : <p>Use the OTLP/HTTP protobuf exporter from your existing OpenTelemetry SDK or Collector. Configure the destination and authorization shown below.</p>}
     </section>
 
     <section className="integration-step">
@@ -293,13 +300,12 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>With export logging enabled, check stderr for Sentry pipeline counts and an OTLP receipt. A provider startup message confirms initialization. The receipt shows delivery.</p>
       </>}
       {language === "python" && <>
-        <label>Framework{" "}<select value={pythonFramework}
-          onChange={event => setPythonFramework(event.target.value as typeof pythonFramework)}>
-          <option value="fastapi">FastAPI</option><option value="flask">Flask</option><option value="django">Django</option><option value="standalone">Standalone</option>
-        </select></label>
         <p>Activate the application's virtual environment and run from the directory containing its <code>.env</code>. Replace example module names with your own. For Docker or hosted services, add the dependency to the manifest, rebuild and configure the backend service before restarting.</p>
       </>}
-      {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
+      {language === "otel" && <>
+        <p>Start the app with its usual command and keep the existing provider, sampler, and instrumentation. Use these variables if your exporter reads environment settings. For a programmatically configured SDK, pass the endpoint and Bearer header to its OTLP/HTTP protobuf span exporter when building the provider.</p>
+        <p>To keep the existing export destination, add a TraceForge exporter to the Collector’s traces pipeline or add an exporter through the existing provider’s supported configuration. Configure the same endpoint and authorization, with compression disabled.</p>
+      </>}
       {startCommand && <div className="integration-command">
         <pre><code>{startCommand}</code></pre>
         <button type="button" onClick={() => void copySetting(startCommand, "Start command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
@@ -309,13 +315,13 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     {authenticated && <section className="integration-step">
       <h3>5. Verify fresh delivery</h3>
       {language === "otel" ? <p>Send a request through your existing instrumentation and enter its trace ID.</p> : <>
-        <p>Use Node SDK 0.1.4 or Python SDK 0.1.1 once available. Run the diagnostic from your configured application environment. It verifies the test export separately from your application startup.</p>
+        <p>Run the diagnostic from your configured application environment to send a test span. Then send a normal application request and verify its trace ID to check instrumentation, export, and storage together.</p>
         <div className="integration-command">
           <pre><code>{diagnosticCommand}</code></pre>
           <button type="button" onClick={() => void copySetting(diagnosticCommand, "Diagnostic command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
         </div>
       </>}
-      <label>{language === "otel" ? "Trace ID" : "Diagnostic trace ID"}{" "}<input value={probeId} maxLength={40} onChange={event => setProbeId(event.target.value)} /></label>{" "}
+      <label>Trace ID{" "}<input value={probeId} maxLength={40} onChange={event => setProbeId(event.target.value)} /></label>{" "}
       <button type="button" disabled={!/^[a-f0-9]{32}$/.test(traceId)} onClick={() => void verifyTrace()}>Verify trace</button>
       {probeResult && <p role="status">{probeResult.message}</p>}
       {probeResult?.found && <button type="button" onClick={() => onTrace(traceId)}>Open trace</button>}
