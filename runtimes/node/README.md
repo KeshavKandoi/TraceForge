@@ -181,7 +181,12 @@ additional instrumentation for compatible library versions.
 Use static dotted labels such as `cache.lease.acquire` for custom operations.
 The bundled exporter retains short lowercase labels and excludes sensitive
 terms and identifier-shaped values. Keep user data, credentials and identifiers
-out of span names. The exporter omits URLs, headers, SQL text, and payloads.
+out of span names. Set the span attribute `traceforge.operation.source=explicit`
+when you want Trace Explorer to label a static name as application-defined.
+The exporter can retain framework route templates, destination hosts, allowlisted
+database operations and HTTP status codes. It omits raw URLs and paths, headers,
+SQL text and payloads. Next.js applications whose existing provider never emits
+a route will still show a method-only label for that request.
 
 Check stderr for startup and delivery diagnostics. Use
 `TRACEFORGE_LOG_EXPORTS=1` to show export attempts and storage receipts.

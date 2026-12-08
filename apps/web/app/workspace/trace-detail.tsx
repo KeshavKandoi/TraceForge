@@ -93,7 +93,17 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
       {tabs.map(item => <button key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
     </div>
     {tab === "Overview" && <>
-      <Facts items={[["Status", span.failed ? "Failed" : "No error recorded"], ["Inclusive", ms(entry.inclusive)], ["Trace envelope share", share]]}/>
+      <Facts items={[
+        ["Status", span.failed ? "Failed" : "No error recorded"],
+        ...(span.http_status ? [["HTTP status", String(span.http_status)] as [string, string]] : []),
+        ...(span.operation_category ? [["Operation type", span.operation_category] as [string, string]] : []),
+        ["Naming", span.operation_source === "explicit" ? "Application-defined" :
+          span.operation_source === "automatic" ? "Identified from telemetry" : "Recorded span name"],
+        ...(span.span_name ? [["Recorded span name", span.span_name] as [string, string]] : []),
+        ...(span.route ? [["Route", span.route] as [string, string]] : []),
+        ...(span.destination ? [["Destination", span.destination] as [string, string]] : []),
+        ["Inclusive", ms(entry.inclusive)], ["Trace envelope share", share],
+      ]}/>
       {([[span.span_id, "span ID"], [span.parent_id, "parent span ID"], [traceId, "trace ID"]] as const).map(([id, label]) =>
         <div className="controls timing-identifier" key={label}><code>{id || "Unavailable"}</code>{id && <Copy value={id} label={label}/>}</div>)}
     </>}
@@ -128,6 +138,11 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
       <h3>Recorded children</h3>
       {entry.children.length ? <ul>{entry.children.map(child => <li key={child.span_id}>
         <button onClick={() => onSelect(child)}>{child.service} · {child.operation}</button></li>)}</ul> : <p>No recorded children.</p>}
+      {!!span.link_traces?.length && <>
+        <h3>Recorded span links</h3>
+        <ul>{span.link_traces.map((id, index) => /^[a-f0-9]{32}$/.test(id) &&
+          <li key={`${id}-${index}`}><a href={`/workspace?trace=${id}`}>{id}</a>{span.link_spans?.[index] && <code> · {span.link_spans[index]}</code>}</li>)}</ul>
+      </>}
       <h3>Overlapping siblings</h3>
       {overlaps.length ? <ul>{overlaps.map(({ sibling, duration }) =>
         <li key={sibling.span_id}><button onClick={() => onSelect(sibling)}>{sibling.operation} · {ms(duration)}</button></li>)}</ul> :
@@ -191,7 +206,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
   const [full, setFull] = useState(false);
   const [extra, setExtra] = useState(false);
   const timelineWidth = 430 * zoom;
-  const matches = (span: Span) => `${span.operation} ${span.service} ${span.span_id}`.toLowerCase().includes(search.trim().toLowerCase());
+  const matches = (span: Span) => `${span.operation} ${span.span_name ?? ""} ${span.route ?? ""} ${span.destination ?? ""} ${span.service} ${span.span_id}`.toLowerCase().includes(search.trim().toLowerCase());
   const services = useMemo(() => [...new Set([...timing.byId.values()].map(span => span.service))], [timing]);
   const palette = new Map(services.map(name => {
     let hash = 0;
@@ -236,7 +251,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
   const raw = (e: SpanTiming) => [e.span.service, e.span.operation, e.span.kind ?? "", e.range?.start, e.range?.end, e.startOffset, e.endOffset, e.inclusive, e.exclusive, e.span.failed ? "Failed" : "No error recorded", e.parentDelay, e.gap, e.overlap];
   const filtered = view === "table" ? [...timing.timings.values()].filter(({span}) =>
     (!service || span.service === service) && (!errorsOnly || span.failed) &&
-    `${span.operation} ${span.service} ${span.span_id}`.toLowerCase().includes(search.toLowerCase())
+    `${span.operation} ${span.span_name ?? ""} ${span.route ?? ""} ${span.destination ?? ""} ${span.service} ${span.span_id}`.toLowerCase().includes(search.toLowerCase())
   ).sort((a, b) => {
     const left = raw(a)[sort.column], right = raw(b)[sort.column];
     if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
@@ -325,6 +340,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
                     <small className="waterfall-metadata">
                       <span className="waterfall-service"><i style={{background:palette.get(span.service)}}/>{span.service}</span>
                       <span className="waterfall-kind">{span.kind?.toUpperCase() || "—"}</span>
+                      {span.http_status && <span>HTTP {span.http_status}</span>}
                       {Boolean(span.failed) && <span className="failed waterfall-failure">Failed</span>}
                       {entry.parallel && <span className="waterfall-parallel" title="Overlapping children"><GitFork size={13} aria-hidden="true"/> <span>Parallel</span></span>}
                     </small>

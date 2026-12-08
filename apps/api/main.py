@@ -121,6 +121,12 @@ class TraceRow(BaseModel):
     trace_id: str
     start_ns: str
     operation: str
+    span_name: str | None = None
+    operation_category: str | None = None
+    operation_source: str | None = None
+    route: str | None = None
+    destination: str | None = None
+    http_status: int | None = None
     root_service: str | None = None
     services: list[str]
     duration_ms: float
@@ -355,15 +361,19 @@ async def traces(
     cursor: Annotated[str | None, Query(max_length=52)] = None,
     minimum_ms: Annotated[float, Query(ge=0, le=31536000000)] = 0,
     route: Annotated[str | None, Query(max_length=512)] = None,
+    destination: Annotated[str | None, Query(max_length=253)] = None,
+    hide_preflight: bool = False,
     method: Annotated[str | None, Query(pattern=r"^[A-Za-z]+$", max_length=32)] = None,
     attribute_key: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
     attribute_value: Annotated[str | None, Query(max_length=512)] = None,
 ):
+    if attribute_key and native.private_target_attribute(attribute_key):
+        raise HTTPException(422, "Raw request targets and headers are unavailable for filtering")
     if (attribute_key is None) != (attribute_value is None):
         raise HTTPException(422, "Provide both attribute_key and attribute_value")
     sql, params = trace_search(
         minutes, limit, service, operation, error, decode_cursor(cursor), minimum_ms,
-        route=route, method=method.upper() if method else None,
+        route=route, method=method.upper() if method else None, destination=destination, hide_preflight=hide_preflight,
         attribute_key=attribute_key, attribute_value=attribute_value, workspace=request.state.workspace,
     )
     rows = await clickhouse(request, sql, **params)
@@ -386,6 +396,13 @@ async def trace(request: Request, trace_id: str):
     for row in rows[:5000]:
         if row["span_id"] not in seen:
             seen.add(row["span_id"])
+            if "attributes" in row:
+                row["attributes"] = {key: value for key, value in row["attributes"].items()
+                                     if native.allowed(key)}
+            for field in ("event_attributes", "link_attributes"):
+                if field in row:
+                    row[field] = [{key: value for key, value in attrs.items() if native.allowed(key)}
+                                  for attrs in row[field]]
             spans.append(row)
     return {"trace_id": trace_id, "spans": spans, "truncated": len(rows) > 5000}
 
