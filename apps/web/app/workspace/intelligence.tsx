@@ -9,7 +9,7 @@ type Operation = { service: string; operation: string; operation_id?: string; ro
 type OperationCount = Operation & { count: number };
 type Incident = Operation & {
   id: string; severity: string; state: string;
-  first_ms: number; last_ms: number; retained_trace_count: number; traces: string[]; pattern: string;
+  first_ms: number; last_ms: number; observed_in_window?: boolean; retained_trace_count: number; traces: string[]; pattern: string;
   timeline?: { trace_id: string; start_ms: number; duration_ms: number; errors: number }[];
   representative_graph?: Investigation["graph"];
   similar?: { id: string; service: string; operation: string; matches: string[] }[];
@@ -20,7 +20,7 @@ type Model = {
 };
 type Finding = Operation & {
   trace_id: string; start_ms: number; duration_ms: number;
-  method: string; anomaly_score: number | null; errors?: number; baseline?: {samples: number; p95: number | null} | null;
+  method: string; actionable?: boolean; reason?: string; http_status?: number; anomaly_score: number | null; errors?: number; baseline?: {samples: number; p95: number | null} | null;
 };
 type Overview = {
   generated_at: string; cache_state: "hit" | "joined" | "computed";
@@ -137,7 +137,7 @@ const WINDOWS = {
 function OverviewSkeleton() {
   return <div aria-hidden="true">
     <div className="metrics intelligence-metrics">
-      {["Retained traces analyzed", "Detected anomalies", "Open incidents", "Sustained regressions"].map(label =>
+      {["Retained traces analyzed", "Actionable findings", "Open incidents in window", "Sustained regressions"].map(label =>
         <section className="panel metric" key={label}><span>{label}</span><div className="analysis-placeholder short" /></section>)}
     </div>
     <div className="intelligence-grid">
@@ -267,8 +267,9 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <div className="metrics intelligence-metrics">
         {[
           ["Retained traces analyzed", `${data.summary.retained_traces}${data.summary.capped ? " (sample capped)" : ""}`],
-          ["Detected anomalies", canDetectAnomalies ? data.anomalies.length : "Unavailable"],
-          ["Open incidents", data.incidents.filter(item => item.state === "open").length],
+          ["Actionable findings", canDetectAnomalies || data.anomalies.some(item => item.actionable) ?
+            data.anomalies.filter(item => item.actionable !== false).length : "Unavailable"],
+          ["Open incidents in window", data.incidents.filter(item => item.state === "open" && item.observed_in_window !== false).length],
           ["Sustained regressions", canAssessRegressions ? data.regressions.length : "Unavailable"],
         ].map(([label, value]) => <section className="panel metric" key={label}><span>{label}</span><strong>{value}</strong></section>)}
       </div>
@@ -297,17 +298,17 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             && `${item.service} ${item.operation}`.toLowerCase().includes(filter.toLowerCase())).map(item => <tr key={item.id}>
             <td><button onClick={() => setIncidentId(item.id)}>{item.service} · {item.operation}</button></td>
             <td><span className={`severity-badge ${item.severity === "high" ? "severity-high" : ""}`}>{item.severity}</span></td>
-            <td>{item.state}</td><td>{item.retained_trace_count}</td><td>{new Date(item.first_ms).toLocaleString()}</td><td>{new Date(item.last_ms).toLocaleString()}</td>
+            <td>{item.state}<small>{item.observed_in_window === false ? "Historical" : "Observed in window"}</small></td><td>{item.retained_trace_count}</td><td>{new Date(item.first_ms).toLocaleString()}</td><td>{new Date(item.last_ms).toLocaleString()}</td>
           </tr>)}</tbody>
         </table></div>}
         {!data.incidents.length && <p>No clustered incidents yet.</p>}
       </section>
       <section className="panel">
         <h2>Anomaly activity</h2>
-        <p>Detected anomalies per 15-minute bucket in the retained sample.</p>
+        <p>Operational findings and statistical novelty per 15-minute bucket.</p>
         {data.anomaly_trend.length ? <div className="overview-duration-chart">
           {data.anomaly_trend.map(bucket => <button key={bucket.start_ms}
-            title={`${bucket.count} detected anomalies`} onClick={() => {
+            title={`${bucket.count} findings`} onClick={() => {
               const trace = data.anomalies.find(item => item.start_ms >= bucket.start_ms && item.start_ms < bucket.start_ms + 900000);
               if (trace) onTrace(trace.trace_id);
             }}>
@@ -339,8 +340,8 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             <td><button onClick={() => onTrace(item.trace_id)}>{item.operation}</button><small>{[item.service, item.route, item.destination].filter(Boolean).join(" · ")}</small></td>
             <td>{item.duration_ms.toFixed(2)} ms</td>
             <td>{item.baseline && item.baseline.samples >= 40 && item.baseline.p95 !== null ? `${item.baseline.p95.toFixed(2)} ms` : "Insufficient history"}</td>
-            <td>{item.method.replaceAll("_", " ")}{item.anomaly_score != null && <small>Score {item.anomaly_score.toFixed(3)}</small>}</td>
-            <td>{item.errors == null ? "Unavailable" : item.errors ? "Failed" : "No error"}</td>
+            <td>{item.actionable === false ? "Statistical novelty" : item.method.replaceAll("_", " ")}{item.reason && <small>{item.reason}</small>}{item.anomaly_score != null && <small>Score {item.anomaly_score.toFixed(3)}</small>}</td>
+            <td>{item.http_status ? `HTTP ${item.http_status}` : item.errors == null ? "Unavailable" : item.errors ? "Failed" : "No error recorded"}</td>
           </tr>)}</tbody></table></div>}
       </section>
       <section className="panel">

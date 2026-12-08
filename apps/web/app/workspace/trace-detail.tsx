@@ -47,7 +47,7 @@ export function TraceSummary({ detail, timing, utc, setUtc, onBack, anomaly }: {
       <button onClick={onBack}>All traces</button>
       <code>{detail.trace_id}</code><Copy value={detail.trace_id} label="trace ID"/>
       <Copy value={() => location.href} label="trace link"/>
-      <label className="timing-zone">Time zone <select value={utc ? "utc" : "local"} onChange={event => setUtc(event.target.value === "utc")}>
+      <label className="timing-zone field-stack">Time zone<select value={utc ? "utc" : "local"} onChange={event => setUtc(event.target.value === "utc")}>
         <option value="utc">UTC</option><option value="local">Local</option>
       </select></label>
     </div>
