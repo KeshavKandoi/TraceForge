@@ -127,6 +127,9 @@ class TraceRow(BaseModel):
     route: str | None = None
     destination: str | None = None
     http_status: int | None = None
+    http_method: str | None = None
+    handler: str | None = None
+    operation_outcome: str | None = None
     root_service: str | None = None
     services: list[str]
     duration_ms: float

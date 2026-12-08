@@ -148,8 +148,8 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   ] as const;
   const javascript = language === "node" || language === "next";
   const pythonExtra = { fastapi: "", "fastapi-legacy": "[fastapi]", flask: "[flask]", django: "[django]", standalone: "" }[pythonFramework];
-  const pythonPackage = `"traceforge-observability${pythonExtra}>=0.1.2,<0.2"`;
-  const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node@0.1.5` :
+  const pythonPackage = `"traceforge-observability${pythonExtra}>=0.1.3,<0.2"`;
+  const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node@0.1.6` :
     language === "python" ? ({
       python: `python -m pip install ${pythonPackage}`,
       python3: `python3 -m pip install ${pythonPackage}`,

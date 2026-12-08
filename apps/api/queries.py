@@ -51,7 +51,9 @@ GITHUB_LABEL = ", ".join(
 )
 
 OPERATION_CONTEXT = f"""
-    if(match({METHOD}, '^[A-Z]{{1,16}}$'), {METHOD}, '') AS tf_method,
+    if(match({METHOD}, '^[A-Z]{{1,16}}$'), {METHOD},
+       if(match(toString(SpanName), '^(HTTP )?(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$'),
+          replaceOne(toString(SpanName), 'HTTP ', ''), '')) AS tf_method,
     if(match({STATUS}, '^[1-5][0-9]{{2}}$'), toUInt16OrZero({STATUS}), 0) AS tf_status,
     if(length({ROUTE}) <= 192 AND match(replaceAll(replaceAll({ROUTE}, '[', ''), ']', ''), '^/[-A-Za-z0-9_./:{{}}*]*$')
        AND NOT match({ROUTE}, '(^|/)[A-Fa-f0-9]{{16,}}(/|$)'),
@@ -71,9 +73,27 @@ OPERATION_CONTEXT = f"""
        AND match({ATTR}['traceforge.job.function'], '^[a-z]+([._][a-z]+){{0,7}}$'),
        {ATTR}['traceforge.job.function'], '') AS tf_job_function,
     tf_method = 'OPTIONS' AND tf_kind IN ('server', 'span_kind_server') AND
-        ({ATTR}['traceforge.http.preflight'] = 'true' OR
+        ({ATTR}['traceforge.http.preflight'] IN ('true', '1') OR
          (not empty({ATTR}['http.request.header.origin']) AND not empty({ATTR}['http.request.header.access_control_request_method'])))
        AS tf_preflight,
+    tf_method = 'OPTIONS' AND tf_kind NOT IN ('client', 'span_kind_client') AND
+       (tf_preflight OR {ATTR}['traceforge.http.preflight'] NOT IN ('false', '0')) AS tf_hidden_options,
+    if(length({ATTR}['traceforge.http.handler']) <= 64
+       AND match({ATTR}['traceforge.http.handler'], '^[A-Za-z][A-Za-z0-9_]*$'),
+       {ATTR}['traceforge.http.handler'], '') AS tf_handler,
+    not empty({ATTR}['http.route']) OR match(tf_route,
+       '^/(api/)?(v[1-9][0-9]?/)?((auth/)?(login|log-in|signin|sign-in|logout|log-out|signout|sign-out)|dashboards?|calendars?/events|schedules|scheduled-commits|health|ready|live)/?$')
+       AS tf_intent_evidence,
+    arrayFilter(segment -> match(segment, '^[a-z][a-z0-9_.-]*$'), splitByChar('/', lower(tf_route))) AS tf_segments,
+    if(tf_intent_evidence, arrayElement(tf_segments, -1), '') AS tf_leaf,
+    arrayElement(tf_segments, -2) AS tf_parent,
+    {ATTR}['traceforge.operation.name'] AS tf_business,
+    length(tf_business) <= 64 AND match(tf_business, '^[a-z]+([._][a-z]+){{1,7}}$') AS tf_has_business,
+    multiIf({ERROR} OR tf_status >= 400, 'failed', tf_status = 202, 'accepted',
+       tf_status = 304, 'not_modified', tf_status IN (301, 302, 303, 307, 308), 'redirected',
+       tf_status >= 300, 'http_3xx', tf_status >= 200, 'http_ok',
+       lower(toString(StatusCode)) IN ('ok', 'status_code_ok'), 'completed', 'unconfirmed') AS tf_outcome,
+
     multiIf(tf_job, 'Background job', not empty(tf_db), 'Database',
        not empty(tf_method) AND tf_kind IN ('server', 'span_kind_server'), 'Incoming HTTP',
        not empty(tf_method) AND tf_kind IN ('client', 'span_kind_client'), 'Outgoing HTTP',
@@ -82,17 +102,46 @@ OPERATION_CONTEXT = f"""
        AND has([tf_method, concat('HTTP ', tf_method), concat(tf_method, ' ', tf_route)], {ATTR}['traceforge.span.original_name'])
        AND NOT endsWith({ATTR}['traceforge.span.original_name'], ' '),
        {ATTR}['traceforge.span.original_name'], toString(SpanName)) AS tf_recorded_name,
-    multiIf({ATTR}['traceforge.operation.source'] = 'explicit', 'explicit',
+    multiIf(tf_has_business OR {ATTR}['traceforge.operation.source'] = 'explicit', 'explicit',
        not empty(tf_category), 'automatic', 'recorded') AS tf_source,
     if(tf_destination = 'api.github.com' AND {HOST} = 'api.github.com', multiIf({GITHUB_LABEL}, ''), '') AS tf_external_operation,
-    multiIf(tf_source = 'explicit', toString(SpanName),
-       tf_job, if(empty(tf_job_function), 'APScheduler job', concat('APScheduler · ', tf_job_function)),
+    multiIf(tf_preflight, 'CORS preflight',
+       tf_method = 'OPTIONS', 'Check endpoint options',
+       tf_method = 'POST' AND tf_leaf IN ('login', 'log-in', 'signin', 'sign-in'), 'Sign-in request',
+       tf_method IN ('POST', 'DELETE') AND tf_leaf IN ('logout', 'log-out', 'signout', 'sign-out'), 'Sign-out request',
+       tf_method = 'GET' AND tf_leaf IN ('dashboard', 'dashboards'), 'Request dashboard',
+       tf_method = 'GET' AND tf_leaf = 'events' AND tf_parent IN ('calendar', 'calendars'), 'Fetch calendar events',
+       tf_method = 'POST' AND tf_leaf = 'schedules' AND match(tf_route, '/schedules/?$'), 'Create schedule',
+       tf_method = 'POST' AND tf_leaf = 'scheduled-commits' AND match(tf_route, '/scheduled-commits/?$'), 'Create scheduled commit',
+       tf_method = 'POST' AND tf_intent_evidence AND tf_leaf IN ('execute', 'run') AND
+           match(tf_route, '/workflows?/[^/]+/(execute|run)/?$'), 'Execute workflow',
+       tf_method = 'GET' AND tf_leaf IN ('health', 'ready', 'live'), 'Health check',
+       tf_kind IN ('server', 'span_kind_server')
+         AND match(lower(tf_handler), '^(get|fetch|list|create|update|delete|execute|request|run|open|start)_[a-z]'),
+         concat(upper(substring(tf_handler, 1, 1)), replaceAll(substring(tf_handler, 2), '_', ' ')),
+       tf_kind IN ('server', 'span_kind_server') AND not empty(tf_handler)
+         AND lower(tf_handler) NOT IN ('handler', 'index', 'dispatch', 'handle', 'main'),
+         concat('Handle ', replaceAll(tf_handler, '_', ' ')),
+       tf_method = 'GET', 'Read endpoint',
+       tf_method = 'POST', 'Submit endpoint request',
+       tf_method = 'PUT', 'Replace endpoint resource',
+       tf_method = 'PATCH', 'Update endpoint resource',
+       tf_method = 'DELETE', 'Delete endpoint resource',
+       tf_method = 'HEAD', 'Check endpoint headers',
+       'HTTP request') AS tf_http_label,
+    multiIf(tf_has_business, replaceAll(replaceAll(tf_business, '.', ' '), '_', ' '),
+       tf_source = 'explicit', toString(SpanName),
+       tf_job, if(empty(tf_job_function), 'Run scheduled job',
+          concat(upper(substring(tf_job_function, 1, 1)), replaceAll(substring(tf_job_function, 2), '_', ' '))),
        not empty(tf_db), if(empty(tf_db_verb), concat(tf_db, ' operation'), concat(tf_db_verb, ' · ', tf_db)),
        not empty(tf_external_operation), tf_external_operation,
-       not empty(tf_method) AND (not empty(tf_route) OR not empty(tf_destination)),
-         concat(tf_method, if(empty(tf_route), '', concat(' ', tf_route)),
-           if(empty(tf_destination), '', concat(' · ', tf_destination))),
+       not empty(tf_method), concat(tf_http_label,
+         if(tf_http_label IN ('Read endpoint', 'Submit endpoint request', 'Replace endpoint resource',
+           'Update endpoint resource', 'Delete endpoint resource', 'Check endpoint headers', 'HTTP request')
+           AND not empty(tf_route), concat(' · ', tf_route), ''),
+         if(empty(tf_destination), '', concat(' · ', tf_destination))),
        toString(SpanName)) AS tf_operation
+
 """
 
 
@@ -136,7 +185,7 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
     if matches:
         having.append("countIf(" + " AND ".join(matches) + ") > 0")
     if hide_preflight:
-        having.append(f"NOT argMin(tf_preflight, {ROOT_ORDER})")
+        having.append(f"NOT argMin(tf_hidden_options, {ROOT_ORDER})")
     if error is not None:
         having.append("failed = {error:UInt8}")
         parameters["error"] = int(error)
@@ -155,6 +204,9 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
           argMin(tf_route, {ROOT_ORDER}) AS route,
           argMin(tf_destination, {ROOT_ORDER}) AS destination,
           nullIf(argMin(tf_status, {ROOT_ORDER}), 0) AS http_status,
+          argMin(tf_method, {ROOT_ORDER}) AS http_method,
+          argMin(tf_handler, {ROOT_ORDER}) AS handler,
+          argMin(tf_outcome, {ROOT_ORDER}) AS operation_outcome,
           argMinIf(toString(ServiceName), (Timestamp, SpanId), empty(ParentSpanId)) AS root_service,
           arraySort(groupUniqArray(ServiceName)) AS services,
           (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms,
@@ -175,6 +227,7 @@ SPAN_QUERY = f"""
       tf_operation AS operation, tf_recorded_name AS span_name, SpanKind AS kind,
       tf_category AS operation_category, tf_source AS operation_source,
       tf_route AS route, tf_destination AS destination, nullIf(tf_status, 0) AS http_status,
+      tf_method AS http_method, tf_handler AS handler, tf_outcome AS operation_outcome,
       toString({STAMP}) AS start_ns,
       toString({TRACE_END}) AS end_ns, {DURATION} / 1000000 AS duration_ms,
       {ERROR} AS failed, SpanAttributes AS attributes,
