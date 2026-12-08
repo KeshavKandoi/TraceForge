@@ -13,7 +13,10 @@ import SpanTimeline, { TraceSummary } from "./trace-detail";
 import { absoluteTime, durationLabel, operationOutcome, traceTiming, type Detail, type OperationContext, type Span } from "./trace-timing";
 
 type Trace = OperationContext & { trace_id: string; start_ns: string; operation: string; root_service?: string | null; services: string[]; duration_ms: number; span_count: number; failed: boolean };
-type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
+type EdgeMetrics = {retained_calls: string; failed_calls?: string; p95_ms?: number | null; average_ms?: number; trace_id?: string};
+type Graph = { nodes: { service: string; label?: string; external?: boolean }[];
+  edges: ({source: string; target: string; external?: boolean} & EdgeMetrics)[];
+  remote?: ({source: string; destination: string; dependency_kind: string} & EdgeMetrics)[]; truncated: boolean };
 type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
 type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
 type Metric = Record<string, number | null> & { source?: string };
@@ -387,7 +390,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
       <section className="content">
         <div className="title"><div><h1>{page}</h1><p>{page === "Overview" ? (multiUser ? "Trace activity in your workspace." : "See every dependency. Understand every delay.") :
           page === "Trace Explorer" ? "Search and inspect retained OpenTelemetry spans." :
-          page === "Service Map" ? "Cross-service parent and child spans in retained traces." :
+          page === "Service Map" ? "Instrumented services and observed remote calls in retained traces." :
           page === "Sampling Studio" ? "Estimate trace retention and prepare SDK configuration." :
           page === "Intelligence" ? "Investigate anomalies and incidents in retained traces." :
           page === "Settings" ? "Manage your account and password." : "Install instrumentation and check trace delivery."}</p></div>
@@ -419,7 +422,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         </div>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab token={token}/>{multiUser && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onExplore={() => navigate("Trace Explorer")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>
@@ -435,7 +438,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 key.endsWith("_seconds") ? `${(value * 1000).toFixed(1)} ms` : value.toLocaleString(undefined, {maximumFractionDigits: 1});
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
-          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
+          </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph} onTrace={openTrace}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
             onSelect={setSelected} onBack={allTraces} enabled={multiUser}/> : <>
             <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation, route, destination or trace ID" placeholder="Search operations, routes or traces"
               value={search} onChange={event => setSearch(event.target.value)}/>
@@ -449,7 +452,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 setRouteFilter(""); setDestinationFilter(""); setHidePreflight(false);
                 setAppliedFilters(emptyFilters); setFailures(false); setCursorHistory([""]);
               }}>Clear filters</button>
-              <label>Sort this page <select aria-label="Sort this page"
+              <label className="field-stack">Sort this page<select aria-label="Sort this page"
                 value={`${traceSort.column}:${traceSort.ascending}`} onChange={event => {
                   const [column, ascending] = event.target.value.split(":");
                   setTraceSort({column: column === "duration" ? "duration" : "start", ascending: ascending === "true"});
@@ -554,10 +557,10 @@ function DependencyDiagram({graph, selected, onSelect}: {graph: Graph; selected?
             <title>{edge.source} → {edge.target} · {edge.retained_calls} retained calls</title>
           </path>;
         })}
-        {graph.nodes.map(({service}) => {
+        {graph.nodes.map(({service, label, external}) => {
           const {x,y} = positions.get(service)!;
           return <foreignObject key={service} x={x} y={y} width={180} height={38}>
-            <button aria-pressed={selected === service} title={service} onClick={() => onSelect(service)}>{service}</button>
+            <button className={external ? "remote-node" : undefined} aria-pressed={selected === service} title={label ?? service} onClick={() => onSelect(service)}>{label ?? service}</button>
           </foreignObject>;
         })}
       </svg>
@@ -565,36 +568,48 @@ function DependencyDiagram({graph, selected, onSelect}: {graph: Graph; selected?
   </div>;
 }
 
-function ServiceDependencies({ graph }: { graph?: Graph }) {
+function ServiceDependencies({ graph, onTrace }: { graph?: Graph; onTrace: (id: string) => void }) {
   const [selected, setSelected] = useState("");
-  const [zoom, setZoom] = useState(100);
-  const service = graph?.nodes.find(node => node.service === selected)?.service ?? graph?.nodes[0]?.service;
-  const edges = graph?.edges.filter(edge => edge.source === service || edge.target === service) ?? [];
-
+  const [filter, setFilter] = useState("all");
+  const remoteNames = { http: "External HTTP API", database: "Database", cache: "Cache", remote: "Remote destination" };
+  const remoteNodes = new Map<string, {service: string; label: string; external: boolean}>();
+  const remoteEdges = (graph?.remote ?? []).map(edge => {
+    const target = JSON.stringify([edge.dependency_kind, edge.destination]);
+    remoteNodes.set(target, { service: target, label: edge.destination, external: true });
+    return { ...edge, target, external: true };
+  });
+  const visibleEdges = [...(filter === "external" ? [] : graph?.edges ?? []), ...(filter === "internal" ? [] : remoteEdges)];
+  const linked = new Set(visibleEdges.flatMap(edge => [edge.source, edge.target]));
+  const nodes = [...(graph?.nodes ?? []), ...remoteNodes.values()]
+    .filter(node => filter === "all" || linked.has(node.service) || (filter === "internal" && !node.external));
+  const service = nodes.find(node => node.service === selected)?.service ?? nodes[0]?.service;
+  const edges = visibleEdges.filter(edge => edge.source === service || edge.target === service);
+  const label = (id: string) => remoteNodes.get(id)?.label ?? id;
   return <section className="panel dependencies">
     <h2>Observed dependencies</h2>
-    {service ? <>
-      <div className="controls">
-        <label>Service <select value={service} onChange={event => setSelected(event.target.value)}>
-          {graph?.nodes.map(node => <option key={node.service}>{node.service}</option>)}
-        </select></label>
-        {edges.length > 0 && <label>Zoom <input type="range" min="100" max="200" value={zoom}
-          onChange={event => setZoom(Number(event.target.value))}/></label>}
-      </div>
-      {graph && <DependencyDiagram graph={graph} selected={service} onSelect={setSelected}/>}
-      <p>Showing direct dependencies from retained parent and child spans.</p>
-      {edges.length ? <div className="dependency-scroll" tabIndex={0} aria-label="Dependency diagram">
-        <ul style={{ minWidth: `${zoom}%` }}>{edges.map(edge => <li key={JSON.stringify([edge.source, edge.target])}>
-          <button type="button" aria-pressed={service === edge.source} onClick={() => setSelected(edge.source)}>{edge.source}</button>
-          <span className="dependency-edge"><span>{Number(edge.retained_calls).toLocaleString()} retained calls
-            {edge.failed_calls != null && <small>{(100 * Number(edge.failed_calls) / Number(edge.retained_calls)).toFixed(1)}% failed</small>}
-            {edge.p95_ms != null && <small>P95 {edge.p95_ms.toFixed(2)} ms</small>}
-          </span><ArrowRight size={18} aria-label="calls"/></span>
-          <button type="button" aria-pressed={service === edge.target} onClick={() => setSelected(edge.target)}>{edge.target}</button>
-        </li>)}</ul>
-      </div> : <p>No cross-service calls were observed for {service} in this window.</p>}
-      {graph?.truncated && <p>Showing up to 500 services and dependencies.</p>}
-    </> : <p>No services were observed in the selected window.</p>}
+    <div className="controls">
+      <label className="field-stack">Show dependencies<select aria-label="Show dependencies" value={filter} onChange={event => setFilter(event.target.value)}>
+        <option value="all">All dependencies</option><option value="internal">Instrumented services</option>
+        <option value="external">External dependencies</option>
+      </select></label>
+      {!!service && <label className="field-stack">Select service or dependency<select aria-label="Select service or dependency" value={service} onChange={event => setSelected(event.target.value)}>
+        {nodes.map(node => <option key={node.service} value={node.service}>{node.label ?? node.service}</option>)}
+      </select></label>}
+    </div>
+    <p>Solid nodes are instrumented services. Dashed nodes show calls observed from the client side. Metrics describe retained spans.</p>
+    {graph && !!nodes.length && <DependencyDiagram graph={{...graph, nodes, edges: visibleEdges}} selected={service} onSelect={setSelected}/>}
+    {edges.length ? <div className="table" tabIndex={0} role="region" aria-label="Retained dependency calls">
+      <table><thead><tr><th>Source</th><th>Destination</th><th>Type</th><th>Calls</th><th>Average</th><th>P95</th><th>Errors</th><th>Trace</th></tr></thead>
+      <tbody>{edges.map(edge => <tr key={JSON.stringify([edge.source, edge.target])}>
+        <td>{label(edge.source)}</td><td>{label(edge.target)}</td>
+        <td>{"dependency_kind" in edge ? remoteNames[edge.dependency_kind as keyof typeof remoteNames] : "Instrumented"}</td>
+        <td>{Number(edge.retained_calls).toLocaleString()}</td><td>{edge.average_ms != null ? `${edge.average_ms.toFixed(2)} ms` : "—"}</td>
+        <td>{edge.p95_ms != null ? `${edge.p95_ms.toFixed(2)} ms` : "Fewer than 20 calls"}</td>
+        <td>{Number(edge.failed_calls ?? 0)} ({(100 * Number(edge.failed_calls ?? 0) / Number(edge.retained_calls)).toFixed(1)}%)</td>
+        <td>{edge.trace_id && <button onClick={() => onTrace(edge.trace_id!)}>Open recent trace</button>}</td>
+      </tr>)}</tbody></table>
+    </div> : <p>{graph ? "No matching dependencies were observed in the selected window." : "Loading the service map…"}</p>}
+    {graph?.truncated && <p>The service map is capped at 500 entries per dependency type.</p>}
   </section>;
 }
 
@@ -798,7 +813,8 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
   </div>;
 }
 
-function SamplingLab() {
+function SamplingLab({ token }: { token: string }) {
+  const [strategy, setStrategy] = useState("full");
   const [volume, setVolume] = useState(10000);
   const [size, setSize] = useState(8);
   const [head, setHead] = useState(10);
@@ -807,42 +823,105 @@ function SamplingLab() {
   const [baseline, setBaseline] = useState(10);
   const [wait, setWait] = useState(10);
   const [threshold, setThreshold] = useState(1000);
-  // The model assumes statistical independence between slow and failed requests.
+  const [observed, setObserved] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [loading, setLoading] = useState(false);
   const keep = 1 - (1 - slow / 100) * (1 - error / 100);
-  const policies = [
-    { label: "No sampling", fraction: 1 },
-    { label: "Head sampling", fraction: head / 100 },
-    { label: "Tail sampling", fraction: keep + (1 - keep) * baseline / 100 },
-  ];
+  const fraction = strategy === "full" ? 1 : strategy === "head" ? head / 100 : keep + (1 - keep) * baseline / 100;
   const count = (value: number) => Math.round(value).toLocaleString();
   const storage = (value: number) => `${(value / 1024).toFixed(2)} MiB`;
-  return <>
-    <section className="panel">
-      <h2>Sampling simulation</h2>
-      <p>Head sampling decides at trace start using the configured ratio. Tail sampling waits for spans and can retain failed or slow traces before sampling the remainder.</p>
-      <p>This estimate uses one hour of traffic, equal trace sizes, and independent slow and error rates. The controls model a policy without applying it.</p>
+  const sampler = strategy === "head" ? `OTEL_TRACES_SAMPLER=parentbased_traceidratio\nOTEL_TRACES_SAMPLER_ARG=${head / 100}` :
+    "OTEL_TRACES_SAMPLER=parentbased_always_on";
+  const collector = `processors:
+  tail_sampling:
+    decision_wait: ${wait}s
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: ${threshold}}
+      - name: normal-traffic
+        type: probabilistic
+        probabilistic: {sampling_percentage: ${baseline}}`;
+  async function populate() {
+    setLoading(true);
+    setFeedback("");
+    try {
+      const response = await apiRequest("overview?minutes=60", {
+        headers: token ? {authorization: `Bearer ${token}`} : undefined,
+      });
+      if (!response.ok) throw new Error();
+      const data: Overview = await response.json();
+      if (!data.summary.traces) {
+        setFeedback("No retained workspace traces were available in the last hour.");
+        return;
+      }
+      setVolume(Number(data.summary.traces));
+      setError(100 * Number(data.summary.failed_traces) / Number(data.summary.traces));
+      setObserved(true);
+      setFeedback("Loaded the last hour’s retained trace count and failure rate. Size and slow rate remain assumptions.");
+    } catch {
+      setFeedback("Workspace statistics are unavailable. Enter traffic estimates or try again.");
+    } finally { setLoading(false); }
+  }
+  async function copy(value: string) {
+    try { await navigator.clipboard.writeText(value); setFeedback("Configuration copied."); }
+    catch { setFeedback("Select and copy the configuration manually."); }
+  }
+  return <section className="panel sampling-studio">
+    <h2>Compare sampling strategies</h2>
+    <p>Simulator only. Apply a policy in your application or Collector to change what it retains.</p>
+    <div className="controls">
+      <label className="field-stack">Strategy<select aria-label="Strategy" value={strategy} onChange={event => setStrategy(event.target.value)}>
+        <option value="full">Full tracing</option><option value="head">Head sampling</option><option value="tail">Tail sampling</option>
+      </select></label>
+      <label className="field-stack">{observed ? "Retained traces per hour" : "Requests per hour"}
+        <input type="number" min="0" max="100000000" value={volume} onChange={event => {
+          setVolume(Math.max(0, Math.min(100000000, Number(event.target.value)))); setObserved(false);
+        }}/></label>
+      <button disabled={loading} onClick={() => void populate()}>Use retained workspace data</button>
+    </div>
+    <p>{strategy === "full" ? "Retain all eligible traces. Start here for new integrations and debugging." :
+      strategy === "head" ? "Decide at trace creation. This reduces application export volume, and can miss errors that occur after the decision." :
+      "Decide after spans arrive. Prioritize errors and slow traces while sampling other traffic. This requires a tail-sampling Collector and buffer capacity."}</p>
+    {strategy === "head" && <label className="field-stack">Retain {head}% of new root traces
+      <input aria-label="Head sampling percentage" type="range" min="0" max="100" value={head} onChange={event => setHead(Number(event.target.value))}/>
+    </label>}
+    {observed && <p>Retained data excludes traffic already dropped by sampling. Treat the results as estimates for this sample.</p>}
+    <dl className="timing-facts">
+      <div><dt>Estimated retained per hour</dt><dd>{count(volume * fraction)}</dd></div>
+      <div><dt>Estimated payload per hour</dt><dd>{storage(volume * fraction * size)}</dd></div>
+      <div><dt>Estimated payload reduction</dt><dd>{((1 - fraction) * 100).toFixed(1)}%</dd></div>
+    </dl>
+    {strategy !== "tail" && <>
+      <h3>SDK configuration</h3>
+      <p>Set these variables on the application process and restart or redeploy. They apply when the TraceForge Python or Node.js SDK creates its provider. If you already use OpenTelemetry or Sentry, configure sampling on that provider. Parent-based sampling honors the upstream decision.</p>
+      <pre>{sampler}</pre><button onClick={() => void copy(sampler)}>Copy SDK settings</button>
+    </>}
+    <details><summary>Advanced settings and deployment</summary>
       <div className="sampling-controls">
         {[
-          { label: "Requests per hour", min: 0, max: 100000000, value: volume, set: setVolume },
           { label: "Average trace size (KiB)", min: 1, max: 1048576, value: size, set: setSize },
-          { label: "Slow threshold (ms)", min: 1, max: 300000, value: threshold, set: setThreshold },
-          { label: "Requests above threshold (%)", min: 0, max: 100, value: slow, set: setSlow },
-          { label: "Errors (%)", min: 0, max: 100, value: error, set: setError },
-          { label: "Tail decision wait (seconds)", min: 1, max: 300, value: wait, set: setWait },
+          ...(strategy === "tail" ? [
+            { label: "Slow threshold (ms)", min: 1, max: 300000, value: threshold, set: setThreshold },
+            { label: "Requests above threshold (%)", min: 0, max: 100, value: slow, set: setSlow },
+            { label: "Errors (%)", min: 0, max: 100, value: error, set: setError },
+            { label: "Tail decision wait (seconds)", min: 1, max: 300, value: wait, set: setWait },
+            { label: "Normal tail retention (%)", min: 0, max: 100, value: baseline, set: setBaseline },
+          ] : []),
         ].map(({label, min, max, value, set}) => <label key={label}>{label}<input type="number" min={min} max={max} value={value}
           onChange={event => set(Math.min(max, Math.max(min, Number(event.target.value))))}/></label>)}
-        <label>Head retention ({head}%)<input type="range" min="0" max="100" value={head} onChange={event => setHead(Number(event.target.value))}/></label>
-        <label>Normal tail retention ({baseline}%)<input type="range" min="0" max="100" value={baseline}
-          onChange={event => setBaseline(Number(event.target.value))}/></label>
       </div>
-    </section>
-    <div className="panel table"><table><thead><tr><th>Mode</th><th>Selected</th><th>Discarded</th><th>Export payload</th><th>Payload saved</th></tr></thead>
-      <tbody>{policies.map(({ label, fraction }) => <tr key={label}><td>{label}</td><td>{count(volume * fraction)}</td>
-        <td>{count(volume * (1 - fraction))}</td><td>{storage(volume * fraction * size)}</td>
-        <td>{((1 - fraction) * 100).toFixed(1)}%</td></tr>)}</tbody></table></div>
-    <section className="panel"><h2>Tail buffer estimate</h2><p>{count(volume / 3600 * wait)} traces in the decision window, about {storage(volume / 3600 * wait * size)} of trace payload. Database compression, Collector object overhead, and burst traffic can change actual usage.</p></section>
-    <section className="panel"><h2>SDK configuration</h2><p>Use these variables with an OpenTelemetry SDK that supports environment-based sampling. Restart the application to apply the ratio.</p>
-      <pre>{`OTEL_TRACES_SAMPLER=parentbased_traceidratio
-OTEL_TRACES_SAMPLER_ARG=${head / 100}`}</pre></section>
-  </>;
+      <p>Lite applies its own ingest sampling ratio. Set TRACEFORGE_SAMPLING_RATIO=1 on the Lite backend for full Lite retention. Standard mode forwards to a Collector, whose configured processors can further sample traces.</p>
+      {strategy === "tail" && <>
+        <p>Send full eligible telemetry to a Collector distribution with tail_sampling. Route all spans of each trace to the same Collector instance. Add tail_sampling before batch in the traces pipeline and configure its TraceForge exporter. Size its buffer for peak load and keep a separate downstream sampler off if you want these decisions preserved.</p>
+        <pre>{collector}</pre><button onClick={() => void copy(collector)}>Copy Collector processor example</button>
+        <p>At this rate, the decision window holds about {count(volume / 3600 * wait)} traces. Estimates assume equal sizes and independent slow and failure rates.</p>
+        <a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor">Collector tail-sampling setup</a>
+      </>}
+    </details>
+    <p role="status">{feedback}</p>
+  </section>;
 }
