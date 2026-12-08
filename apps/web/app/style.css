@@ -297,7 +297,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .shell .table th, .shell .table td { padding: 9px 11px; }
 .trace-results td:first-child button { font-weight: 620; max-width: 42ch; overflow-wrap: anywhere; }
 .trace-services summary, .timing-summary summary, .timing-inspector summary { cursor: pointer; color: var(--accent); }
-.trace-services ul { margin: 8px 0 0; padding-left: 16px; }
+.trace-services ul { overflow-wrap: anywhere; margin: 8px 0 0; padding-left: 16px; }
 .trace-status { display: inline-flex; align-items: center; gap: 6px; color: var(--success); }
 .trace-status.is-failed { color: var(--error); }
 .trace-status::before, .timeline-legend i { content: ""; width: 7px; height: 7px; border-radius: 100%; background: currentColor; flex: none; }
@@ -306,7 +306,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .inspector-heading { justify-content: space-between; margin-bottom: 8px; }
 .inspector-heading h2 { margin: 0; }
 .timing-summary .timing-facts, .timing-inspector .timing-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); }
-.timing-facts time { display: inline-block; white-space: nowrap; font-size: .85rem; }
+.timing-facts time { display: inline-block; font-size: .85rem; }
 .timing-warning { color: var(--warning); font-size: .83rem; margin-bottom: 8px; }
 .timing-operation button:hover { background: var(--tint); }
 .timing-selected, .timing-row.timing-selected { background: var(--tint); }
@@ -319,10 +319,10 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .timing-badge, .severity-badge { background: var(--tint); color: var(--accent); }
 .severity-high { color: var(--error); }
 .timeline-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 0; margin: 0 0 12px; list-style: none; color: var(--muted); font-size: .8rem; }
-.timeline-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.timeline-legend li { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow-wrap: anywhere; }
 .shell .expanded-timeline { position: fixed; inset: 0; z-index: 30; margin: 0; overflow: auto; border-radius: 0; }
 .expanded-timeline .timing-scroll { max-height: 75vh; }
-.intelligence-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.intelligence-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .intelligence-grid .panel { margin: 0; }
 .intelligence-grid .wide-panel { grid-column: 1 / -1; }
 @media (max-width: 1050px) { .intelligence-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -334,7 +334,17 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .breakdown-panel p { max-width: 78ch; }
 .breakdown-panel .controls { margin-bottom: 10px; }
 .breakdown-panel meter { width: 100px; accent-color: var(--accent); vertical-align: middle; }
-.intelligence-grid .wide-panel { grid-row: 2; }
+.intelligence-controls { align-items: end; gap: 12px 16px; }
+.analysis-window { display: grid; gap: 8px; width: min(100%, 13rem); }
+.analysis-window select { width: 100%; min-width: 0; }
+.analysis-status { min-height: 1.5em; color: var(--muted); }
+.analysis-error p { margin-top: 0; }
+.analysis-placeholder { width: 100%; height: .85em; border-radius: 4px; background: var(--tint); margin: 12px 0; }
+.analysis-placeholder.short { width: 45%; }
+.intelligence-grid .panel { overflow-wrap: anywhere; }
+.intelligence-grid .table { max-height: 28rem; }
+.intelligence-grid td:first-child { min-width: min(46vw, 12rem); max-width: 26rem; white-space: normal; }
+.intelligence-grid td button { overflow-wrap: anywhere; }
 .dependency-viewport { overflow: auto; max-height: 55vh; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; margin-bottom: 12px; }
 .dependency-viewport svg { display: block; }
 .dependency-viewport svg > path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
@@ -344,7 +354,7 @@ pre{border:1px solid var(--line);background:#f2f0fb;padding:16px;border-radius:7
 .failure-chain-node { display: grid; gap: 2px; text-align: start; }
 .failure-chain-node small { color: var(--muted); }
 
-.waterfall-toolbar { display: flex; gap: 7px; align-items: center; margin-bottom: 10px; }
+.waterfall-toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-bottom: 10px; }
 .waterfall-toolbar > button, .waterfall-group button, .waterfall-overflow summary {
   display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0;
 }
