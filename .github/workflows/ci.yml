@@ -125,6 +125,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
       - run: node --test tests/browser/auth.cjs
+      - run: node tests/browser/responsive.cjs
       - name: Configure integration secrets
         run: |
           for key in TRACEFORGE_TOKEN CLICKHOUSE_PASSWORD CLICKHOUSE_READER_PASSWORD POSTGRES_PASSWORD; do

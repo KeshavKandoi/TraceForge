@@ -5,8 +5,10 @@ import { apiRequest } from "../api-request";
 import { useEffect, useState } from "react";
 import { ms, type Span, type SpanTiming } from "./trace-timing";
 
-type Incident = {
-  id: string; service: string; operation: string; severity: string; state: string;
+type Operation = { service: string; operation: string; operation_id?: string; route?: string; destination?: string };
+type OperationCount = Operation & { count: number };
+type Incident = Operation & {
+  id: string; severity: string; state: string;
   first_ms: number; last_ms: number; retained_trace_count: number; traces: string[]; pattern: string;
   timeline?: { trace_id: string; start_ms: number; duration_ms: number; errors: number }[];
   representative_graph?: Investigation["graph"];
@@ -16,15 +18,16 @@ type Model = {
   state: string; version: string; samples: number; minimum_samples: number;
   additional_samples: number; trained_at: string | null; features: string[]; operation_baselines?: number;
 };
-type Finding = {
-  trace_id: string; service: string; operation: string; start_ms: number; duration_ms: number;
+type Finding = Operation & {
+  trace_id: string; start_ms: number; duration_ms: number;
   method: string; anomaly_score: number | null; errors?: number; baseline?: {samples: number; p95: number | null} | null;
 };
 type Overview = {
+  generated_at: string; cache_state: "hit" | "joined" | "computed";
   model: Model; anomaly_trend: { start_ms: number; count: number }[]; investigations: { trace_id: string; description: string }[]; incidents: Incident[]; anomalies: Finding[];
-  regressions: {service: string; operation: string; metric: string; historical_reference: number; elevated_buckets: number}[];
-  summary: {retained_traces: number; capped: boolean; operation_frequency: {operation: string; count: number}[]};
-  sampling: {normal_ratio: number; observed: number; priority: number; anomalous: number; estimated_retained: number; assumptions: string};
+  regressions: (Operation & {metric: string; historical_reference: number; elevated_buckets: number})[];
+  summary: {retained_traces: number; capped: boolean; operation_frequency: OperationCount[]};
+  sampling: {normal_ratio: number; observed: number; priority: number; anomalous: number; estimated_retained: number; assumptions: string; priority_operations?: OperationCount[]};
 };
 export type Investigation = {
   anomaly_score: number | null;
@@ -121,17 +124,50 @@ export function InvestigationPanel({ result, spans, timings, onSpan }: {
   </section>;
 }
 
+function OperationCounts({ items }: { items: OperationCount[] }) {
+  return <ul>{items.map(item => <li key={item.operation_id ?? JSON.stringify([item.service, item.operation])}>
+    {item.operation} · {[item.service, item.route, item.destination].filter(Boolean).join(" · ")} · {item.count} retained traces
+  </li>)}</ul>;
+}
+
+const WINDOWS = {
+  "30": "Last 30 minutes", "60": "Last hour", "360": "Last 6 hours", "1440": "Last 24 hours",
+};
+
+function OverviewSkeleton() {
+  return <div aria-hidden="true">
+    <div className="metrics intelligence-metrics">
+      {["Retained traces analyzed", "Detected anomalies", "Open incidents", "Sustained regressions"].map(label =>
+        <section className="panel metric" key={label}><span>{label}</span><div className="analysis-placeholder short" /></section>)}
+    </div>
+    <div className="intelligence-grid">
+      {["Model readiness", "Anomaly activity", "Anomalous traces", "Incidents"].map(title =>
+        <section className="panel" key={title}><h2>{title}</h2>
+          <div className="analysis-placeholder" /><div className="analysis-placeholder short" />
+        </section>)}
+    </div>
+  </div>;
+}
+
 export default function Intelligence({ onTrace }: { onTrace: (traceId: string) => void }) {
-  const [minutes, setMinutes] = useState("60");
+  const [selection, setSelection] = useState<{ minutes: keyof typeof WINDOWS; refresh: boolean }>({ minutes: "60", refresh: false });
+  const { minutes, refresh } = selection;
   const [revision, setRevision] = useState(0);
-  const [data, setData] = useState<Overview>();
+  const [result, setResult] = useState<{ window: keyof typeof WINDOWS; data: Overview }>();
+  const data = result?.data;
+  const canDetectAnomalies = data?.model.state === "ready" && data.summary.retained_traces > 0;
+  const canAssessRegressions = !!data?.model.operation_baselines && data.summary.retained_traces > 0;
+  const previousWindow = !!result && result.window !== minutes;
+  const refreshAnalysis = () => {
+    setSelection({ minutes, refresh: true });
+  };
   const [incidentId, setIncidentId] = useState("");
   const [incident, setIncident] = useState<Incident>();
   const [filter, setFilter] = useState("");
   const [incidentState, setIncidentState] = useState("");
   const [severity, setSeverity] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -140,15 +176,15 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
     if (incidentId) {
       setIncident(undefined);
       intelligence<Incident>(`incidents/${incidentId}`, { signal: controller.signal })
-        .then(setIncident).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
+        .then(value => { if (!controller.signal.aborted) setIncident(value); }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     } else {
-      intelligence<Overview>(`overview?minutes=${minutes}`, { signal: controller.signal })
-        .then(setData).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
+      intelligence<Overview>(`overview?minutes=${minutes}&refresh=${refresh}`, { signal: controller.signal })
+        .then(value => { if (!controller.signal.aborted) setResult({ window: minutes, data: value }); }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); })
         .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     }
     return () => controller.abort();
-  }, [minutes, revision, incidentId]);
+  }, [selection, minutes, refresh, revision, incidentId]);
 
   async function updateState(state: string) {
     if (!incident) return;
@@ -165,17 +201,35 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
   }
 
   return <>
-    <div className="controls">
-      {incidentId ? <button onClick={() => setIncidentId("")}>All incidents</button> : <>
-        <label>Analysis window <select value={minutes} onChange={event => setMinutes(event.target.value)}>
-          <option value="30">Last 30 minutes</option><option value="60">Last hour</option>
-          <option value="360">Last 6 hours</option><option value="1440">Last 24 hours</option>
-        </select></label>
-        <button disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh analysis</button>
+    <div className="controls intelligence-controls">
+      {incidentId ? <button onClick={() => {
+        setSelection({ minutes, refresh: false });
+        setIncidentId("");
+      }}>All incidents</button> : <>
+        <div className="analysis-window">
+          <label htmlFor="intelligence-window">Analysis window</label>
+          <select id="intelligence-window" value={minutes} onChange={event => {
+            setBusy(true);
+            setSelection({ minutes: event.target.value as keyof typeof WINDOWS, refresh: false });
+          }}>
+            {Object.entries(WINDOWS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </div>
+        <button disabled={busy} onClick={refreshAnalysis}>Refresh analysis</button>
       </>}
     </div>
-    {error && <p role="alert">{error}</p>}
-    {busy && <p role="status">Analyzing retained telemetry…</p>}
+    {error && <div className="panel analysis-error">
+      <p role="alert">{error}</p>
+      <button onClick={incidentId ? () => setRevision(value => value + 1) : refreshAnalysis}>Retry</button>
+    </div>}
+    <p role="status" className="analysis-status">
+      {busy ? (incidentId ? "Loading incident…" : `Analyzing retained telemetry for ${WINDOWS[minutes].toLowerCase()}…`) :
+        !error && !incidentId && result ? (data?.cache_state === "hit" ? "Cached analysis ready." : "Analysis ready.") : ""}
+      {!incidentId && result && <> {previousWindow ? `Showing previous window: ${WINDOWS[result.window]}.` :
+        busy || error ? "Showing the last completed analysis." : ""} {data?.generated_at &&
+          <>Completed <time dateTime={data.generated_at}>{new Date(data.generated_at).toLocaleString()}</time>.</>}</>}
+    </p>
+    {!incidentId && !data && busy && <OverviewSkeleton />}
     {incidentId ? incident && <section className="panel">
       <h2>{incident.operation}</h2>
       <p>{incident.service} · {incident.severity} · {incident.state}</p>
@@ -213,15 +267,15 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       <div className="metrics intelligence-metrics">
         {[
           ["Retained traces analyzed", `${data.summary.retained_traces}${data.summary.capped ? " (sample capped)" : ""}`],
-          ["Detected anomalies", data.anomalies.length],
+          ["Detected anomalies", canDetectAnomalies ? data.anomalies.length : "Unavailable"],
           ["Open incidents", data.incidents.filter(item => item.state === "open").length],
-          ["Sustained regressions", data.regressions.length],
+          ["Sustained regressions", canAssessRegressions ? data.regressions.length : "Unavailable"],
         ].map(([label, value]) => <section className="panel metric" key={label}><span>{label}</span><strong>{value}</strong></section>)}
       </div>
       <div className="intelligence-grid">
       <section className="panel">
         <h2>Model readiness</h2>
-        <p>Isolation Forest · {data.model.samples} historical samples · {data.model.operation_baselines ?? 0} operation baselines ready</p>
+        <p>Isolation Forest · {data.model.state === "ready" ? "Ready" : "Insufficient history"} · {data.model.samples} historical samples · {data.model.operation_baselines ?? 0} operation baselines ready</p>
         {data.model.trained_at ? <p>Last trained {new Date(data.model.trained_at).toLocaleString()}</p> :
           <p>At least {data.model.additional_samples} more historical samples are needed to train this model.</p>}
         <small>{data.model.features.join(" · ")} · Clustering uses DBSCAN. Cold-start findings require observed failures or adequate statistical history.</small>
@@ -237,7 +291,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             <option value="">All severities</option><option value="high">High</option><option value="warning">Warning</option>
           </select>
         </div>
-        {data.incidents.length > 0 && <div className="table"><table>
+        {data.incidents.length > 0 && <div className="table" tabIndex={0} role="region" aria-label="Incident results"><table>
           <thead><tr><th>Incident</th><th>Severity</th><th>Status</th><th>Retained traces</th><th>First observed</th><th>Last observed</th></tr></thead>
           <tbody>{data.incidents.filter(item => (!severity || item.severity === severity) && (!incidentState || item.state === incidentState)
             && `${item.service} ${item.operation}`.toLowerCase().includes(filter.toLowerCase())).map(item => <tr key={item.id}>
@@ -262,10 +316,9 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
               style={{ width: `${bucket.count * 100 / Math.max(...data.anomaly_trend.map(item => item.count))}%` }}/></span>
             <span>{bucket.count}</span>
           </button>)}
-        </div> : <p>No anomalies available for the chart.</p>}
+        </div> : <p>{canDetectAnomalies ? "No anomalies to chart." : "Anomaly detection needs current telemetry and a trained model."}</p>}
         <h3>Most observed operations</h3>
-        {!!data.summary.operation_frequency.length && <ul>{data.summary.operation_frequency.map(item =>
-          <li key={item.operation}>{item.operation} · {item.count} retained traces</li>)}</ul>}
+        {!!data.summary.operation_frequency.length && <OperationCounts items={data.summary.operation_frequency}/>}
       </section>
       <section className="panel">
         <h2>Recent investigations</h2>
@@ -277,13 +330,13 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
           </tr>)}</tbody>
         </table></div>}
       </section>
-      <section className="panel">
+      <section className="panel wide-panel">
         <h2>Anomalous traces</h2>
-        {!data.anomalies.length && <p>No anomalies were detected in the retained analysis sample.</p>}
-        {!!data.anomalies.length && <div className="table"><table>
+        {!data.anomalies.length && <p>{canDetectAnomalies ? "No anomalies were detected in this retained sample." : "Anomaly detection is unavailable for this sample."}</p>}
+        {!!data.anomalies.length && <div className="table" tabIndex={0} role="region" aria-label="Anomalous trace results"><table>
           <thead><tr><th>Operation</th><th>Observed</th><th>Historical P95</th><th>Detection</th><th>Recorded status</th></tr></thead>
           <tbody>{data.anomalies.slice(0, 24).map(item => <tr key={item.trace_id}>
-            <td><button onClick={() => onTrace(item.trace_id)}>{item.operation}</button><small>{item.service}</small></td>
+            <td><button onClick={() => onTrace(item.trace_id)}>{item.operation}</button><small>{[item.service, item.route, item.destination].filter(Boolean).join(" · ")}</small></td>
             <td>{item.duration_ms.toFixed(2)} ms</td>
             <td>{item.baseline && item.baseline.samples >= 40 && item.baseline.p95 !== null ? `${item.baseline.p95.toFixed(2)} ms` : "Insufficient history"}</td>
             <td>{item.method.replaceAll("_", " ")}{item.anomaly_score != null && <small>Score {item.anomaly_score.toFixed(3)}</small>}</td>
@@ -292,9 +345,9 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       </section>
       <section className="panel">
         <h2>Sustained performance changes</h2>
-        {!data.regressions.length && <p>No sustained changes met the evidence threshold.</p>}
-        <ul>{data.regressions.map(item => <li key={JSON.stringify([item.service, item.operation, item.metric])}>
-          {item.service} · {item.operation} · {item.metric.replaceAll("_", " ")} · {item.elevated_buckets} elevated windows.
+        {!data.regressions.length && <p>{canAssessRegressions ? "No sustained changes met the evidence threshold." : "Regression detection needs comparable operation history and current telemetry."}</p>}
+        <ul>{data.regressions.map(item => <li key={JSON.stringify([item.operation_id ?? item.service, item.operation, item.metric])}>
+          {[item.service, item.operation, item.route, item.destination].filter(Boolean).join(" · ")} · {item.metric.replaceAll("_", " ")} · {item.elevated_buckets} elevated windows.
           {" "}Historical {item.metric === "error_rate" ? `error rate ${(item.historical_reference*100).toFixed(1)}%`
             : `P95 ${item.historical_reference.toFixed(2)} ms`}
         </li>)}</ul>
@@ -330,6 +383,10 @@ export function SamplingRecommendations({ data }: { data?: Overview["sampling"] 
       <meter className="sampling-meter" aria-label="Estimated retained fraction" min={0} max={recommendation.observed} value={recommendation.estimated_retained}/>
       <p>Estimated retention {recommendation.estimated_retained} / {recommendation.observed}, a reduction of {((1-recommendation.estimated_retained/recommendation.observed)*100).toFixed(1)}%. Priority traces {recommendation.priority}, including {recommendation.anomalous} anomalies.</p>
       <small>{recommendation.assumptions}</small>
+      {!!recommendation.priority_operations?.length && <>
+        <h3>Priority operations</h3>
+        <OperationCounts items={recommendation.priority_operations}/>
+      </>}
     </> : <p>Send retained telemetry before estimating a sampling policy.</p>)}
   </section>;
 }
