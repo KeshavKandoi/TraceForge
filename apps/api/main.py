@@ -130,6 +130,7 @@ class TraceRow(BaseModel):
     http_method: str | None = None
     handler: str | None = None
     operation_outcome: str | None = None
+    business_outcome: str | None = None
     root_service: str | None = None
     services: list[str]
     duration_ms: float

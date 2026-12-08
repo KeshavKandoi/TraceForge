@@ -23,6 +23,8 @@ ROOT_ORDER = "(not empty(ParentSpanId), Timestamp, SpanId)"
 # Match only fixed GitHub API endpoint templates and recorded HTTP methods.
 GITHUB_OPERATIONS = {
     ("GET", "/user"): "Get authenticated user",
+    ("GET", "/user/repos"): "Fetch repositories",
+    ("GET", "/{account_type}/{account}/repos"): "Fetch repositories",
     ("POST", "/graphql"): "GraphQL request",
     ("GET", "/installation/repositories"): "List installation repositories",
     ("GET", "/repos/{owner}/{repo}"): "Get repository",
@@ -89,7 +91,12 @@ OPERATION_CONTEXT = f"""
     arrayElement(tf_segments, -2) AS tf_parent,
     {ATTR}['traceforge.operation.name'] AS tf_business,
     length(tf_business) <= 64 AND match(tf_business, '^[a-z]+([._][a-z]+){{1,7}}$') AS tf_has_business,
-    multiIf({ERROR} OR tf_status >= 400, 'failed', tf_status = 202, 'accepted',
+    if(tf_job, {ATTR}['traceforge.job.execution'], '') AS tf_execution,
+    if(tf_job AND {ATTR}['traceforge.job.business_outcome'] IN ('completed', 'failed'),
+       {ATTR}['traceforge.job.business_outcome'], '') AS tf_business_outcome,
+    multiIf(tf_execution = 'cancelled', 'cancelled',
+       {ERROR} OR tf_status >= 400 OR tf_execution = 'failed', 'failed',
+       tf_execution = 'completed', 'execution_completed', tf_status = 202, 'accepted',
        tf_status = 304, 'not_modified', tf_status IN (301, 302, 303, 307, 308), 'redirected',
        tf_status >= 300, 'http_3xx', tf_status >= 200, 'http_ok',
        lower(toString(StatusCode)) IN ('ok', 'status_code_ok'), 'completed', 'unconfirmed') AS tf_outcome,
@@ -104,7 +111,19 @@ OPERATION_CONTEXT = f"""
        {ATTR}['traceforge.span.original_name'], toString(SpanName)) AS tf_recorded_name,
     multiIf(tf_has_business OR {ATTR}['traceforge.operation.source'] = 'explicit', 'explicit',
        not empty(tf_category), 'automatic', 'recorded') AS tf_source,
-    if(tf_destination = 'api.github.com' AND {HOST} = 'api.github.com', multiIf({GITHUB_LABEL}, ''), '') AS tf_external_operation,
+    multiIf(tf_destination = 'api.github.com', multiIf({GITHUB_LABEL}, ''),
+       endsWith(tf_destination, '.supabase.co') AND tf_method = 'POST' AND tf_route = '/auth/v1/token', 'Supabase · Request authentication token',
+       endsWith(tf_destination, '.supabase.co') AND tf_method = 'GET' AND tf_route = '/rest/v1/{{table}}', 'Supabase · Retrieve records',
+       tf_destination IN ('www.googleapis.com', 'googleapis.com', 'calendar.googleapis.com') AND
+          tf_method = 'GET' AND tf_route = '/calendar/v3/calendars/{{calendar}}/events', 'Google Calendar · Fetch events',
+       tf_destination IN ('www.googleapis.com', 'googleapis.com', 'gmail.googleapis.com') AND
+          tf_method = 'POST' AND tf_route = '/gmail/v1/users/{{user}}/messages/send', 'Gmail · Send email',
+       tf_destination = 'generativelanguage.googleapis.com' AND tf_method = 'POST' AND
+          tf_route = '/v1/models/{{model}}:generateContent', 'Gemini · Generate response', '') AS tf_external_operation,
+    if(tf_kind IN ('internal', 'span_kind_internal') AND
+       {ATTR}['traceforge.framework.operation'] IN ('asgi.receive', 'asgi.send') AND
+       {ATTR}['asgi.event.type'] IN ('http.request', 'http.disconnect', 'http.response.start', 'http.response.body', 'http.response.trailers'),
+       {ATTR}['traceforge.framework.operation'], '') AS tf_framework,
     multiIf(tf_preflight, 'CORS preflight',
        tf_method = 'OPTIONS', 'Check endpoint options',
        tf_method = 'POST' AND tf_leaf IN ('login', 'log-in', 'signin', 'sign-in'), 'Sign-in request',
@@ -133,12 +152,15 @@ OPERATION_CONTEXT = f"""
        tf_source = 'explicit', toString(SpanName),
        tf_job, if(empty(tf_job_function), 'Run scheduled job',
           concat(upper(substring(tf_job_function, 1, 1)), replaceAll(substring(tf_job_function, 2), '_', ' '))),
+       tf_framework = 'asgi.receive', 'ASGI request receive',
+       tf_framework = 'asgi.send', 'ASGI response send',
+       tf_db = 'redis' AND tf_db_verb IN ('GET', 'MGET', 'HGET'), 'Redis · Retrieve value',
        not empty(tf_db), if(empty(tf_db_verb), concat(tf_db, ' operation'), concat(tf_db_verb, ' · ', tf_db)),
        not empty(tf_external_operation), tf_external_operation,
        not empty(tf_method), concat(tf_http_label,
          if(tf_http_label IN ('Read endpoint', 'Submit endpoint request', 'Replace endpoint resource',
            'Update endpoint resource', 'Delete endpoint resource', 'Check endpoint headers', 'HTTP request')
-           AND not empty(tf_route), concat(' · ', tf_route), ''),
+           AND not empty(tf_route) AND (tf_route = '/' OR not empty(tf_segments)), concat(' · ', tf_route), ''),
          if(empty(tf_destination), '', concat(' · ', tf_destination))),
        toString(SpanName)) AS tf_operation
 
@@ -207,6 +229,7 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
           argMin(tf_method, {ROOT_ORDER}) AS http_method,
           argMin(tf_handler, {ROOT_ORDER}) AS handler,
           argMin(tf_outcome, {ROOT_ORDER}) AS operation_outcome,
+          argMin(tf_business_outcome, {ROOT_ORDER}) AS business_outcome,
           argMinIf(toString(ServiceName), (Timestamp, SpanId), empty(ParentSpanId)) AS root_service,
           arraySort(groupUniqArray(ServiceName)) AS services,
           (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms,
@@ -228,6 +251,7 @@ SPAN_QUERY = f"""
       tf_category AS operation_category, tf_source AS operation_source,
       tf_route AS route, tf_destination AS destination, nullIf(tf_status, 0) AS http_status,
       tf_method AS http_method, tf_handler AS handler, tf_outcome AS operation_outcome,
+      tf_business_outcome AS business_outcome, tf_framework AS framework_operation,
       toString({STAMP}) AS start_ns,
       toString({TRACE_END}) AS end_ns, {DURATION} / 1000000 AS duration_ms,
       {ERROR} AS failed, SpanAttributes AS attributes,
