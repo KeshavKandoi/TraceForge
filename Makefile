@@ -1,4 +1,4 @@
-.PHONY: up lite demo preview init verify config test node-runtime test-node-runtime
+.PHONY: up lite demo preview init verify config test node-runtime test-node-runtime sync-node-runtime
 up: init
 	docker compose up --build -d
 lite:
@@ -27,3 +27,6 @@ node-runtime:
 	docker build -t traceforge-node:22 runtimes/node
 test-node-runtime: node-runtime
 	docker run --rm --network none --mount "type=bind,source=$(CURDIR)/runtimes/node/smoke.cjs,target=/app/smoke.cjs,readonly" traceforge-node:22 node /app/smoke.cjs
+
+sync-node-runtime:
+	cp runtimes/node/preload.cjs apps/web/public/traceforge.cjs

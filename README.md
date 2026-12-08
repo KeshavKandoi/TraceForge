@@ -59,7 +59,7 @@ Sign in to the hosted application and open **Workspace → Integrations**. Selec
 
 ### Node.js
 
-Use Node.js 22. Install the package in your application directory.
+Use Node.js 22.15 or later in the 22.x release line. Install the package in your application directory.
 
 ```sh
 npm install @traceforge-cloud/node
@@ -75,18 +75,25 @@ Next.js App Router, package-manager options and integration with existing provid
 Use Python 3.10 or later, with the application’s virtual environment active.
 
 ```sh
-pip install traceforge-observability
+python -m pip install traceforge-observability
+python -m pip check
 traceforge-run uvicorn main:app
 ```
 
 For Flask, use `traceforge-run flask --app app run`. For Django development, use
 `traceforge-run python manage.py runserver`. For a script, use
 `traceforge-run python app.py`. The launcher loads `.env` from the current directory
-and gives inherited environment variables precedence.
+and gives inherited environment variables precedence. See the [Python integration guide](runtimes/python/README.md).
 
 ### Existing OpenTelemetry
 
 Choose **OpenTelemetry** in Integrations and copy its OTLP settings. Use an initialized exporter that supports HTTP/protobuf, the traces endpoint, the Bearer authorization header, and uncompressed requests. Restart your application with these settings. No additional package is required.
+
+### Verify trace delivery
+
+Use the SDK's diagnostic to submit a uniquely identified trace, then verify its
+ID and service in **Workspace → Integrations**. See the
+[compatibility matrix, troubleshooting and release instructions](docs/sdk-integration.md).
 
 ## Waterfall and execution timing
 

@@ -1,6 +1,6 @@
 # TraceForge for Node.js
 
-Install the SDK in a Node.js 22 application.
+Install the SDK in a Node.js 22.x application running 22.15 or later.
 
 ```sh
 npm install @traceforge-cloud/node
@@ -202,3 +202,28 @@ for errors, slow traces, and a share of ordinary traces. Sampling Studio
 shows estimates. Applying a policy requires SDK, ingestion, or Collector
 configuration. A Lite receipt with zero retained spans is distinct from
 an authentication, network, or storage failure.
+
+## Diagnose a connection
+
+With 0.1.4 installed, run the following in the configured application directory.
+
+```sh
+npm exec --no -- traceforge doctor
+npm exec --no -- traceforge doctor --send
+```
+
+With pnpm or Yarn, use `pnpm exec traceforge doctor --send` or
+`yarn run traceforge doctor --send`. With pnpm 12, review any blocked
+dependency scripts and follow your project’s `allowBuilds` policy. The tested
+package works with the `protobufjs` install script denied. The first command checks local configuration. The
+second sends one synthetic span and reports whether ingestion acknowledged it.
+Lite can report storage synchronously. Standard uses a collector, so check
+the exact trace ID in **Workspace → Integrations** after processing. To verify
+real application instrumentation, also generate a normal request and find the
+new service span in Trace Explorer.
+
+Node 20, Node 24 and the native Bun runtime are outside the package’s support
+range. Bun 1.4.5 installed the tarball and ran the diagnostic command under
+Node.js 22. Run the application on Node.js when using Bun to install dependencies.
+Run `make sync-node-runtime` after editing the canonical preload. CI checks the
+public download against the package source byte for byte.
