@@ -593,6 +593,16 @@ server.listen(0, "127.0.0.1", () => console.log("PORT " + server.address().port)
         assert analysis_response.status_code == 200, analysis_response.text
         analysis = analysis_response.json()
         assert set(analysis["graph"]["services"]) == {"rca-gateway", "rca-payment", "rca-database"}
+        spans = detail["spans"]
+        by_id = {span["span_id"]: span for span in spans}
+        origins = [span for span in spans if not span["parent_id"]]
+        assert len(origins) == 1 and origins[0]["service"] == "rca-gateway"
+        for span in spans:
+            if span["parent_id"]:
+                assert span["parent_id"] in by_id
+            if span["kind"].lower() == "server" and span["parent_id"]:
+                assert by_id[span["parent_id"]]["kind"].lower() == "client"
+        print(f"Distributed {name}: {trace_id} / {len({span['service'] for span in spans})} services")
         captures[name] = {"detail": detail, "analysis": analysis}
         if name == "fast":
             assert not analysis["significant_issue"]
@@ -604,6 +614,10 @@ server.listen(0, "127.0.0.1", () => console.log("PORT " + server.address().port)
             assert 1650 <= analysis["graph"]["duration_ms"] < 3000
         if name == "parallel":
             assert analysis["graph"]["parallel_parent_count"] >= 1
+    graph = api.get("/api/v1/services/graph").json()
+    assert {("rca-gateway", "rca-payment"), ("rca-payment", "rca-database")} <= {
+        (edge["source"], edge["target"]) for edge in graph["edges"]
+    }
     capture = os.getenv("TRACEFORGE_TEST_TIMING_CAPTURE")
     if capture:
         Path(capture).write_text(json.dumps(captures))

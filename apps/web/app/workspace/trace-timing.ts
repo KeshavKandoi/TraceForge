@@ -8,6 +8,8 @@ export type OperationContext = {
   http_method?: string | null;
   handler?: string | null;
   operation_outcome?: string | null;
+  business_outcome?: string | null;
+  framework_operation?: string | null;
 };
 
 export type Span = OperationContext & {
@@ -191,6 +193,8 @@ export function operationOutcome(outcome: string | null | undefined, failed: boo
     case "http_3xx": return "HTTP 3xx";
     case "http_ok": return "HTTP succeeded";
     case "completed": return "Completed";
+    case "execution_completed": return "Execution completed";
+    case "cancelled": return "Cancelled";
     default: return failed ? "Trace contains errors" : "Outcome unconfirmed";
   }
 }

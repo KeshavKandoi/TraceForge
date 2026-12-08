@@ -25,7 +25,8 @@ GITHUB_PATHS = (
     (r"/repos/[^/]+/[^/]+/git/(?:refs|blobs|trees|commits)", None),
     (r"/repos/[^/]+/[^/]+/actions/workflows/[^/]+/dispatches", "/repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches"),
     (r"/repos/[^/]+/[^/]+", "/repos/{owner}/{repo}"),
-    (r"/(?:user|graphql|installation/repositories)", None),
+    (r"/(?:user|user/repos|graphql|installation/repositories)", None),
+    (r"/(?:users|orgs)/[^/]+/repos", "/{account_type}/{account}/repos"),
 )
 
 
@@ -82,6 +83,24 @@ def github_path(path):
     return None
 
 
+EXTERNAL_PATHS = (
+    (r".+\.supabase\.co", r"/auth/v1/token/?", "/auth/v1/token"),
+    (r".+\.supabase\.co", r"/rest/v1/[^/]+/?", "/rest/v1/{table}"),
+    (r"(?:www\.)?googleapis\.com|calendar\.googleapis\.com", r"/calendar/v3/calendars/[^/]+/events/?", "/calendar/v3/calendars/{calendar}/events"),
+    (r"(?:www\.)?googleapis\.com|gmail\.googleapis\.com", r"/gmail/v1/users/[^/]+/messages/send/?", "/gmail/v1/users/{user}/messages/send"),
+    (r"generativelanguage\.googleapis\.com", r"/v1(?:beta)?/models/[^/:]+:generateContent/?", "/v1/models/{model}:generateContent"),
+)
+
+
+def external_path(host, path):
+    if host == "api.github.com":
+        return github_path(path)
+    for domain, pattern, template in EXTERNAL_PATHS:
+        if host and re.fullmatch(domain, host) and re.fullmatch(pattern, path):
+            return template
+    return None
+
+
 def safe_attributes(source, kind, product, request_evidence=None):
     result = {}
     for key in ("http.method", "http.request.method"):
@@ -121,7 +140,7 @@ def safe_attributes(source, kind, product, request_evidence=None):
             if url and url.scheme in ("http", "https") and not (url.username or url.password):
                 path = url.path
             if isinstance(path, str) and len(path) <= 8192:
-                known = github_path(path.split("?", 1)[0].split("#", 1)[0]) if result.get("server.address") == "api.github.com" else None
+                known = external_path(result.get("server.address"), path.split("?", 1)[0].split("#", 1)[0])
                 template = known or path_shape(path)
                 if template:
                     result["traceforge.http.path_template"] = template
@@ -141,7 +160,20 @@ def safe_attributes(source, kind, product, request_evidence=None):
             verb = tokens[0] if tokens else None
         if isinstance(verb, str) and verb.upper() in DB_VERBS:
             result["db.operation.name"] = verb.upper()
+    event = source.get("asgi.event.type")
+    if kind == "INTERNAL" and event in ("http.request", "http.disconnect", "http.response.start", "http.response.body", "http.response.trailers"):
+        result["asgi.event.type"] = event
     if product == "apscheduler":
+        for key, allowed in {
+            "traceforge.job.execution": ("completed", "failed", "cancelled"),
+            "traceforge.job.business_outcome": ("completed", "failed"),
+            "error.type": ("TimeoutError", "ConnectionError", "ValueError", "RuntimeError", "CancelledError", "Exception"),
+        }.items():
+            if source.get(key) in allowed:
+                result[key] = source[key]
+        attempt = source.get("traceforge.job.attempt")
+        if type(attempt) is int and 1 <= attempt <= 10000:
+            result["traceforge.job.attempt"] = attempt
         result["traceforge.job.system"] = "apscheduler"
         task = source.get("traceforge.job.function")
         if isinstance(task, str) and len(task) <= 64 and re.fullmatch(r"[a-z]+(?:_[a-z]+)*", task) and not PRIVATE_NAME.search(task):

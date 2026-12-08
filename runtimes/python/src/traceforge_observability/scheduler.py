@@ -1,6 +1,8 @@
 """Trace actual APScheduler 3 job calls, inside their execution context."""
 
 import inspect
+from asyncio import CancelledError
+from contextlib import contextmanager
 from importlib.metadata import version
 
 from opentelemetry import trace
@@ -27,16 +29,32 @@ def execution(func):
     )
 
 
+@contextmanager
+def observe_execution(func):
+    with execution(func) as span:
+        try:
+            yield
+        except CancelledError:
+            span.set_attribute("traceforge.job.execution", "cancelled")
+            span.set_attribute("error.type", "CancelledError")
+            raise
+        except Exception as error:
+            span.set_attribute("traceforge.job.execution", "failed")
+            safe_types = (TimeoutError, ConnectionError, ValueError, RuntimeError)
+            kind = next((cls.__name__ for cls in safe_types if isinstance(error, cls)), "Exception")
+            span.set_attribute("error.type", kind)
+            span.set_status(trace.StatusCode.ERROR)
+            raise
+        else:
+            span.set_attribute("traceforge.job.execution", "completed")
+
+
 def run_job(job, jobstore_alias, run_times, logger_name):
     from apscheduler.executors.base import run_job as run
 
     def invoke(*args, **kwargs):
-        with execution(job.func) as span:
-            try:
-                return job.func(*args, **kwargs)
-            except Exception:
-                span.set_status(trace.StatusCode.ERROR)
-                raise
+        with observe_execution(job.func):
+            return job.func(*args, **kwargs)
 
     return run(JobCall(job, invoke), jobstore_alias, run_times, logger_name)
 
@@ -54,12 +72,8 @@ def instrument():
 
     async def run_coroutine_job(job, jobstore_alias, run_times, logger_name):
         async def invoke(*args, **kwargs):
-            with execution(job.func) as span:
-                try:
-                    return await job.func(*args, **kwargs)
-                except Exception:
-                    span.set_status(trace.StatusCode.ERROR)
-                    raise
+            with observe_execution(job.func):
+                return await job.func(*args, **kwargs)
 
         return await original_coroutine_runner(JobCall(job, invoke), jobstore_alias, run_times, logger_name)
 

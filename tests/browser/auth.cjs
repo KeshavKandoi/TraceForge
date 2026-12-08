@@ -271,12 +271,20 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByLabel("Existing NODE_OPTIONS (optional)").waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
   await page.getByLabel("Package manager").selectOption("pnpm");
-  await page.getByText("pnpm add @traceforge-cloud/node@0.1.6", { exact: true }).waitFor();
+  await page.getByText("pnpm add @traceforge-cloud/node@0.1.7", { exact: true }).waitFor();
   await page.getByRole("radio", { name: /Python/ }).check();
   await page.getByLabel("Application").selectOption("flask");
   await page.getByLabel("Package manager").selectOption("uv");
-  await page.getByText('uv add "traceforge-observability[flask]>=0.1.3,<0.2"', { exact: true }).waitFor();
+  await page.getByText('uv add "traceforge-observability[flask]>=0.1.4,<0.2"', { exact: true }).waitFor();
   await page.getByText("uv run traceforge-run python -m flask --app YOUR_MODULE run", { exact: true }).waitFor();
+  await page.getByLabel("Deployment").selectOption("render-docker");
+  await page.getByText(/update your application Dockerfile/i).waitFor();
+  await page.getByRole("button", { name: "Copy Dockerfile example" }).waitFor();
+  await page.getByLabel("Deployment").selectOption("compose");
+  await page.getByText(/docker compose up -d --build YOUR_SERVICE/).waitFor();
+  await page.getByLabel("Deployment").selectOption("render-native");
+  await page.getByText(/prefix the existing Render Start Command/i).waitFor();
+
   await page.getByRole("radio", { name: /OpenTelemetry/ }).check();
   await page.getByText(/keep the existing provider, sampler, and instrumentation/).waitFor();
 

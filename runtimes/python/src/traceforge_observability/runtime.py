@@ -75,6 +75,9 @@ class Sanitize(SpanProcessor):
         elif method and span.name in (method, f"HTTP {method}", f"{method} {route}" if route else method):
             name = f"HTTP {method}"
             attributes["traceforge.span.original_name"] = span.name
+        elif attributes.get("asgi.event.type") and span.name.endswith((" http receive", " http send")):
+            name = "ASGI request receive" if span.name.endswith(" http receive") else "ASGI response send"
+            attributes["traceforge.framework.operation"] = "asgi.receive" if name.endswith("receive") else "asgi.send"
         elif product == "apscheduler":
             name = "APScheduler job"
         elif product == "application" and not method and not attributes.get("db.system.name") and static_name(span.name):

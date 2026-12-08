@@ -95,6 +95,11 @@ function SpanInspector({ entry, timing, traceId, utc, onSelect, onDismiss }: {
     {tab === "Overview" && <>
       <Facts items={[
         ["Outcome", operationOutcome(span.operation_outcome, span.failed)],
+        ...(span.operation_category === "Background job" ? [
+          ["Scheduler", span.attributes?.["traceforge.job.system"] ?? "Unavailable"],
+          ["Business outcome", span.business_outcome === "completed" ? "Completion confirmed" :
+            span.business_outcome === "failed" ? "Failure recorded" : "Unconfirmed"],
+        ] as [string, string][] : []),
         ...(span.http_status ? [["HTTP status", String(span.http_status)] as [string, string]] : []),
         ...(span.operation_category ? [["Operation type", span.operation_category] as [string, string]] : []),
         ["Naming", span.operation_source === "explicit" ? "Application-defined" :
@@ -196,6 +201,7 @@ function ExecutionBreakdown({timing, onSelect}: {timing: TraceTiming; onSelect: 
 export default function SpanTimeline({ timing, traceId, selected, onSelect, onDismiss, critical, utc }: {
   timing: TraceTiming; traceId: string; selected?: Span; onSelect: (span: Span) => void; onDismiss: () => void; critical?: string[]; utc: boolean;
 }) {
+  const [hideFramework, setHideFramework] = useState(false);
   const [view, setView] = useState<"waterfall" | "table">("waterfall");
   const [zoom, setZoom] = useState(1);
   const [closed, setClosed] = useState<Set<string>>(new Set());
@@ -227,7 +233,10 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
   const rows = timing.hierarchy.filter(row => {
     const concealed = !!row.parent && ((closed.has(row.parent) && !opened.has(row.parent)) || hidden.has(row.parent));
     if (concealed) hidden.add(row.id);
-    return search.trim() ? matches(timing.byId.get(row.id)!) : !concealed;
+    const span = timing.byId.get(row.id)!;
+    const frameworkLeaf = span.framework_operation && !timing.timings.get(row.id)?.children.length;
+    return !(hideFramework && frameworkLeaf && selected?.span_id !== row.id) &&
+      (search.trim() ? matches(span) : !concealed);
   });
   const hierarchy = new Map(rows.map(row => [row.id, row]));
   const lastChild = new Map(rows.map(row => [row.parent, row.id]));
@@ -280,6 +289,7 @@ export default function SpanTimeline({ timing, traceId, selected, onSelect, onDi
           <label className="waterfall-search"><Search size={15} aria-hidden="true"/>
             <input aria-label="Find spans in waterfall" placeholder="Find spans" value={search} onChange={event => setSearch(event.target.value)}/>
           </label>
+          <label><input type="checkbox" checked={hideFramework} onChange={event => setHideFramework(event.target.checked)}/> Hide ASGI transport spans</label>
           <div className="waterfall-group" role="group" aria-label="Timeline zoom">
             <button aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(value => Math.max(1, value / 2))}><ZoomOut size={16}/></button>
             <span className="waterfall-zoom" aria-live="polite">{zoom}×</span>

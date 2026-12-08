@@ -3,11 +3,11 @@
 Install the SDK in a Node.js 22.x application running 22.15 or later.
 
 ```sh
-npm install @traceforge-cloud/node@0.1.6
+npm install @traceforge-cloud/node@0.1.7
 ```
 
-Use `pnpm add @traceforge-cloud/node@0.1.6`, `yarn add @traceforge-cloud/node@0.1.6`,
-or `bun add @traceforge-cloud/node@0.1.6` to install with those package managers.
+Use `pnpm add @traceforge-cloud/node@0.1.7`, `yarn add @traceforge-cloud/node@0.1.7`,
+or `bun add @traceforge-cloud/node@0.1.7` to install with those package managers.
 Start the application with Node.js. Express and PostgreSQL instrumentation
 are optional dependencies. HTTP and native fetch instrumentation also work
 when the app omits optional dependencies. TraceForge keeps its OpenTelemetry
@@ -217,7 +217,7 @@ an authentication, network, or storage failure.
 
 ## Diagnose a connection
 
-With 0.1.6 installed, run the following in the configured application directory.
+With 0.1.7 installed, run the following in the configured application directory.
 
 ```sh
 npm exec --no -- traceforge doctor

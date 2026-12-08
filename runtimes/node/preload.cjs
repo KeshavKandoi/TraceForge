@@ -468,7 +468,7 @@ function pathShape(path) {
 }
 
 function githubPath(path) {
-  if (/^\/(?:user|graphql|installation\/repositories)$/.test(path)) return path;
+  if (/^\/(?:user|user\/repos|graphql|installation\/repositories)$/.test(path)) return path;
   const match = /^\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(path);
   if (!match) return;
   const suffix = match[1] ?? "";
@@ -482,6 +482,22 @@ function githubPath(path) {
   const git = /^\/git\/(refs|blobs|trees|commits)(\/[^/]+)?$/.exec(suffix);
   if (git && (!git[2] || git[1] !== "refs")) return base + "/git/" + git[1] + (git[2] ? "/{sha}" : "");
   if (/^\/actions\/workflows\/[^/]+\/dispatches$/.test(suffix)) return base + "/actions/workflows/{workflow}/dispatches";
+}
+
+const externalPaths = [
+  [/^.+\.supabase\.co$/, /^\/auth\/v1\/token\/?$/, "/auth/v1/token"],
+  [/^.+\.supabase\.co$/, /^\/rest\/v1\/[^/]+\/?$/, "/rest/v1/{table}"],
+  [/^(?:www\.|calendar\.)?googleapis\.com$/, /^\/calendar\/v3\/calendars\/[^/]+\/events\/?$/, "/calendar/v3/calendars/{calendar}/events"],
+  [/^(?:www\.|gmail\.)?googleapis\.com$/, /^\/gmail\/v1\/users\/[^/]+\/messages\/send\/?$/, "/gmail/v1/users/{user}/messages/send"],
+  [/^generativelanguage\.googleapis\.com$/, /^\/v1(?:beta)?\/models\/[^/:]+:generateContent\/?$/, "/v1/models/{model}:generateContent"],
+];
+
+function externalPath(host, path) {
+  if (host === "api.github.com") {
+    if (/^\/(?:users|orgs)\/[^/]+\/repos$/.test(path)) return "/{account_type}/{account}/repos";
+    return githubPath(path);
+  }
+  return externalPaths.find(([domain, pattern]) => domain.test(host) && pattern.test(path))?.[2];
 }
 
 function safeSpanAttributes(source, kind) {
@@ -520,7 +536,7 @@ function safeSpanAttributes(source, kind) {
     if (typeof peer === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(peer)) attributes["peer.service"] = peer;
     const path = url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.pathname : target;
     if (typeof path === "string" && path.length <= 8192) {
-      const known = attributes["server.address"] === "api.github.com" && githubPath(path.split(/[?#]/, 1)[0]);
+      const known = externalPath(attributes["server.address"], path.split(/[?#]/, 1)[0]);
       const template = known || pathShape(path);
       if (template) attributes["traceforge.http.path_template"] = template;
     }

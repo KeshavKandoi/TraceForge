@@ -1,7 +1,7 @@
 # TraceForge SDK integration and release verification
 
-The local release candidates are `traceforge-observability` **0.1.3** and
-`@traceforge-cloud/node` **0.1.6**. Build and validate both packages before
+The local release candidates are `traceforge-observability` **0.1.4** and
+`@traceforge-cloud/node` **0.1.7**. Build and validate both packages before
 releasing them or deploying the Integrations page that references their CLIs.
 
 ## Install and run
@@ -120,6 +120,87 @@ structured attributes. Any route, destination or job context dropped at
 export cannot be recovered. Use updated SDK and TraceForge application builds
 for new captures. Keep the existing OpenTelemetry provider when it already
 owns tracing.
+
+## Deployment onboarding
+
+Commit the dependency declaration and startup configuration in the application
+repository. Leave virtual environments, node_modules and secret env files out of
+Git. A package installed with pip affects its current environment only. Include
+the selected TraceForge extras in requirements.txt or pyproject.toml. Commit the
+lockfile when using uv, Poetry, npm, pnpm or Yarn.
+
+For an application image, keep the dependency-install step that reads the
+manifest. Change the command that actually starts the app. This FastAPI example
+uses the same module and Uvicorn flags in both commands.
+
+```dockerfile
+# Before
+CMD ["uvicorn", "YOUR_MODULE:app", "--host", "0.0.0.0", "--port", "8000"]
+# After
+CMD ["traceforge-run", "python", "-m", "uvicorn", "YOUR_MODULE:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+For Compose, put the startup override under the application service’s command
+only if Compose already owns it. Use env_file or the deployment service’s
+secret settings. Add NODE_OPTIONS at runtime for Node and Next.js, preserving
+existing flags. Install the SDK into the final Node image so the preload is
+resolvable by the running process. Rebuild and restart the same service, then
+verify a diagnostic trace and a normal application trace separately.
+
+Use the native Start Command on Render native runtime. Render Docker uses the
+application image CMD unless a Docker Command override is set. On Railway,
+check the effective service Start Command. On a VM, edit the service manager’s
+command using the installed environment path. On Kubernetes, check image CMD
+and any Deployment command and args overrides. The serverless option applies
+to applications with a compatible existing OpenTelemetry exporter or Collector.
+[Render Docker](https://render.com/docs/docker) · [Railway build and start commands](https://docs.railway.com/guides/build-and-start-commands) · [Vercel OpenTelemetry](https://vercel.com/docs/tracing)
+
+APScheduler emits an execution span after the function returns, raises or is
+cancelled. Currently running jobs do not appear as stored spans. A normal return
+reports execution completed. An application can set
+`traceforge.job.business_outcome` to `completed` or `failed` on the active job span
+when it has confirmed that outcome, and set `traceforge.job.attempt` when it knows
+the attempt number. APScheduler does not report an automatic retry count here.
+TraceForge keeps a bounded exception category and omits messages and traceback
+contents. The ASGI transport filter changes only waterfall visibility and hides
+leaf transport spans so their descendants remain available.
+
+## Local verification for 0.1.4 and 0.1.7
+
+Installed the built Python wheel and Node tarball in disposable environments.
+The Python fixture accepted an authentication request, ran synchronous and
+asynchronous APScheduler jobs, stored the schedule and execution state in
+SQLite, and performed repository lookup, commit creation, and a reference
+update through a local GitHub stand-in. It also exercised named Supabase,
+Google Calendar, Gmail and Gemini calls through the local proxy. Job execution
+and registration remain distinct traces with a recorded span link. A legacy
+FastAPI fixture verified both ASGI transport labels in ClickHouse. A disposable
+Docker image installed the wheel from requirements.txt and exported an HTTP 401
+from its instrumented CMD. No managed deployment or real provider was contacted.
+
+| Three-service case | Trace ID | Services | Spans |
+| --- | --- | ---: | ---: |
+| Successful | `0a08a05f137cca47c4895bbba164f8ed` | 3 | 5 |
+| HTTP failure | `0c872b7765bccf04b3c441b57b17c35a` | 3 | 5 |
+| Slow | `a6f05f2f5f8f75423a31770d6d8e20` | 3 | 5 |
+| Parallel | `72625019cb440a8d9f326a4cf149ef4a` | 3 | 9 |
+
+These are local test trace IDs. Actual HTTP calls connected the gateway,
+payment service and database fixture. Retained client/server parent IDs and
+Service Map edges were checked. The scheduled execution trace IDs were
+`6a1d4dadad302b30b33411441960f286` (async) and
+`e0e1a85177adf5fb554414242523217c` (sync).
+
+After publication, update the application manifest and lockfile to the new
+version. Keep your installed Python integration extras. For example, an
+application using HTTPX and SQLAlchemy can use the following commands in its
+environment. Existing startups and server-side credentials still apply.
+
+```sh
+python -m pip install --upgrade 'traceforge-observability[httpx,sqlalchemy]==0.1.4'
+python -m pip check
+npm install @traceforge-cloud/node@0.1.7
+```
 
 ## Audit findings and verification matrix
 
@@ -265,11 +346,11 @@ Install the artifacts in clean temporary projects before publishing.
 ```sh
 release_dir="$PWD/dist"
 node_project="$(mktemp -d)"
-cp "$release_dir/npm/traceforge-cloud-node-0.1.6.tgz" "$node_project/"
-(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.6.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
+cp "$release_dir/npm/traceforge-cloud-node-0.1.7.tgz" "$node_project/"
+(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.7.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
 test_env="$(mktemp -d)"
 python -m venv "$test_env/venv"
-"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.3-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
+"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.4-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
 "$test_env/venv/bin/python" -m pip check
 "$test_env/venv/bin/traceforge" doctor --help
 ```
@@ -278,9 +359,9 @@ Use the manually triggered Publish Instrumentation workflow with trusted
 publishing, or these commands from an authorized registry environment.
 
 ```sh
-npm publish ./dist/npm/traceforge-cloud-node-0.1.6.tgz --access public
-python -m twine upload dist/python/traceforge_observability-0.1.3*
-npm view @traceforge-cloud/node@0.1.6 version
+npm publish ./dist/npm/traceforge-cloud-node-0.1.7.tgz --access public
+python -m twine upload dist/python/traceforge_observability-0.1.4*
+npm view @traceforge-cloud/node@0.1.7 version
 python -m pip index versions traceforge-observability
 ```
 
@@ -288,6 +369,5 @@ For each target deployment, update its dependency manifest and lockfile to the
 reviewed version, build the service with the generated server-side settings,
 restart it, and verify a fresh service trace. For rollback, redeploy the last
 known-good lockfile and settings. The preceding public versions are Node
-0.1.5 and Python 0.1.2. These versions export method and status without the
-new operation metadata.
+0.1.6 and Python 0.1.3. These versions retain the previous operation coverage.
 The package release does not require a database migration.
