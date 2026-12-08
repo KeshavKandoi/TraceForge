@@ -1,6 +1,7 @@
 """Bounded, deterministic analysis of retained telemetry."""
 from bisect import bisect_right
 from collections import Counter, defaultdict
+import hashlib
 import logging
 import re
 import time
@@ -217,15 +218,33 @@ def fit(rows, features=FEATURES):
     return model
 
 
-def incident_groups(rows):
-    from sklearn.cluster import DBSCAN
+def operation_key(row):
+    identity = row.get("operation_identity", row["operation"])
+    return (row["service"], identity) if identity is not None and row["service"] != "Redacted" else None
 
+def operation_fields(row):
+    result = {"operation": row["operation"], "service": row["service"]}
+    identity = row.get("operation_identity")
+    key = operation_key(row)
+    if identity is not None and key is not None:
+        result["operation_id"] = hashlib.sha256(repr(key).encode()).hexdigest()[:24]
+        if identity[0].startswith("http"):
+            result["route"] = identity[2]
+            result["destination"] = identity[3]
+    return result
+
+
+def incident_groups(rows):
     categories = defaultdict(list)
     for row in rows:
-        categories[(row["service"], row["operation"], bool(row["errors"]))].append(row)
+        key = operation_key(row)
+        if key is not None:
+            categories[(*key, bool(row["errors"]))].append(row)
     for key, items in categories.items():
         if len(items) < 2:
             continue
+        from sklearn.cluster import DBSCAN
+
         points = [[log1p(row["duration_ms"]) / 2, log1p(row["spans"]) / 2, row["start_ms"]/1_800_000] for row in items]
         labels = DBSCAN(eps=.85, min_samples=2, n_jobs=1).fit_predict(points)
         for label in sorted(set(labels) - {-1}):
@@ -235,14 +254,21 @@ def incident_groups(rows):
 def evaluate_window(history, current, model, features=FEATURES):
     profiles = defaultdict(list)
     for row in history:
-        profiles[(row["service"], row["operation"])].append(row)
+        key = operation_key(row)
+        if key is not None:
+            profiles[key].append(row)
     latencies = {key: baseline([row["duration_ms"] for row in rows]) for key, rows in profiles.items()}
+    inference_started = time.perf_counter()
     scores = model.decision_function([vector(row, features) for row in current]) if model is not None and current else []
+    log = logging.getLogger("uvicorn.error.intelligence")
+    log.info("intelligence_stage run=%s stage=inference duration_ms=%.1f",
+             ANALYSIS_RUN.get(), (time.perf_counter() - inference_started) * 1000)
+    regression_started = time.perf_counter()
     findings = []
     regressions = []
     buckets = defaultdict(lambda: defaultdict(list))
     for index, row in enumerate(current):
-        key = (row["service"], row["operation"])
+        key = operation_key(row)
         normal = latencies.get(key)
         score = float(scores[index]) if len(scores) else None
         robust = bool(normal and normal["samples"] >= MIN_SAMPLES
@@ -250,7 +276,8 @@ def evaluate_window(history, current, model, features=FEATURES):
         if robust or (score is not None and score < 0):
             findings.append({**row, "anomaly_score": score, "method": "isolation_forest" if score is not None and score < 0 else "historical_threshold",
                              "baseline": normal})
-        buckets[key][row["start_ms"] // 300000].append(row)
+        if key is not None:
+            buckets[key][row["start_ms"] // 300000].append(row)
 
     for key, by_window in buckets.items():
         training = profiles.get(key, [])
@@ -275,16 +302,31 @@ def evaluate_window(history, current, model, features=FEATURES):
                         values[bucket] = median(observed)
             elevated = sorted(bucket for bucket, value in values.items() if value > limit)
             if any(b-a == 1 and c-b == 1 for a, b, c in zip(elevated, elevated[1:], elevated[2:])):
-                regressions.append({"service": key[0], "operation": key[1], "metric": metric,
+                regressions.append({**operation_fields(by_window[elevated[-1]][-1]), "metric": metric,
                                     "historical_reference": historical, "elevated_buckets": len(elevated)})
+    log.info("intelligence_stage run=%s stage=regression_and_thresholds duration_ms=%.1f",
+             ANALYSIS_RUN.get(), (time.perf_counter() - regression_started) * 1000)
     return findings, regressions, latencies
+
+
+def operation_frequency(rows):
+    counts = Counter()
+    operations = {}
+    for row in rows:
+        identity = operation_key(row)
+        key = identity or (row["service"], None)
+        counts[key] += 1
+        operations[key] = operation_fields(row) if identity else {
+            "operation": "Unidentified operations", "service": row["service"],
+        }
+    return [{**operations[key], "count": count} for key, count in counts.most_common(10)]
 
 
 def summarize(rows):
     durations = [row["duration_ms"] for row in rows]
     return {"retained_traces": len(rows), "error_rate": sum(bool(row["errors"]) for row in rows)/len(rows) if rows else None,
             "latency": baseline(durations), "variance": variance(durations) if len(rows) > 1 else None,
-            "operation_frequency": [{"operation": name, "count": count} for name, count in Counter(r["operation"] for r in rows).most_common(10)]}
+            "operation_frequency": operation_frequency(rows)}
 
 
 def utc_now():

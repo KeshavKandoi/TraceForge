@@ -121,3 +121,72 @@ def test_controlled_failure_origins_keep_independent_branches(rows, origins):
         ranked = [item["span_id"] for item in result["candidate_ranking"]]
         assert ranked[0] in origins
         assert origins <= set(ranked[:3])
+
+
+def test_operation_identity_survives_label_changes_and_excludes_ambiguous_history():
+    from intelligence_api import identified
+
+    def typed(row, label, route):
+        return {**row, **identified({
+            "operation_context": [label, ["http.server", "GET", route, "", ""], "HTTP GET"],
+        })}
+
+    history = [
+        *[typed(feature(i, 20), "Health check", "/health") for i in range(50)],
+        *[typed(feature(i + 50, 200), "Old memory label", "/memory") for i in range(50)],
+        *[typed(feature(i + 100, 1000), "HTTP GET", "") for i in range(50)],
+    ]
+    slow_health = typed(feature(1000, 100), "Readiness endpoint", "/health")
+    normal_memory = typed(feature(1001, 230), "List memories", "/memory")
+    unknown = typed(feature(1002, 900), "Read endpoint", "")
+    findings, _, profiles = evaluate_window(history, [slow_health, normal_memory, unknown], None)
+    assert [item["operation"] for item in findings] == ["Readiness endpoint"]
+    assert findings[0]["baseline"]["p95"] == 20
+    assert sorted(profile["samples"] for profile in profiles.values()) == [50, 50]
+    assert unknown["operation"] == "HTTP GET"
+    assert unknown["operation_identity"] is None
+    assert list(incident_groups([unknown, {**unknown, "trace_id": "other"}])) == []
+
+
+def test_clickhouse_rollup_and_graph_use_shared_operation_context(disposable_clickhouse):
+    import time
+
+    import httpx
+    import setup_clickhouse as setup
+    from intelligence_api import FEATURE_QUERY, GRAPH_SPAN_QUERY, identified
+
+    admin, url, password, _, _ = disposable_clickhouse
+    setup.apply_migrations(admin, setup.discover(setup.MIGRATIONS))
+    start = int(time.time() * 1000) - 60_000
+    admin.execute(f"""
+        INSERT INTO traceforge.otel_traces_lite
+        (Timestamp, TraceId, SpanId, ParentSpanId, SpanName, SpanKind,
+         ServiceName, ResourceAttributes, SpanAttributes, Duration, StatusCode)
+        SELECT fromUnixTimestamp64Milli({start} + number),
+            if(number = 1, repeat('b',32), repeat('a',32)), toString(number),
+            if(number = 2, '0', ''), 'HTTP GET', if(number = 2, 'Client', 'Server'),
+            'fixture', map('traceforge.workspace_id', 'workspace-a'),
+            multiIf(number = 0, map('http.route','/health'),
+                    number = 1, map('http.route','/memory'),
+                    map('server.address','api.github.com','http.route','/user/repos')),
+            1000000, 'Ok'
+        FROM numbers(3)
+    """, "Insert operation evidence")
+
+    def run(sql, **params):
+        sql = sql.replace('otel_traces', 'otel_traces_lite_read').replace(
+            "ResourceAttributes['traceforge.workspace_id']", "WorkspaceId",
+        )
+        with httpx.Client(auth=("provisioner", password)) as client:
+            response = client.post(url, params={"database": "traceforge", "readonly": 1,
+                                   **{f"param_{key}": value for key, value in params.items()}},
+                                   content=sql + " FORMAT JSON")
+        assert response.is_success, response.text
+        return response.json()["data"]
+
+    rows = run(FEATURE_QUERY, workspace="workspace-a", start=start - 1, end=start + 1000, limit=10)
+    assert [identified(row)["operation"] for row in rows] == ["Read endpoint · /memory", "Health check"]
+    assert [identified(row)["operation_identity"][2] for row in rows] == ["/memory", "/health"]
+    graph = run(GRAPH_SPAN_QUERY, workspace="workspace-a", trace_id="a" * 32)
+    assert [identified(row)["operation"] for row in graph] == ["Health check", "GitHub · Fetch repositories"]
+    assert run(GRAPH_SPAN_QUERY, workspace="workspace-b", trace_id="a" * 32) == []

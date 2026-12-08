@@ -1,7 +1,9 @@
 import asyncio
+import logging
 import math
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
@@ -18,6 +20,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 
 import accounts
 import native
+from intelligence import ANALYSIS_RUN
 from intelligence_api import create_router
 
 from queries import (
@@ -26,6 +29,7 @@ from queries import (
 )
 
 bearer = HTTPBearer(auto_error=False)
+analysis_log = logging.getLogger("uvicorn.error.intelligence")
 
 
 @asynccontextmanager
@@ -96,6 +100,19 @@ async def clickhouse(request: Request, sql: str, **parameters):
         sql = sql.replace("otel_traces", "otel_traces_lite_read").replace(
             "ResourceAttributes['traceforge.workspace_id']", "WorkspaceId"
         )
+    run = ANALYSIS_RUN.get()
+    profile = run != "-" and analysis_log.isEnabledFor(logging.INFO)
+    started = time.monotonic()
+    connect_started = None
+    connect_ms = 0.0
+
+    async def trace_connection(event, _info):
+        nonlocal connect_started, connect_ms
+        if event in {"connection.connect_tcp.started", "connection.start_tls.started"}:
+            connect_started = time.monotonic()
+        elif connect_started is not None and event in {"connection.connect_tcp.complete", "connection.start_tls.complete"}:
+            connect_ms += (time.monotonic() - connect_started) * 1000
+
     try:
         response = await request.app.state.client.post(
             os.getenv("CLICKHOUSE_URL", "http://localhost:8123"),
@@ -110,9 +127,19 @@ async def clickhouse(request: Request, sql: str, **parameters):
                 **{f"param_{name}": value for name, value in parameters.items()},
             },
             content=f"{sql} FORMAT JSON",
+            **({"extensions": {"trace": trace_connection}} if profile else {}),
         )
         response.raise_for_status()
-        return response.json()["data"]
+        payload = response.json()
+        if profile:
+            stats = payload.get("statistics", {})
+            analysis_log.info(
+                "intelligence_stage run=%s stage=clickhouse_http duration_ms=%.1f connect_ms=%.1f "
+                "server_ms=%.1f rows_read=%d bytes_read=%d",
+                run, (time.monotonic() - started) * 1000, connect_ms, stats.get("elapsed", 0) * 1000,
+                stats.get("rows_read", 0), stats.get("bytes_read", 0),
+            )
+        return payload["data"]
     except (httpx.HTTPError, ValueError, KeyError):
         raise HTTPException(503, "Trace storage temporarily unavailable") from None
 
