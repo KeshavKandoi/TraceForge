@@ -9,8 +9,96 @@ TRACE_END = f"{STAMP} + toInt64({DURATION})"
 ERROR = "lower(toString(StatusCode)) IN ('error', 'status_code_error')"
 
 
+# These read-time labels also work for already stored, structured OTLP metadata.
+# Display fields never interpolate SQL text, raw URLs, query strings or headers.
+ATTR = "SpanAttributes"
+METHOD = f"coalesce(nullIf({ATTR}['http.request.method'], ''), {ATTR}['http.method'])"
+STATUS = f"coalesce(nullIf({ATTR}['http.response.status_code'], ''), {ATTR}['http.status_code'])"
+ROUTE = f"coalesce(nullIf({ATTR}['http.route'], ''), {ATTR}['traceforge.http.path_template'])"
+HOST = f"lower(coalesce(nullIf({ATTR}['server.address'], ''), {ATTR}['net.peer.name']))"
+DB = f"lower(coalesce(nullIf({ATTR}['db.system.name'], ''), {ATTR}['db.system']))"
+DB_OPERATION = f"upper(coalesce(nullIf({ATTR}['db.operation.name'], ''), {ATTR}['db.operation']))"
+ROOT_ORDER = "(not empty(ParentSpanId), Timestamp, SpanId)"
+
+# Match only fixed GitHub API endpoint templates and recorded HTTP methods.
+GITHUB_OPERATIONS = {
+    ("GET", "/user"): "Get authenticated user",
+    ("POST", "/graphql"): "GraphQL request",
+    ("GET", "/installation/repositories"): "List installation repositories",
+    ("GET", "/repos/{owner}/{repo}"): "Get repository",
+    ("GET", "/repos/{owner}/{repo}/commits"): "List commits",
+    ("GET", "/repos/{owner}/{repo}/commits/{ref}"): "Get commit",
+    ("GET", "/repos/{owner}/{repo}/contents"): "Get repository contents",
+    ("GET", "/repos/{owner}/{repo}/contents/{path}"): "Get repository contents",
+    ("PUT", "/repos/{owner}/{repo}/contents/{path}"): "Create or update file contents",
+    ("DELETE", "/repos/{owner}/{repo}/contents/{path}"): "Delete file contents",
+    ("GET", "/repos/{owner}/{repo}/git/ref/{ref}"): "Get Git reference",
+    ("GET", "/repos/{owner}/{repo}/git/matching-refs/{ref}"): "List matching Git references",
+    ("POST", "/repos/{owner}/{repo}/git/refs"): "Create Git reference",
+    ("PATCH", "/repos/{owner}/{repo}/git/refs/{ref}"): "Update Git reference",
+    ("DELETE", "/repos/{owner}/{repo}/git/refs/{ref}"): "Delete Git reference",
+    ("GET", "/repos/{owner}/{repo}/git/blobs/{sha}"): "Get Git blob",
+    ("POST", "/repos/{owner}/{repo}/git/blobs"): "Create Git blob",
+    ("GET", "/repos/{owner}/{repo}/git/trees/{sha}"): "Get Git tree",
+    ("POST", "/repos/{owner}/{repo}/git/trees"): "Create Git tree",
+    ("GET", "/repos/{owner}/{repo}/git/commits/{sha}"): "Get Git commit",
+    ("POST", "/repos/{owner}/{repo}/git/commits"): "Create Git commit",
+    ("POST", "/repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches"): "Dispatch workflow",
+}
+GITHUB_LABEL = ", ".join(
+    f"tf_method = '{method}' AND tf_route = '{route}', 'GitHub · {label}'"
+    for (method, route), label in GITHUB_OPERATIONS.items()
+)
+
+OPERATION_CONTEXT = f"""
+    if(match({METHOD}, '^[A-Z]{{1,16}}$'), {METHOD}, '') AS tf_method,
+    if(match({STATUS}, '^[1-5][0-9]{{2}}$'), toUInt16OrZero({STATUS}), 0) AS tf_status,
+    if(length({ROUTE}) <= 192 AND match(replaceAll(replaceAll({ROUTE}, '[', ''), ']', ''), '^/[-A-Za-z0-9_./:{{}}*]*$')
+       AND NOT match({ROUTE}, '(^|/)[A-Fa-f0-9]{{16,}}(/|$)'),
+       {ROUTE}, '') AS tf_route,
+    lower(toString(SpanKind)) AS tf_kind,
+    if(tf_kind IN ('client', 'span_kind_client') AND length({HOST}) <= 253
+       AND match({HOST}, '^[a-z0-9][a-z0-9.-]*[.][a-z][a-z0-9-]+$'), {HOST},
+       if(tf_kind IN ('client', 'span_kind_client') AND match({ATTR}['peer.service'], '^[a-z][a-z0-9_-]{{0,63}}$'),
+          {ATTR}['peer.service'], '')) AS tf_destination,
+    if({DB} IN ('postgres', 'postgresql', 'sqlite', 'redis', 'mysql', 'mariadb', 'mongodb', 'mssql'),
+       if({DB} = 'postgres', 'postgresql', {DB}), '') AS tf_db,
+    if({DB_OPERATION} IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER',
+       'COMMIT', 'ROLLBACK', 'BEGIN', 'WITH', 'GET', 'SET', 'DEL', 'HGET', 'HSET', 'MGET', 'MSET', 'PING', 'EXEC'),
+       {DB_OPERATION}, '') AS tf_db_verb,
+    {ATTR}['traceforge.job.system'] = 'apscheduler' AS tf_job,
+    if(length({ATTR}['traceforge.job.function']) <= 64
+       AND match({ATTR}['traceforge.job.function'], '^[a-z]+([._][a-z]+){{0,7}}$'),
+       {ATTR}['traceforge.job.function'], '') AS tf_job_function,
+    tf_method = 'OPTIONS' AND tf_kind IN ('server', 'span_kind_server') AND
+        ({ATTR}['traceforge.http.preflight'] = 'true' OR
+         (not empty({ATTR}['http.request.header.origin']) AND not empty({ATTR}['http.request.header.access_control_request_method'])))
+       AS tf_preflight,
+    multiIf(tf_job, 'Background job', not empty(tf_db), 'Database',
+       not empty(tf_method) AND tf_kind IN ('server', 'span_kind_server'), 'Incoming HTTP',
+       not empty(tf_method) AND tf_kind IN ('client', 'span_kind_client'), 'Outgoing HTTP',
+       not empty(tf_method), 'HTTP', '') AS tf_category,
+    if(not empty(tf_method)
+       AND has([tf_method, concat('HTTP ', tf_method), concat(tf_method, ' ', tf_route)], {ATTR}['traceforge.span.original_name'])
+       AND NOT endsWith({ATTR}['traceforge.span.original_name'], ' '),
+       {ATTR}['traceforge.span.original_name'], toString(SpanName)) AS tf_recorded_name,
+    multiIf({ATTR}['traceforge.operation.source'] = 'explicit', 'explicit',
+       not empty(tf_category), 'automatic', 'recorded') AS tf_source,
+    if(tf_destination = 'api.github.com' AND {HOST} = 'api.github.com', multiIf({GITHUB_LABEL}, ''), '') AS tf_external_operation,
+    multiIf(tf_source = 'explicit', toString(SpanName),
+       tf_job, if(empty(tf_job_function), 'APScheduler job', concat('APScheduler · ', tf_job_function)),
+       not empty(tf_db), if(empty(tf_db_verb), concat(tf_db, ' operation'), concat(tf_db_verb, ' · ', tf_db)),
+       not empty(tf_external_operation), tf_external_operation,
+       not empty(tf_method) AND (not empty(tf_route) OR not empty(tf_destination)),
+         concat(tf_method, if(empty(tf_route), '', concat(' ', tf_route)),
+           if(empty(tf_destination), '', concat(' · ', tf_destination))),
+       toString(SpanName)) AS tf_operation
+"""
+
+
 def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, *,
-                 route=None, method=None, attribute_key=None, attribute_value=None, workspace=None):
+                 route=None, method=None, destination=None, hide_preflight=False,
+                 attribute_key=None, attribute_value=None, workspace=None):
     parameters = {"minutes": minutes, "limit": limit + 1, "minimum_ms": minimum_ms}
     conditions = ["TraceId != ''"]
     if workspace is not None:
@@ -21,11 +109,17 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
         matches.append("ServiceName = {service:String}")
         parameters["service"] = service
     if operation:
-        matches.append("positionCaseInsensitiveUTF8(SpanName, {operation:String}) > 0")
+        matches.append("(positionCaseInsensitiveUTF8(tf_operation, {operation:String}) > 0 "
+                       "OR positionCaseInsensitiveUTF8(SpanName, {operation:String}) > 0 "
+                       "OR positionCaseInsensitiveUTF8(tf_route, {operation:String}) > 0 "
+                       "OR positionCaseInsensitiveUTF8(tf_destination, {operation:String}) > 0)")
         parameters["operation"] = operation
     if route:
-        matches.append("SpanAttributes['http.route'] = {route:String}")
+        matches.append("tf_route = {route:String}")
         parameters["route"] = route
+    if destination:
+        matches.append("tf_destination = lower({destination:String})")
+        parameters["destination"] = destination
     if method:
         matches.append(
             "coalesce(nullIf(SpanAttributes['http.request.method'], ''), "
@@ -41,6 +135,8 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
     having = ["duration_ms >= {minimum_ms:Float64}"]
     if matches:
         having.append("countIf(" + " AND ".join(matches) + ") > 0")
+    if hide_preflight:
+        having.append(f"NOT argMin(tf_preflight, {ROOT_ORDER})")
     if error is not None:
         having.append("failed = {error:UInt8}")
         parameters["error"] = int(error)
@@ -50,8 +146,15 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
         parameters.update(start=start, cursor_id=trace_id)
     conditions.append("Timestamp >= now() - toIntervalMinute({minutes:UInt32})")
     sql = f"""
+        WITH {OPERATION_CONTEXT}
         SELECT TraceId AS trace_id, min({STAMP}) AS start_ns,
-          argMin(toString(SpanName), (not empty(ParentSpanId), Timestamp, SpanId)) AS operation,
+          argMin(tf_operation, {ROOT_ORDER}) AS operation,
+          argMin(tf_recorded_name, {ROOT_ORDER}) AS span_name,
+          argMin(tf_category, {ROOT_ORDER}) AS operation_category,
+          argMin(tf_source, {ROOT_ORDER}) AS operation_source,
+          argMin(tf_route, {ROOT_ORDER}) AS route,
+          argMin(tf_destination, {ROOT_ORDER}) AS destination,
+          nullIf(argMin(tf_status, {ROOT_ORDER}), 0) AS http_status,
           argMinIf(toString(ServiceName), (Timestamp, SpanId), empty(ParentSpanId)) AS root_service,
           arraySort(groupUniqArray(ServiceName)) AS services,
           (max({TRACE_END}) - min({STAMP})) / 1000000 AS duration_ms,
@@ -67,8 +170,12 @@ def trace_search(minutes, limit, service, operation, error, cursor, minimum_ms, 
 
 
 SPAN_QUERY = f"""
+    WITH {OPERATION_CONTEXT}
     SELECT SpanId AS span_id, ParentSpanId AS parent_id, ServiceName AS service,
-      SpanName AS operation, SpanKind AS kind, toString({STAMP}) AS start_ns,
+      tf_operation AS operation, tf_recorded_name AS span_name, SpanKind AS kind,
+      tf_category AS operation_category, tf_source AS operation_source,
+      tf_route AS route, tf_destination AS destination, nullIf(tf_status, 0) AS http_status,
+      toString({STAMP}) AS start_ns,
       toString({TRACE_END}) AS end_ns, {DURATION} / 1000000 AS duration_ms,
       {ERROR} AS failed, SpanAttributes AS attributes,
       ResourceAttributes AS resource, Events.Name AS event_names,

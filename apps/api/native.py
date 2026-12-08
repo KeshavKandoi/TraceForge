@@ -24,6 +24,11 @@ from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
+RAW_TARGET_ATTRIBUTES = {
+    "url.full", "url.original", "url.path", "url.query", "http.url", "http.target", "http.request.target",
+}
+HEADER_PREFIXES = ("http.request.header.", "http.response.header.")
+
 MAX_BYTES = 4 * 1024 * 1024
 WORKSPACE = "traceforge.workspace_id"
 SENSITIVE = re.compile(
@@ -99,8 +104,13 @@ def any_value(value, depth=0):
     return getattr(value, field) if field else None
 
 
+def private_target_attribute(key):
+    key = key.lower()
+    return key in RAW_TARGET_ATTRIBUTES or key.startswith(HEADER_PREFIXES)
+
+
 def allowed(key):
-    return key != WORKSPACE and not SENSITIVE.search(key)
+    return key != WORKSPACE and not SENSITIVE.search(key) and not private_target_attribute(key)
 
 
 def attributes(items):
@@ -134,6 +144,13 @@ def format_span(span, scope, resource):
         raise ValueError("Invalid span duration")
     if len(span.events) > 128 or len(span.links) > 128:
         raise ValueError("Too many events or links")
+    sanitized = attributes(span.attributes)
+    if span.kind == Span.SpanKind.SPAN_KIND_SERVER and (
+        sanitized.get("http.request.method") or sanitized.get("http.method")
+    ) == "OPTIONS":
+        header_keys = {item.key.lower() for item in span.attributes[:128] if item.value.ByteSize()}
+        if {"http.request.header.origin", "http.request.header.access_control_request_method"} <= header_keys:
+            sanitized["traceforge.http.preflight"] = "true"
     return {
         "Timestamp": start,
         "TraceId": identifier(span.trace_id, 16),
@@ -145,7 +162,7 @@ def format_span(span, scope, resource):
         "ResourceAttributes": resource,
         "ScopeName": scope.name[:256],
         "ScopeVersion": scope.version[:128],
-        "SpanAttributes": attributes(span.attributes),
+        "SpanAttributes": sanitized,
         "Duration": span.end_time_unix_nano - span.start_time_unix_nano,
         "StatusCode": SpanStatus.StatusCode.Name(span.status.code).removeprefix("STATUS_CODE_").title(),
         "Events.Timestamp": [timestamp(event.time_unix_nano) for event in span.events],

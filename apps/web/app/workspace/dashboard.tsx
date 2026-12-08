@@ -10,9 +10,9 @@ import SettingsForm from "./settings-form";
 import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
 import SpanTimeline, { TraceSummary } from "./trace-detail";
-import { absoluteTime, durationLabel, traceTiming, type Detail, type Span } from "./trace-timing";
+import { absoluteTime, durationLabel, traceTiming, type Detail, type OperationContext, type Span } from "./trace-timing";
 
-type Trace = { trace_id: string; start_ns: string; operation: string; root_service?: string | null; services: string[]; duration_ms: number; span_count: number; failed: boolean };
+type Trace = OperationContext & { trace_id: string; start_ns: string; operation: string; root_service?: string | null; services: string[]; duration_ms: number; span_count: number; failed: boolean };
 type Graph = { nodes: { service: string }[]; edges: {source: string; target: string; retained_calls: string; failed_calls?: string; p95_ms?: number}[]; truncated: boolean };
 type Overview = { summary: { traces: number; failed_traces: number; services: number; p50_ms?: number | null; p95_ms: number | null; p99_ms?: number | null }; trend?: TrendBucket[]; bucket_ms?: number; services?: { name: string; spans: string; failed_spans: string; p95_ms: number }[]; slow_operations?: { name: string; service: string; spans: string; p95_ms: number }[]; recent: Trace[]; source?: string; performance?: Metric };
 type TrendBucket = { bucket_ms: number | string; traces: number | string; failed_traces: number | string; p95_ms: number };
@@ -27,12 +27,14 @@ const workspaceViews: Record<string, string> = {
   Integrations: "integrations", Intelligence: "intelligence",
 };
 
+const emptyFilters = { service: "", duration: "", route: "", destination: "" };
+
 type WorkspaceEntry = {
   scroll: number;
   fromExplorer?: boolean;
   list?: {
     minutes: string; search: string; query: string; serviceFilter: string; durationFilter: string;
-    appliedFilters: { service: string; duration: string };
+    appliedFilters: typeof emptyFilters; routeFilter?: string; destinationFilter?: string; hidePreflight?: boolean;
     traceSort: { column: "start" | "duration"; ascending: boolean };
     cursorHistory: string[]; failures: boolean; paused: boolean;
   };
@@ -45,7 +47,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [serviceFilter, setServiceFilter] = useState("");
   const [durationFilter, setDurationFilter] = useState("");
-  const [appliedFilters, setAppliedFilters] = useState({service: "", duration: ""});
+  const [routeFilter, setRouteFilter] = useState("");
+  const [destinationFilter, setDestinationFilter] = useState("");
+  const [hidePreflight, setHidePreflight] = useState(false);
+  const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
   const [traceSort, setTraceSort] = useState<{ column: "start" | "duration"; ascending: boolean }>({ column: "start", ascending: false });
   const [token, setToken] = useState("");
   const [signedIn, setSignedIn] = useState(false);
@@ -182,7 +187,10 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         setQuery(list.query);
         setServiceFilter(list.serviceFilter);
         setDurationFilter(list.durationFilter);
-        setAppliedFilters(list.appliedFilters);
+        setRouteFilter(list.routeFilter ?? "");
+        setDestinationFilter(list.destinationFilter ?? "");
+        setHidePreflight(list.hidePreflight ?? false);
+        setAppliedFilters({ ...emptyFilters, ...list.appliedFilters });
         setTraceSort(list.traceSort);
         setCursorHistory(list.cursorHistory);
         setFailures(list.failures);
@@ -240,6 +248,9 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     if (!canView || !refreshIntervals[page] || page === "Integrations") return;
     let path = `traces?minutes=${minutes}&operation=${encodeURIComponent(query)}`;
     if (appliedFilters.service) path += `&service=${encodeURIComponent(appliedFilters.service)}`;
+    if (appliedFilters.route) path += `&route=${encodeURIComponent(appliedFilters.route)}`;
+    if (appliedFilters.destination) path += `&destination=${encodeURIComponent(appliedFilters.destination)}`;
+    if (hidePreflight) path += "&hide_preflight=true";
     if (appliedFilters.duration) path += `&minimum_ms=${encodeURIComponent(appliedFilters.duration)}`;
     if (failures) path += "&error=true";
     if (cursor) path += `&cursor=${encodeURIComponent(cursor)}`;
@@ -284,7 +295,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
           setRows(unique);
           setNext(result.next_cursor ?? "");
           if (unique.length) setWriterUnavailable(false);
-          else if (checkStorage && !cursor && !query && !failures && !appliedFilters.service && !appliedFilters.duration) {
+          else if (checkStorage && !cursor && !query && !failures && !Object.values(appliedFilters).some(Boolean) && !hidePreflight) {
             checkStorage = false;
             void apiRequest("ingestion/status", { signal }, 5_000)
               .then(reply => reply.ok ? reply.json() : null)
@@ -310,13 +321,14 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         if (!signal.aborted) setLoading(false);
       }
     });
-  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, paused]);
+  }, [canView, multiUser, token, page, minutes, query, revision, traceId, cursor, failures, appliedFilters, hidePreflight, paused]);
 
   function navigate(name: string, id = "") {
     setPalette(false);
     if (page === name && traceId === id) return;
     const list = {
-      minutes, search, query, serviceFilter, durationFilter, appliedFilters, traceSort, cursorHistory, failures, paused,
+      minutes, search, query, serviceFilter, durationFilter, routeFilter, destinationFilter, hidePreflight,
+      appliedFilters, traceSort, cursorHistory, failures, paused,
     };
     const leaving: WorkspaceEntry = {...history.state?.traceforgeWorkspace, scroll: window.scrollY, list};
     history.replaceState({...history.state, traceforgeWorkspace: leaving}, "");
@@ -345,7 +357,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     event.preventDefault();
     setPalette(false);
     if (/^[0-9a-f]{32}$/.test(search.trim())) openTrace(search.trim());
-    else { navigate("Trace Explorer"); setQuery(search.trim()); setAppliedFilters({service: serviceFilter.trim(), duration: durationFilter}); setCursorHistory([""]); }
+    else { navigate("Trace Explorer"); setQuery(search.trim()); setAppliedFilters({service: serviceFilter.trim(), duration: durationFilter, route: routeFilter.trim(), destination: destinationFilter.trim()}); setCursorHistory([""]); }
   }
 
   const sortedRows = traceSort.column === "start" ? (traceSort.ascending ? [...rows].reverse() : rows) :
@@ -425,14 +437,17 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             })}
           </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
             onSelect={setSelected} onBack={allTraces} enabled={multiUser}/> : <>
-            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation or trace ID" placeholder="Search operations or trace IDs"
+            <form className="controls filters" onSubmit={submit}><input aria-label="Search by operation, route, destination or trace ID" placeholder="Search operations, routes or traces"
               value={search} onChange={event => setSearch(event.target.value)}/>
               <input aria-label="Filter by exact service name" placeholder="Service name" maxLength={128} value={serviceFilter} onChange={event => setServiceFilter(event.target.value)}/>
+              <input aria-label="Filter by exact route" placeholder="Route template" maxLength={192} value={routeFilter} onChange={event => setRouteFilter(event.target.value)}/>
+              <input aria-label="Filter by exact destination host" placeholder="Destination host" maxLength={253} value={destinationFilter} onChange={event => setDestinationFilter(event.target.value)}/>
               <input aria-label="Minimum duration in milliseconds" placeholder="Min duration (ms)" type="number" min="0" max="31536000000" step="any" value={durationFilter} onChange={event => setDurationFilter(event.target.value)}/>
               <button>Apply filters</button>
               <button type="button" onClick={() => {
                 setSearch(""); setQuery(""); setServiceFilter(""); setDurationFilter("");
-                setAppliedFilters({service: "", duration: ""}); setFailures(false); setCursorHistory([""]);
+                setRouteFilter(""); setDestinationFilter(""); setHidePreflight(false);
+                setAppliedFilters(emptyFilters); setFailures(false); setCursorHistory([""]);
               }}>Clear filters</button>
               <label>Sort this page <select aria-label="Sort this page"
                 value={`${traceSort.column}:${traceSort.ascending}`} onChange={event => {
@@ -442,15 +457,19 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                 <option value="start:false">Newest first</option><option value="start:true">Oldest first</option>
                 <option value="duration:false">Slowest first</option><option value="duration:true">Fastest first</option>
               </select></label>
-              <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label></form>
+              <label><input type="checkbox" checked={failures} onChange={event => { setFailures(event.target.checked); setCursorHistory([""]); }}/> Errors only</label>
+              <label><input type="checkbox" checked={hidePreflight} onChange={event => { setHidePreflight(event.target.checked); setCursorHistory([""]); }}/> Hide CORS preflight</label>
+            </form>
             <div className="panel table">
               <table className="trace-results"><thead><tr><th>Operation</th><th>Root service</th><th>Services</th>
                 <th aria-sort={traceSort.column === "start" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Start</th>
                 <th aria-sort={traceSort.column === "duration" ? (traceSort.ascending ? "ascending" : "descending") : "none"}>Duration</th>
                 <th>Spans</th><th>Status</th></tr></thead>
-                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button></td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
+                <tbody>{sortedRows.map(row => <tr key={row.trace_id}><td><button onClick={() => openTrace(row.trace_id)}>{row.operation}</button>
+                  {row.operation_category && <small className="operation-service">{row.operation_category}</small>}
+                  {row.operation_source === "explicit" && <small className="operation-service">Application operation</small>}</td><td>{row.root_service || "—"}</td><td><details className="trace-services"><summary>{row.services.length} {row.services.length === 1 ? "service" : "services"}</summary><ul>{row.services.map(service => <li key={service}>{service}</li>)}</ul></details></td>
                   <td><TraceTime nanos={row.start_ns}/></td><td>{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
-                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed ? "is-failed" : ""}`}>{row.failed ? "Failed" : "No error"}</span></td></tr>)}</tbody></table>
+                  <td>{row.span_count}</td><td ><span className={`trace-status ${row.failed ? "is-failed" : ""}`}>{row.failed ? "Failed" : "No error"}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
                 ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
                 : <p>No retained traces match these filters.</p>)}

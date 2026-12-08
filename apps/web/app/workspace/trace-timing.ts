@@ -1,8 +1,18 @@
-export type Span = {
+export type OperationContext = {
+  span_name?: string | null;
+  operation_category?: string | null;
+  operation_source?: "automatic" | "explicit" | "recorded" | null;
+  route?: string | null;
+  destination?: string | null;
+  http_status?: number | null;
+};
+
+export type Span = OperationContext & {
   span_id: string; parent_id: string; service: string; operation: string; kind?: string;
   start_ns: string; end_ns: string; duration_ms: number; failed: boolean;
   attributes?: Record<string, string>; event_names?: string[]; event_times?: string[];
   event_attributes?: Record<string, string>[];
+  link_traces?: string[]; link_spans?: string[];
 };
 
 export type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
