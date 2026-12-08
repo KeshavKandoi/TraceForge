@@ -136,10 +136,16 @@ export async function GET(req: Request) {
     (modules / ".bin/next").symlink_to(web_modules / "next/dist/bin/next")
     (modules / "@traceforge-cloud").mkdir()
     sdk = modules / "@traceforge-cloud/node"
-    sdk.mkdir()
-    for name in ("package.json", "preload.cjs", "preload.d.cts"):
-        shutil.copy2(RUNTIME / name, sdk / name)
-    (sdk / "node_modules").symlink_to(RUNTIME / "node_modules")
+    packaged_project = os.getenv("TRACEFORGE_TEST_NODE_PROJECT")
+    if packaged_project:
+        installed = Path(packaged_project).resolve() / "node_modules" / "@traceforge-cloud" / "node"
+        assert (installed / "package.json").is_file()
+        sdk.symlink_to(installed, target_is_directory=True)
+    else:
+        sdk.mkdir()
+        for name in ("package.json", "preload.cjs", "preload.d.cts"):
+            shutil.copy2(RUNTIME / name, sdk / name)
+        (sdk / "node_modules").symlink_to(RUNTIME / "node_modules")
     (modules / "@opentelemetry").mkdir()
     (modules / "@opentelemetry/api").symlink_to(RUNTIME / "node_modules/@opentelemetry/api")
     if sentry:

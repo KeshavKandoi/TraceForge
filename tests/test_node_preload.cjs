@@ -140,6 +140,16 @@ test("two copies share one initialization and yield to a pre-registered provider
     `, { TRACEFORGE_DSN: dsn }, "");
     assert.match(legacy.stderr, /Existing OpenTelemetry provider/);
     assert.equal(legacy.stdout, "");
+    const configured = run(directory, `
+      const assert = require("node:assert/strict");
+      const { propagation, trace } = require("@opentelemetry/api");
+      const propagator = { inject() {}, extract(ctx) { return ctx; }, fields() { return ["fixture"]; } };
+      assert.ok(propagation.setGlobalPropagator(propagator));
+      require(${JSON.stringify(preload)});
+      assert.deepEqual(propagation.fields(), ["fixture"]);
+      assert.equal(trace.getTracer("fixture").startSpan("fixture").isRecording(), false);
+    `, { TRACEFORGE_DSN: dsn }, "");
+    assert.match(configured.stderr, /tracing globals configured/);
   } finally {
     rmSync(directory, { recursive: true });
   }

@@ -174,6 +174,27 @@ def service_resource():
     return Resource({"service.name": service[:256]})
 
 
+def instrument(dependency, module, name, provider):
+    if importlib.util.find_spec(dependency) is None:
+        return
+    try:
+        # FastAPI 0.142+ instruments requests against the active provider.
+        # Adding contrib ASGI middleware here would record another server span.
+        if dependency == "fastapi" and importlib.util.find_spec("fastapi.telemetry") is not None:
+            return
+        try:
+            instrumentation = importlib.import_module(f"opentelemetry.instrumentation.{module}")
+        except ModuleNotFoundError as exc:
+            if exc.name in {"opentelemetry.instrumentation", f"opentelemetry.instrumentation.{module}"}:
+                return
+            raise
+        instrumentor = getattr(instrumentation, name)()
+        if not instrumentor.is_instrumented_by_opentelemetry:
+            instrumentor.instrument(tracer_provider=provider)
+    except Exception:
+        print(f"[TraceForge] {module} instrumentation unavailable", file=sys.stderr)
+
+
 def start():
     value = os.getenv("TRACEFORGE_DSN")
     if not value:
@@ -200,13 +221,8 @@ def start():
         provider.shutdown()
         return
     for dependency, module, name in INSTRUMENTATION:
-        if importlib.util.find_spec(dependency) is None:
-            continue
-        try:
-            instrumentor = getattr(importlib.import_module(f"opentelemetry.instrumentation.{module}"), name)
-            instrumentor().instrument(tracer_provider=provider)
-        except Exception:
-            print(f"[TraceForge] {module} instrumentation unavailable", file=sys.stderr)
+        instrument(dependency, module, name, provider)
+
     def flush_on_term(signum, frame):
         signal.signal(signum, signal.SIG_DFL)
         provider.shutdown()

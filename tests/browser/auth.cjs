@@ -184,7 +184,7 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByText("Workspace trace history available").waitFor();
   const serviceInput = page.getByLabel("Service name", { exact: true });
   await serviceInput.fill("sdk-fixture");
-  await page.getByLabel("Diagnostic trace ID").fill(probeId);
+  await page.getByLabel("Trace ID", { exact: true }).fill(probeId);
   const verifyTrace = page.getByRole("button", { name: "Verify trace", exact: true });
   await verifyTrace.click();
   await page.getByText("Trace not found in this workspace", { exact: false }).waitFor();
@@ -222,7 +222,14 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByLabel("Existing NODE_OPTIONS (optional)").waitFor();
   assert.equal(await page.getByText("Loading your connection URL…").count(), 0);
   await page.getByLabel("Package manager").selectOption("pnpm");
-  await page.getByText("pnpm add @traceforge-cloud/node", { exact: true }).waitFor();
+  await page.getByText("pnpm add @traceforge-cloud/node@0.1.5", { exact: true }).waitFor();
+  await page.getByRole("radio", { name: /Python/ }).check();
+  await page.getByLabel("Application").selectOption("flask");
+  await page.getByLabel("Package manager").selectOption("uv");
+  await page.getByText('uv add "traceforge-observability[flask]>=0.1.2,<0.2"', { exact: true }).waitFor();
+  await page.getByText("uv run traceforge-run python -m flask --app YOUR_MODULE run", { exact: true }).waitFor();
+  await page.getByRole("radio", { name: /OpenTelemetry/ }).check();
+  await page.getByText(/keep the existing provider, sampler, and instrumentation/).waitFor();
 
   const secondTab = await context.newPage();
   for (const path of ["/", "/login", "/signup"]) {
