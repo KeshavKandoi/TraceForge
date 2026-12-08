@@ -5,19 +5,25 @@ import { apiRequest } from "../api-request";
 import { Activity, ArrowRight, Code2, Copy, Eye, EyeOff, Terminal } from "lucide-react";
 import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import { useEffect, useState } from "react";
+import type { Detail } from "./trace-timing";
 
-export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore }: {
-  endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onExplore: () => void;
+export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onExplore, onTrace }: {
+  endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onExplore: () => void; onTrace: (id: string) => void;
 }) {
   const [credential, setCredential] = useState("");
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [serviceName, setServiceName] = useState("my-app");
   const [nodeOptions, setNodeOptions] = useState("");
+  const [deployment, setDeployment] = useState<"local" | "docker" | "compose" | "render" | "railway" | "vercel">("local");
+  const [nodeFramework, setNodeFramework] = useState<"node" | "express" | "fastify" | "typescript">("node");
   const [storageError, setStorageError] = useState(false);
   const [language, setLanguage] = useState<"node" | "next" | "python" | "otel">("node");
-  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn">("npm");
-  const [pythonFramework, setPythonFramework] = useState<"fastapi" | "flask" | "django">("fastapi");
+  const [probeId, setProbeId] = useState("");
+  const [verification, setVerification] = useState<{ id: string; service: string; runtime: string; message: string; found?: boolean }>();
+  const [pythonManager, setPythonManager] = useState<"python" | "python3" | "uv" | "poetry" | "py">("python");
+  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm");
+  const [pythonFramework, setPythonFramework] = useState<"fastapi" | "flask" | "django" | "standalone">("fastapi");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
   const [delivery, setDelivery] = useState<{ connected: boolean; latest_span_start_ms: string | null } | null>();
@@ -50,6 +56,36 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   }, [authenticated, token, deliveryRevision]);
 
   const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
+  const traceId = probeId.trim().toLowerCase();
+  const probeResult = verification?.id === traceId && verification.service === safeServiceName && verification.runtime === language ? verification : undefined;
+
+  async function verifyTrace() {
+    const result = { id: traceId, service: safeServiceName, runtime: language };
+    if (!/^[a-f0-9]{32}$/.test(traceId)) return;
+    setVerification({ ...result, message: "Looking up the diagnostic trace…" });
+    try {
+      const response = await apiRequest(`traces/${traceId}`, {
+        headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      });
+      if (response.status === 404) {
+        setVerification({ ...result, message: "Trace not found in this workspace. Check the CLI receipt and retry after ingestion completes." });
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const trace: Detail = await response.json();
+      const now = BigInt(Date.now()) * 1_000_000n;
+      const freshnessWindow = 15n * 60n * 1_000_000_000n;
+      const found = trace.trace_id === traceId && trace.spans.some(span =>
+        span.service === result.service && (language === "otel" || span.operation === "traceforge.diagnostic") &&
+        BigInt(span.start_ns) >= now - freshnessWindow && BigInt(span.start_ns) <= now + freshnessWindow);
+      setVerification({ ...result, found, message: found ?
+        "Fresh trace is stored and queryable for this service in this workspace." :
+        "This trace has no matching span from the last 15 minutes. Check the service name and run a fresh test." });
+    } catch {
+      setVerification({ ...result, message: "Trace lookup unavailable. Check workspace access and trace storage, then retry." });
+    }
+  }
+
   const preload = "--require=@traceforge-cloud/node";
   const existingOptions = nodeOptions.trim();
   const combinedOptions = existingOptions.split(/\s+/).includes(preload) ? existingOptions :
@@ -113,10 +149,41 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   ] as const;
   const javascript = language === "node" || language === "next";
   const install = javascript ? `${packageManager} ${packageManager === "npm" ? "install" : "add"} @traceforge-cloud/node` :
-    language === "python" ? "pip install traceforge-observability" : "";
-  const connected = Boolean(delivery?.connected);
+    language === "python" ? ({
+      python: "python -m pip install traceforge-observability",
+      python3: "python3 -m pip install traceforge-observability",
+      py: "py -m pip install traceforge-observability",
+      uv: "uv add traceforge-observability",
+      poetry: "poetry add traceforge-observability",
+    })[pythonManager] : "";
+  const pythonPrefix = (pythonManager === "uv" ? "uv run " : pythonManager === "poetry" ? "poetry run " : "") + "traceforge-run ";
+  const startCommand = language === "python" ? pythonPrefix + {
+    fastapi: "python -m uvicorn YOUR_MODULE:app",
+    flask: "python -m flask --app YOUR_MODULE run",
+    django: "python manage.py runserver",
+    standalone: "python -m YOUR_MODULE",
+  }[pythonFramework] : language === "node" && nodeFramework !== "typescript" && deployment === "local" ?
+    "node --env-file=.env --require @traceforge-cloud/node YOUR_ENTRY.js" :
+    language === "next" || language === "node" ? {
+      npm: deployment === "local" ? "npm run dev" : "npm start",
+      pnpm: deployment === "local" ? "pnpm dev" : "pnpm start",
+      yarn: deployment === "local" ? "yarn dev" : "yarn start",
+      bun: deployment === "local" ? "npm run dev" : "npm start",
+    }[packageManager] : "";
+  const deploymentInstructions = {
+    local: "Use the app’s existing entry point and replace example module or script names with your own.",
+    docker: "Add the SDK to the application manifest, rebuild the image, and pass the generated variables with an env file at container startup.",
+    compose: "Declare the environment on the application service, rebuild it, and restart it with your existing Compose project.",
+    render: "Update the backend service’s dependency manifest and environment, rebuild, and keep its application start command.",
+    railway: "Set the variables on the application service and redeploy from a manifest that includes the SDK.",
+    vercel: "Set server-only variables for the intended deployment environment. For managed Next.js functions, their launcher may require instrumentation.ts or an existing provider and exporter.",
+  }[deployment];
+  const diagnosticCommand = javascript ?
+    ({ npm: "npm exec --no -- traceforge", pnpm: "pnpm exec traceforge", yarn: "yarn run traceforge", bun: "bun run traceforge" })[packageManager] + " doctor --send" :
+    (pythonManager === "uv" ? "uv run " : pythonManager === "poetry" ? "poetry run " : "") + "traceforge doctor --send";
+  const hasHistory = Boolean(delivery?.connected);
   const deliveryLabel = storageError ? "Trace storage unavailable" : delivery === undefined ? "Checking delivery" : delivery === null ? "Status unavailable" :
-    connected ? "Traces received" : "Not connected yet";
+    hasHistory ? "Workspace trace history available" : "No workspace trace history";
 
   return <article className="panel guide integration-guide">
     <div className="integration-heading">
@@ -125,7 +192,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>Choose your runtime to send traces to this workspace.</p>
       </div>
       {authenticated && <div className="integration-delivery">
-        <span className={connected && !storageError ? "integration-indicator connected" : "integration-indicator"} role="status">{deliveryLabel}</span>
+        <span className="integration-indicator" role="status">{deliveryLabel}</span>
         {deliveryUnavailable && delivery && <small>Delivery status could not be refreshed.</small>}
         <button type="button" onClick={() => setDeliveryRevision(value => value + 1)}>Refresh</button>
         {delivery?.latest_span_start_ms && <small>
@@ -139,6 +206,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       {options.map(({ id, name, detail, icon: Icon }) => <label key={id} className="integration-option">
         <input type="radio" name="integration-runtime" value={id} checked={language === id} onChange={() => {
           setLanguage(id);
+          setVerification(undefined);
           setRevealed(false);
           setStatus("");
         }}/>
@@ -153,7 +221,15 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         <p>Run this in your application directory. <a href={javascript ? "https://www.npmjs.com/package/@traceforge-cloud/node" : "https://pypi.org/project/traceforge-observability/"}>Package registry</a></p>
         {javascript && <label>Package manager{" "}<select value={packageManager}
           onChange={event => setPackageManager(event.target.value as typeof packageManager)}>
-          <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option>
+          <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option><option value="bun">Bun (installation)</option>
+        </select></label>}
+        {javascript && <p>Use Node.js 22.15 or later in the 22.x release line. Keep Sentry or existing OpenTelemetry enabled and follow the provider-specific startup instructions below.</p>}
+        {javascript && packageManager === "bun" && <p>Bun can install the package. Run the application on Node.js.</p>}
+        {language === "python" && <p>Use Python 3.10–3.14 in the application’s virtual environment. For an existing provider, use the OpenTelemetry option. TraceForge 0.1.1 accepts the OpenTelemetry SDK 1.44–1.46 families.</p>}
+        {language === "python" && <label>Package manager{" "}<select value={pythonManager}
+          onChange={event => setPythonManager(event.target.value as typeof pythonManager)}>
+          <option value="python">python -m pip</option><option value="python3">python3 -m pip</option>
+          <option value="py">py -m pip (Windows)</option><option value="uv">uv</option><option value="poetry">Poetry</option>
         </select></label>}
         <div className="integration-command">
           <pre><code>{install}</code></pre>
@@ -196,11 +272,20 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     </section>
 
     <section className="integration-step">
-      <h3>Start your app</h3>
+      <h3>4. Start your app</h3>
+      <label>Deployment{" "}<select value={deployment} onChange={event => setDeployment(event.target.value as typeof deployment)}>
+        <option value="local">Local development</option><option value="docker">Docker</option>
+        <option value="compose">Docker Compose</option><option value="render">Render</option>
+        <option value="railway">Railway</option><option value="vercel">Vercel</option>
+      </select></label>
+      <p>{deploymentInstructions}</p>
       {language === "node" && <>
-        <p>Use your usual start command if your host injects the environment. For a local <code>.env</code>, replace <code>server.js</code> with your entry file.</p>
-        <pre><code>node --env-file=.env --require @traceforge-cloud/node server.js</code></pre>
-        <p>For hosted apps, set these variables in your host and keep your usual startup command. Enter your existing <code>NODE_OPTIONS</code> above to include them.</p>
+        <label>Framework{" "}<select value={nodeFramework} onChange={event => setNodeFramework(event.target.value as typeof nodeFramework)}>
+          <option value="node">Plain Node.js</option><option value="express">Express</option><option value="fastify">Fastify (HTTP spans)</option><option value="typescript">TypeScript</option>
+        </select></label>
+        {nodeFramework === "fastify" && <p>Fastify request spans come from Node’s HTTP instrumentation.</p>}
+        {nodeFramework === "typescript" && <p>Keep the project’s existing TypeScript runner or compile as usual. The app must execute on Node.js.</p>}
+        <p>For hosted apps, enter your existing <code>NODE_OPTIONS</code> above to include them. Keep your usual startup command.</p>
       </>}
       {language === "next" && <>
         <p>For a Next.js 15 or 16 Node.js server, export these settings before running your usual dev, build, or start command from the app directory. Node reads <code>NODE_OPTIONS</code> before Next.js loads <code>.env.local</code>.</p>
@@ -210,21 +295,38 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       {language === "python" && <>
         <label>Framework{" "}<select value={pythonFramework}
           onChange={event => setPythonFramework(event.target.value as typeof pythonFramework)}>
-          <option value="fastapi">FastAPI</option><option value="flask">Flask</option><option value="django">Django</option>
+          <option value="fastapi">FastAPI</option><option value="flask">Flask</option><option value="django">Django</option><option value="standalone">Standalone</option>
         </select></label>
-        <p>Run from the directory containing your application’s local <code>.env</code>.</p>
-        <pre><code>{{ fastapi: "traceforge-run uvicorn main:app", flask: "traceforge-run flask --app app run",
-          django: "traceforge-run python manage.py runserver" }[pythonFramework]}</code></pre>
+        <p>Activate the application's virtual environment and run from the directory containing its <code>.env</code>. Replace example module names with your own. For Docker or hosted services, add the dependency to the manifest, rebuild and configure the backend service before restarting.</p>
       </>}
       {language === "otel" && <p>Start the app with its existing OpenTelemetry instrumentation enabled.</p>}
+      {startCommand && <div className="integration-command">
+        <pre><code>{startCommand}</code></pre>
+        <button type="button" onClick={() => void copySetting(startCommand, "Start command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
+      </div>}
     </section>
 
+    {authenticated && <section className="integration-step">
+      <h3>5. Verify fresh delivery</h3>
+      {language === "otel" ? <p>Send a request through your existing instrumentation and enter its trace ID.</p> : <>
+        <p>Use Node SDK 0.1.4 or Python SDK 0.1.1 once available. Run the diagnostic from your configured application environment. It verifies the test export separately from your application startup.</p>
+        <div className="integration-command">
+          <pre><code>{diagnosticCommand}</code></pre>
+          <button type="button" onClick={() => void copySetting(diagnosticCommand, "Diagnostic command copied.")}><Copy size={15} aria-hidden="true"/> Copy command</button>
+        </div>
+      </>}
+      <label>{language === "otel" ? "Trace ID" : "Diagnostic trace ID"}{" "}<input value={probeId} maxLength={40} onChange={event => setProbeId(event.target.value)} /></label>{" "}
+      <button type="button" disabled={!/^[a-f0-9]{32}$/.test(traceId)} onClick={() => void verifyTrace()}>Verify trace</button>
+      {probeResult && <p role="status">{probeResult.message}</p>}
+      {probeResult?.found && <button type="button" onClick={() => onTrace(traceId)}>Open trace</button>}
+    </section>}
     <div className="integration-footer">
       <p>Send a request to your app, then check the trace in Trace Explorer.</p>
       <button type="button" onClick={onExplore}>Open Trace Explorer <ArrowRight size={16} aria-hidden="true"/></button>
     </div>
     <details><summary>Troubleshoot missing traces</summary>
-      <p>Check your app’s stderr for startup and delivery diagnostics. Keep connection credentials in the server environment. Refresh delivery status after sending a request.</p>
+      <p>Check the app’s stderr for startup and export errors. For dependency conflicts, run <code>python -m pip check</code> or <code>npm ls</code>. For authentication errors, copy a fresh connection URL from this workspace. For timeouts, check connectivity and backend readiness.</p>
+      <p>If export was acknowledged, verify the exact ID above. Check the configured service and allow time for collector processing. A Lite receipt can report zero retained spans when sampling drops the probe.</p>
     </details>
     <details><summary>Local development endpoints</summary>
       <pre>{`OTLP/HTTP  http://localhost:4318/v1/traces

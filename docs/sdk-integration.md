@@ -1,0 +1,220 @@
+# TraceForge SDK integration and release verification
+
+The local release candidates are `traceforge-observability` **0.1.1** and
+`@traceforge-cloud/node` **0.1.4**. Build and validate both packages before
+releasing them or deploying the Integrations page that references their CLIs.
+
+## Install and run
+
+- [Node.js, Next.js, Sentry and existing OpenTelemetry](../runtimes/node/README.md)
+- [Python, frameworks, environment files and existing providers](../runtimes/python/README.md)
+- [Standard and Lite deployment operations](operations.md)
+
+Install into the application’s dependency manifest, rebuild the same service
+that handles requests, and set the credentials in its server environment. A
+local install does not change a Render, Railway, Docker or Vercel deployment.
+For Docker, pass the server variables via `docker run --env-file` or use the
+application service’s `env_file` or secret configuration in Compose. On Render
+or Railway, update the backend service’s build dependencies, environment and
+start command. For managed or serverless Next.js deployments, first check that
+the host launches the process with the preload and resolves the package. Use an
+explicit Next.js instrumentation hook or an existing provider where the host
+controls startup. The Edge runtime cannot use the Node preload.
+
+| Variable | Purpose |
+| --- | --- |
+| `TRACEFORGE_DSN` | Server-only workspace ingest URL and credential. |
+| `OTEL_SERVICE_NAME` | Name to select in Integrations and Trace Explorer. Set it explicitly in hosted deployments. |
+| `NODE_OPTIONS` | Preserve existing flags and append `--require=@traceforge-cloud/node`. Supply it before Node starts. |
+| `TRACEFORGE_LOG_EXPORTS` | Set to `1` for acknowledgement details on stderr. |
+| `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` | Transport budget in milliseconds. Defaults to 60,000. |
+| `OTEL_BSP_EXPORT_TIMEOUT` | Batch timeout in milliseconds. Defaults to the transport budget plus 5,000. |
+
+When the platform supplies a provider, configure its OTLP/HTTP protobuf exporter
+at initialization. Python’s concrete OpenTelemetry SDK provider also exposes
+`add_span_processor` publicly. Add the processor only once through that provider
+and manage its lifetime with the original SDK. The OpenTelemetry API’s generic
+provider interface cannot guarantee this method exists. Current JavaScript
+providers accept processors at construction. Use a Collector fan-out when the
+application already has an OTLP destination and needs to retain it. Keep the
+existing provider, context manager, sampling policy, and propagation setup.
+
+Use the traces URL ending in `/v1/traces`, the generated Bearer authorization
+header, and `none` compression for the TraceForge receiver. The receiver accepts
+uncompressed OTLP/HTTP protobuf only. A self-hosted Standard collector has its own
+listeners and protocol configuration.
+
+## Verify and troubleshoot
+
+Run the installed diagnostic without `--send` to check local setup. With
+`--send`, it attempts one unique synthetic trace for the configured service.
+An accepted response establishes authenticated OTLP intake. A Lite receipt can
+confirm storage or report zero retained spans. Standard acknowledges at the
+collector boundary. The SDK reports storage as unverified until the trace can
+be queried.
+
+In the target workspace’s Integrations page, enter the same service and paste the
+printed trace ID. Verification checks that exact ID for a matching fresh span
+within 15 minutes. The workspace’s history indicator covers the entire workspace.
+The probe exercises export and retrieval. Application startup and framework
+instrumentation need independent evidence from the application’s stderr and a
+normal request in Trace Explorer. With an existing OpenTelemetry exporter, use
+a fresh trace ID from that application.
+
+| Symptom | What to check |
+| --- | --- |
+| `pip` missing | Use the virtual environment’s `python -m pip`, `python3 -m pip` or Windows `py -m pip`. |
+| `python` or `npm` missing | Install the compatible interpreter and use the application’s intended virtual environment or Node version manager. |
+| Resolver rejects installation | Run `python -m pip check` or `npm ls` and inspect the package manager’s resolver error. Preserve existing pins unless separately reviewed. |
+| Package installed and app emits no spans | Check the actual server process, startup prefix, SDK-disable setting, sampler, and whether another tool owns the provider. |
+| Unauthorized or revoked DSN | Copy fresh workspace settings and replace the secret on the intended service. |
+| Timeout or backend unavailable | Check the application’s network path, TLS and backend readiness. Cold starts can delay intake. |
+| Partial OTLP rejection or storage unavailable | Check the receiver receipt or ingestion health. For Standard, check collector and ClickHouse health separately. |
+| Accepted but query fails | Check the service name and workspace, then retry after collector processing. A Lite receipt with zero retained spans can reflect sampling. |
+
+## Audit findings and verification matrix
+
+The old Python wheel resolved the OpenTelemetry API to 1.34.1 through SDK
+1.34.1, so the exact FastAPI 0.142.2 and OpenTelemetry API 1.45.1 environment
+failed to resolve. The new wheel permits SDK 1.44–1.46 and the corresponding
+instrumentor families. The reported fixture resolved SDK 1.45.1 and
+instrumentation 0.66b1, and passed the dependency check. The protobuf common
+encoder has an independent patch version and resolved to 1.46.1. The
+instrumentors stay bundled to preserve existing installation coverage.
+
+The Python launcher used to attempt a second provider and change propagation
+after an existing provider had already registered. The launcher lets the existing
+startup hook run first, then yields to any active provider. A provider that the application installs
+later cannot be anticipated reliably from the launcher, so use the existing
+provider’s exporter in that configuration. Starting instrumentation before
+Gunicorn’s master fork caused its workers to hang in the macOS fixture.
+TraceForge now initializes inside the worker for normal Gunicorn starts.
+Gunicorn application preloading is outside that automatic path.
+
+The Node package previously accepted 22.x minors below the minimum of its
+OpenTelemetry dependencies. Its engine range now starts at 22.15. The SDK does
+not expand that range based on package-manager behavior. The public preload is
+copied from the canonical file via `make sync-node-runtime` and checked byte
+for byte in CI and in the manual release workflow.
+
+| Combination | Evidence |
+| --- | --- |
+| macOS arm64, Python 3.10–3.13 | Wheel installation with existing application dependencies, dependency consistency and framework/database-library imports passed. |
+| macOS arm64, Python 3.14.6 | Exact MeMorae dependency fixture passed. FastAPI, Flask and Django requests, Requests and SQLAlchemy/SQLite emitted traces in the disposable Lite delivery fixture. Standalone Redis, Psycopg and Psycopg2 operations emitted OTLP spans with query and key values omitted. |
+| MeMorae `12d8857` | Installed its actual requirements with FastAPI 0.142.2 and OpenTelemetry API 1.45.1. Started the unchanged local API using its Dockerfile’s shared package path. A synthetic `GET /health` returned 200 and the exact propagated trace was queried in Standard ClickHouse with four spans. Hosted MeMorae remains untested. |
+| Python pip, uv, Poetry | Wheel installed with uv and Poetry 2.5.2. Poetry’s resolver asserted when given the macOS `/tmp` symlink as an absolute wheel path. A project-relative wheel path passed with the same dependencies. Source distribution installed with `python -m pip` and passed its dependency check and entry-point smoke test. |
+| Uvicorn reload subprocess, Gunicorn workers | FastAPI delivered propagated request traces from Uvicorn reload mode and two Gunicorn workers using Uvicorn’s worker class. Gunicorn `preload_app` remains outside verified coverage. |
+| Node.js 22.22.3 | Packaged CommonJS and ESM, HTTP, native fetch, outbound context, restart/flush, provider preservation, Next.js development and production fixtures. Express 5.3.0 exported framework and HTTP spans, and Fastify 5.12.8 exported HTTP spans. |
+| Node 20.20.2, 24.23.0, native Bun 1.4.5 | Diagnostic correctly rejects these configurations. |
+| npm 10.9.8, pnpm 12.8.1, Yarn Classic 1.22.22, Bun 1.4.5 | Tarball installed and executable ran using Node.js 22. pnpm fixture used an explicit deny entry for the transitive protobufjs install script. |
+| Next.js 15.5.29 App Router | Seven fixture cases passed. Four Sentry cases require a Next fixture that includes Sentry. |
+| Next.js 16.4.6 App Router | Eleven fixture cases passed, including Sentry compatibility and an existing OpenTelemetry provider. |
+| Next.js 15.5.29 and 16.4.6 Pages Router | All four fixture cases passed. Development and production API routes exported propagated outbound fetch spans. |
+| DevTrack `0c0dca0` and Next.js 16.4.6 | Source archived unchanged. `npm run dev`, `pnpm dev`, `npm run build`, `npm start` and standalone Node produced the expected results with the locally packaged preload. The pnpm rerun disabled automatic reinstallation of the copied dependencies via its documented [dependency check setting](https://github.com/pnpm/pnpm/blob/main/pnpm/docs/settings/build.md#verifydepsbeforerun). The local receiver decoded the propagated traces and found unique span IDs. A separate standalone request returned 200 and was retrieved by its exact propagated ID from Standard ClickHouse with four spans. |
+| Lite | Packaged diagnostics and application instrumentation delivered through authenticated ingestion to disposable ClickHouse. Exact trace IDs were independently queryable. Tested invalid credentials, tenant isolation, retry, storage outage and recovery. |
+| Standard | TraceForge’s authenticated OTLP endpoint acknowledged the synthetic packet. The disposable Standard collector wrote it to ClickHouse, and the trace query independently returned the exact ID. |
+| Browser | Chromium verified authentication navigation and service-specific retrieval. A missing trace, mismatched service and stale span failed verification. |
+| Linux, Windows | Hosted CI matrix configured for package smoke tests. Current candidate runs on those platforms are pending. |
+| Coverage still pending | Celery SDK launcher, hosted serverless, and systematic SDK outage/overhead comparisons. |
+
+PR #1 was closed unmerged. Its remote branch contained the previous SDK
+compatibility work and was deleted. The previous PR’s Python 3.10–3.14
+package checks and general CI checks passed. No matching local branch existed.
+
+No source or deployment changes were made to DevTrack or MeMorae. No
+candidate packages were published, no deployment was made, and database
+tests used disposable local instances.
+
+## Local verification summary
+
+The backend suite passed 82 tests with disposable PostgreSQL and ClickHouse.
+Fourteen opt-in cases were skipped in that run. Separate Next.js runs passed
+22 cases across the two versions, with four Sentry cases skipped on Next.js 15.
+The local Lite load benchmark was run separately. The standalone Node test suite,
+web type checking and production build, Chromium authentication and
+verification cases, strict Twine checks, and npm package inspection passed.
+Tests for existing startup hooks caught a Homebrew regression during
+development. Running the existing hook before initialization resolved it. The
+worker regression test uses independent HTTP connections to exercise both
+Gunicorn workers even when one starts sooner.
+
+Changed files include the Python launcher, startup hook, runtime and package
+manifest, Node preload, package metadata and bin script, the public preload,
+the Integrations component and its dashboard wiring, the CI and publication
+workflows, the synchronization target, SDK guides, and backend and Chromium
+tests. The SDK diagnostics and this guide are new. Ingestion, authorization,
+query and storage implementations keep their existing interfaces.
+
+## Local performance measurements
+
+On an Apple M1 Pro (8 cores, 16 GiB, macOS arm64), an in-process ASGI client
+submitted uncompressed OTLP batches of 50 spans to Lite through Docker-backed
+ClickHouse. Each rate ran for three seconds with up to eight outstanding
+requests.
+
+| Offered spans/s | Acknowledged spans/s | POST p50 | POST p95 | Queried spans |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 100.0 | 19.5 ms | 20.0 ms | 300 |
+| 500 | 499.8 | 13.4 ms | 28.8 ms | 1,500 |
+| 1,000 | 999.6 | 11.3 ms | 16.9 ms | 3,000 |
+
+The 1,000 spans/s window used 0.19 seconds of test/API process CPU and
+reported 71.6 MiB lifetime peak RSS. No batches were rejected or skipped.
+These numbers measure ingestion and storage in a short local workload.
+
+DevTrack development smoke on the same system captured 48 successful
+`/llms.txt` requests at concurrency four per condition. Under npm, baseline
+p50/p95 were 11.77/21.77 ms, and with preload they were 28.13/263.20 ms.
+Time to first successful request was 18.75 s baseline and 10.88 s with
+preload. Single passes used different build-cache conditions, so these are
+observations from the smoke test and cannot isolate SDK overhead. CPU,
+memory and shutdown costs of the SDK itself remain unmeasured.
+
+## Manual release after review
+
+Build from the reviewed source and keep the resulting artifacts together.
+
+```sh
+make sync-node-runtime
+cmp runtimes/node/preload.cjs apps/web/public/traceforge.cjs
+mkdir -p dist/npm
+npm ci --ignore-scripts --prefix runtimes/node
+npm pack ./runtimes/node --pack-destination dist/npm
+python -m venv .release-venv
+. .release-venv/bin/activate
+python -m pip install build twine
+python -m build runtimes/python --outdir dist/python
+python -m twine check --strict dist/python/*
+```
+
+Install the artifacts in clean temporary projects before publishing.
+
+```sh
+release_dir="$PWD/dist"
+node_project="$(mktemp -d)"
+cp "$release_dir/npm/traceforge-cloud-node-0.1.4.tgz" "$node_project/"
+(cd "$node_project" && npm init -y && npm install ./traceforge-cloud-node-0.1.4.tgz && npm ls --all && npm exec --no -- traceforge doctor --help)
+test_env="$(mktemp -d)"
+python -m venv "$test_env/venv"
+"$test_env/venv/bin/python" -m pip install "$release_dir/python/traceforge_observability-0.1.1-py3-none-any.whl" fastapi==0.142.2 opentelemetry-api==1.45.1
+"$test_env/venv/bin/python" -m pip check
+"$test_env/venv/bin/traceforge" doctor --help
+```
+
+Use the manually triggered Publish Instrumentation workflow with trusted
+publishing, or these commands from an authorized registry environment.
+
+```sh
+npm publish ./dist/npm/traceforge-cloud-node-0.1.4.tgz --access public
+python -m twine upload dist/python/traceforge_observability-0.1.1*
+npm view @traceforge-cloud/node@0.1.4 version
+python -m pip index versions traceforge-observability
+```
+
+For each target deployment, update its dependency manifest and lockfile to the
+reviewed version, build the service with the generated server-side settings,
+restart it, and verify a fresh service trace. For rollback, redeploy the last
+known-good lockfile and settings. The previous Node version is 0.1.3. Python
+0.1.0 retains the old OpenTelemetry pin, so applications with API 1.45.1 should
+restore their previous working environment or retain their existing exporter.
+The package release does not require a database migration.
