@@ -6,18 +6,18 @@ import re
 import signal
 import sys
 import time
+from threading import current_thread, main_thread
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from opentelemetry import propagate, trace
+from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
-from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 INSTRUMENTATION = (
     ("fastapi", "fastapi", "FastAPIInstrumentor"),
@@ -120,8 +120,7 @@ class Exporter(SpanExporter):
             retry_after = ""
             try:
                 with self.opener.open(request, timeout=remaining) as response:
-                    check_receipt(response, len(spans))
-                return
+                    return check_receipt(response, len(spans))
             except HTTPError as error:
                 with error:
                     if error.code not in {429, 502, 503, 504} or attempt == 2:
@@ -149,16 +148,19 @@ def check_receipt(response, count):
     receipt = ExportTraceServiceResponse.FromString(body)
     if receipt.partial_success.rejected_spans:
         raise ExportFailure("OTLP partial rejection")
+    retained = None
     result = "storage unverified"
     if response.headers.get("X-TraceForge-Ingestion-Mode") == "lite":
         decoded = response.headers.get("X-TraceForge-Decoded-Spans")
         stored = response.headers.get("X-TraceForge-Stored-Spans", "")
         if decoded != str(count) or not re.fullmatch(r"[0-9]{1,4}", stored) or int(stored) > count:
             raise ExportFailure("inconsistent Lite ingestion receipt")
-        result = f"storage acknowledged for {int(stored)} span(s)" if int(stored) else "zero spans retained"
+        retained = int(stored)
+        result = f"storage acknowledged for {retained} span(s)" if retained else "zero spans retained"
     if result == "zero spans retained" or os.getenv("TRACEFORGE_LOG_EXPORTS") == "1":
         print(f"[TraceForge] OTLP export acknowledged: {count} span(s); {result}", file=sys.stderr)
 
+    return retained
 
 def timeout(name, default):
     value = int(os.getenv(name, default))
@@ -167,24 +169,36 @@ def timeout(name, default):
     return value
 
 
+def service_resource():
+    service = os.getenv("OTEL_SERVICE_NAME") or os.path.basename(os.getcwd()) or "python-app"
+    return Resource({"service.name": service[:256]})
+
+
 def start():
     value = os.getenv("TRACEFORGE_DSN")
     if not value:
+        return
+    if os.getenv("OTEL_SDK_DISABLED", "").strip().lower() == "true":
+        return
+    if not isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
+        print("[TraceForge] Existing OpenTelemetry provider detected; configure its OTLP exporter for TraceForge.",
+              file=sys.stderr)
         return
     endpoint, key = connection(value)
     export_timeout = timeout("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", 60000)
     batch_timeout = timeout("OTEL_BSP_EXPORT_TIMEOUT", export_timeout + 5000)
     if batch_timeout <= export_timeout:
         raise ValueError("Batch timeout must exceed transport timeout")
-    service = os.getenv("OTEL_SERVICE_NAME") or os.path.basename(os.getcwd()) or "python-app"
-    resource = Resource({"service.name": service[:256]})
+    resource = service_resource()
     provider = TracerProvider(resource=resource)
     provider.add_span_processor(Sanitize(BatchSpanProcessor(
         Exporter(endpoint, key, export_timeout / 1000), max_queue_size=2048,
         max_export_batch_size=256, schedule_delay_millis=1000, export_timeout_millis=batch_timeout,
     ), resource))
     trace.set_tracer_provider(provider)
-    propagate.set_global_textmap(TraceContextTextMapPropagator())
+    if trace.get_tracer_provider() is not provider:
+        provider.shutdown()
+        return
     for dependency, module, name in INSTRUMENTATION:
         if importlib.util.find_spec(dependency) is None:
             continue
@@ -198,6 +212,6 @@ def start():
         provider.shutdown()
         os.kill(os.getpid(), signum)
 
-    if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    if current_thread() is main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
         signal.signal(signal.SIGTERM, flush_on_term)
     print("[TraceForge] Python tracing enabled", file=sys.stderr)
