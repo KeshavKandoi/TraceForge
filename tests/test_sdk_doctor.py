@@ -6,6 +6,7 @@ import re
 import secrets
 import signal
 import socket
+import ssl
 import time
 import shutil
 import subprocess
@@ -26,7 +27,7 @@ KEY = "test-only." + "k" * 40
 
 
 @pytest.fixture
-def receiver(monkeypatch, request):
+def receiver(monkeypatch, request, tmp_path):
     calls = []
     replies = iter(["lite", "standard", "partial", "unauthorized"])
     if any(family in request.keywords for family in (
@@ -54,11 +55,22 @@ def receiver(monkeypatch, request):
         def log_message(self, *args):
             pass
 
-    monkeypatch.setenv("TRACEFORGE_DSN", "http://127.0.0.1:8000/v1/traces#" + KEY)
+    cert, key = tmp_path / "receiver.pem", tmp_path / "receiver.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True,
+    )
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    monkeypatch.setenv("NODE_EXTRA_CA_CERTS", str(cert))
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
     monkeypatch.setenv("OTEL_SERVICE_NAME", "artifact-test")
     monkeypatch.delenv("NODE_OPTIONS", raising=False)
     monkeypatch.delenv("PYTHONPATH", raising=False)
-    with ThreadingHTTPServer(("127.0.0.1", 8000), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        monkeypatch.setenv("TRACEFORGE_DSN", f"https://127.0.0.1:{server.server_port}/v1/traces#{KEY}")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -188,23 +200,40 @@ def test_node_framework_http_delivery(framework, request):
         pytest.skip(f"Requires {framework} in the artifact test project")
     calls = request.getfixturevalue("receiver")
     server = {
-        "express": "const app = require('express')(); app.get('/check', (_, res) => res.send('ok')); "
+        "express": "const app = require('express')(); app.get('/check/:id', (_, res) => res.send('ok')); "
+                   "app.options('/check/:id', (_, res) => res.sendStatus(204)); "
                    "const server = app.listen(0, '127.0.0.1', () => check(server));",
-        "fastify": "const app = require('fastify')(); app.get('/check', () => 'ok'); "
+        "fastify": "const app = require('fastify')(); app.get('/check/:id', () => 'ok'); "
+                   "app.options('/check/:id', (_, reply) => reply.status(204).send()); "
                    "app.listen({ port: 0, host: '127.0.0.1' }).then(() => check(app.server));",
     }[framework]
     program = r"""
 const { connect } = require("node:net");
-function check(server) {
-  const socket = connect(server.address().port, "127.0.0.1", () => {
-    socket.write("GET /check HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-  });
-  let response = "";
-  socket.on("data", chunk => { response += chunk; });
-  socket.on("end", () => {
-    if (!response.startsWith("HTTP/1.1 200")) process.exitCode = 1;
-    server.close();
-  });
+const { trace, SpanKind } = require("@opentelemetry/api");
+async function check(server) {
+  for (const method of ["GET", "OPTIONS"]) {
+    await new Promise((resolve, reject) => {
+      const socket = connect(server.address().port, "127.0.0.1", () => {
+        const preflight = method === "OPTIONS" ? "Origin: https://fixture.example\r\nAccess-Control-Request-Method: GET\r\n" : "";
+        socket.write(`${method} /check/private-fixture-segment?auth=private-fixture-query HTTP/1.1\r\nHost: localhost\r\n${preflight}Connection: close\r\n\r\n`);
+      });
+      let response = "";
+      socket.on("data", chunk => { response += chunk; });
+      socket.on("error", reject);
+      socket.on("end", () => response.startsWith(method === "GET" ? "HTTP/1.1 200" : "HTTP/1.1 204") ?
+        resolve() : reject(new Error("fixture request failed")));
+    });
+  }
+  for (const [method, path, status] of [
+    ["POST", "commits", 201], ["GET", "ref/heads/private-fixture-reference", "200"],
+  ]) {
+    trace.getTracer("fixture").startSpan(method, {
+      kind: SpanKind.CLIENT,
+      attributes: { "http.request.method": method, "http.response.status_code": status,
+        "url.full": `https://api.github.com/repos/private-fixture-owner/private-fixture-repo/git/${path}?token=private-fixture-token` },
+    }).end();
+  }
+  server.close();
 }
 """ + server
     env = {**os.environ, "NODE_OPTIONS": "--require=@traceforge-cloud/node"}
@@ -219,8 +248,25 @@ function check(server) {
         for scope in resource.scope_spans
     }
     assert "@opentelemetry/instrumentation-http" in scopes
+    metadata = [
+        {attribute.key: attribute.value for attribute in span.attributes}
+        for _, _, batch in calls for resource in batch.resource_spans for scope in resource.scope_spans for span in scope.spans
+    ]
+    assert any(attrs.get("traceforge.http.preflight", None) and attrs["traceforge.http.preflight"].bool_value
+               for attrs in metadata)
+    assert any(attrs.get("traceforge.http.path_template", None)
+               and attrs["traceforge.http.path_template"].string_value == "/repos/{owner}/{repo}/git/commits"
+               and attrs["server.address"].string_value == "api.github.com"
+               for attrs in metadata)
+    assert any(attrs.get("traceforge.http.path_template", None)
+               and attrs["traceforge.http.path_template"].string_value == "/repos/{owner}/{repo}/git/ref/{ref}"
+               and attrs["http.response.status_code"].int_value == 200
+               for attrs in metadata)
+    assert all(b"private-fixture" not in batch.SerializeToString() for _, _, batch in calls)
     if framework == "express":
         assert "@opentelemetry/instrumentation-express" in scopes
+        assert any(attrs.get("http.route", None) and attrs["http.route"].string_value == "/check/:id"
+                   for attrs in metadata)
 
 
 def test_python_runtime_library_delivery(request, tmp_path):

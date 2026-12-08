@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -67,12 +68,23 @@ def lite_backend(request, clean_environment, tmp_path):
     env = dict(clean_environment, TRACEFORGE_MODE="lite", TRACEFORGE_TOKEN=token,
                TRACEFORGE_INGESTION_KEY=key, CLICKHOUSE_URL=url,
                CLICKHOUSE_READER_PASSWORD=reader, CLICKHOUSE_WRITER_PASSWORD=writer)
+    cert, private_key = tmp_path / "local.pem", tmp_path / "local.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+         "-keyout", str(private_key), "-out", str(cert)], check=True, capture_output=True,
+    )
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
     log = tmp_path / "lite.log"
-    with server([sys.executable, "-m", "uvicorn", "main:app", "--port", "8000"],
+    with server([sys.executable, "-m", "uvicorn", "main:app", "--port", str(port),
+                 "--ssl-certfile", str(cert), "--ssl-keyfile", str(private_key)],
                 ROOT / "apps/api", env, log) as process:
-        with httpx.Client(base_url="http://127.0.0.1:8000", trust_env=False) as client:
+        with httpx.Client(base_url=f"https://127.0.0.1:{port}",
+                          verify=ssl.create_default_context(cafile=str(cert)), trust_env=False) as client:
             await_response(client, "/health/ready", process, log)
-            yield client, key, {"Authorization": "Bearer " + token}
+            yield client, key, {"Authorization": "Bearer " + token}, cert
 
 
 @pytest.mark.parametrize("runtime", ["python", "flask", "django", "node", "otel"])
@@ -86,10 +98,11 @@ def test_installed_sdk_stores_request_trace(runtime, request, clean_environment,
     if runtime == "otel" and os.getenv("TRACEFORGE_TEST_OTEL_EXPORTER") != "1":
         pytest.skip("Requires the standard OpenTelemetry HTTP exporter in the fixture environment")
 
-    backend, key, authorization = request.getfixturevalue("lite_backend")
+    backend, key, authorization, cert = request.getfixturevalue("lite_backend")
     service = f"artifact-{runtime}"
-    endpoint = "http://127.0.0.1:8000/v1/traces"
-    env = dict(clean_environment, OTEL_SERVICE_NAME=service, TRACEFORGE_LOG_EXPORTS="1")
+    endpoint = str(backend.base_url.join("/v1/traces"))
+    env = dict(clean_environment, OTEL_SERVICE_NAME=service, TRACEFORGE_LOG_EXPORTS="1",
+               SSL_CERT_FILE=str(cert), NODE_EXTRA_CA_CERTS=str(cert), OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE=str(cert))
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
