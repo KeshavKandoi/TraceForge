@@ -10,7 +10,7 @@ function startupMode(devDirectory) {
     return isMainThread ? "next" : "skip";
   }
   if (process.env.NEXT_RUNTIME === "edge") return "skip";
-  
+
   const evalFlag = process.execArgv.find(arg => /^(?:-[ep]+$|--(?:eval|print)(?:=|$))/.test(arg));
   if (isMainThread && !process.send && !process.env.npm_lifecycle_event &&
       (evalFlag === "-e" || evalFlag?.startsWith("--eval"))) return "node";
@@ -23,6 +23,7 @@ function startupMode(devDirectory) {
   } catch {
     // Node -e and stdin have no entry file.
   }
+  if (entry === require("node:path").join(__dirname, "doctor.cjs")) return "skip";
   if (entry && /[/\\](?:npm-cli\.js|npx-cli\.js|pnpm\.cjs|corepack\.js|yarn\.js)$/.test(entry)) return "skip";
 
   let next;
@@ -691,4 +692,78 @@ function connection(value) {
   }
 }
 
+async function doctor(send) {
+  const { version } = require("./package.json");
+  console.log(`Node.js ${process.versions.node}, TraceForge ${version}`);
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (process.versions.bun || major !== 22 || minor < 15) {
+    diagnostic("TraceForge doctor requires Node.js 22.15 or later in the 22.x release line.");
+    return 1;
+  }
+  loadLocalSettings();
+  const { TraceFlags, SpanKind, SpanStatusCode } = require("@opentelemetry/api");
+  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
+  if (globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) {
+    console.log("An OpenTelemetry provider is already active in this process.");
+  }
+  const { createRequire } = require("node:module");
+  const { resolve } = require("node:path");
+  const appRequire = createRequire(resolve("package.json"));
+  const present = ["express", "fastify", "next", "@sentry/nextjs", "@sentry/node", "@opentelemetry/sdk-node"].filter(name => {
+    try {
+      appRequire.resolve(name);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  console.log(`Detected libraries (presence only): ${present.join(", ") || "none"}`);
+  let settings, timeout;
+  try {
+    settings = connection(process.env.TRACEFORGE_DSN);
+    timeout = timeoutSetting("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", 60_000);
+    if (timeoutSetting("OTEL_BSP_EXPORT_TIMEOUT", timeout + 5_000) <= timeout) {
+      throw new ConfigurationError("OTEL_BSP_EXPORT_TIMEOUT must exceed OTEL_EXPORTER_OTLP_TRACES_TIMEOUT.");
+    }
+  } catch (failure) {
+    diagnostic(failure.message);
+    return 1;
+  }
+  console.log("Export configuration valid.");
+  if (!send) {
+    console.log("Run traceforge doctor --send to test delivery.");
+    return 0;
+  }
+  const { randomBytes } = require("node:crypto");
+  const traceId = randomBytes(16).toString("hex");
+  const spanId = randomBytes(8).toString("hex");
+  const now = Date.now();
+  const timestamp = [Math.floor(now / 1000), (now % 1000) * 1_000_000];
+  const span = {
+    name: "traceforge.diagnostic",
+    resource: serviceResource(),
+    instrumentationScope: { name: "traceforge.diagnostic" },
+    kind: SpanKind.INTERNAL,
+    startTime: timestamp,
+    endTime: timestamp,
+    spanContext: () => ({ traceId, spanId, traceFlags: TraceFlags.SAMPLED }),
+    status: { code: SpanStatusCode.UNSET },
+    attributes: {}, events: [], links: [],
+  };
+  console.log(`Sending diagnostic trace ${traceId}.`);
+  try {
+    const payload = ProtobufTraceSerializer.serializeRequest([span]);
+    const receipt = await deliver(settings.endpoint, settings.key, payload, 1, timeout, ProtobufTraceSerializer);
+    console.log(`Export acknowledged; ${receipt.description}.`);
+    if (receipt.retained === 0) return 1;
+    console.log("Enter the trace ID in Workspace → Integrations to check retrieval for the selected service.");
+    return 0;
+  } catch (failure) {
+    const reason = failure instanceof ExportFailure ? failure.message : "network or serialization error";
+    diagnostic(`Export failed: ${reason}. Check credentials, backend availability and ingestion status.`);
+    return 1;
+  }
+}
+
+module.exports.doctor = doctor;
 initialize();

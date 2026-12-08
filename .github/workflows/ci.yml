@@ -1,6 +1,86 @@
 name: TraceForge CI
 on: [push, pull_request]
 jobs:
+  python-package-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: macos-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.14"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install build
+      - run: python -m build runtimes/python --outdir dist
+      - name: Install the wheel with existing application dependencies
+        shell: bash
+        run: |
+          python -m pip install 'fastapi>=0.115,<1' 'opentelemetry-api==1.45.1' uvicorn flask 'django>=4.2,<6' httpx
+          python -m pip install dist/*.whl
+          python -m pip check
+          traceforge-run python -c 'import fastapi, flask, django, uvicorn'
+          traceforge doctor --help
+      - name: Check exact MeMorae conflict combination
+        if: matrix.python == '3.14'
+        run: python -m pip install fastapi==0.142.2 opentelemetry-api==1.45.1 && python -m pip check
+
+  node-package-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "20"
+            supported: "0"
+          - os: ubuntu-latest
+            node: "22"
+            supported: "1"
+          - os: ubuntu-latest
+            node: "24"
+            supported: "0"
+          - os: macos-latest
+            node: "22"
+            supported: "1"
+          - os: windows-latest
+            node: "22"
+            supported: "1"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Verify the tarball executable and runtime check
+        shell: bash
+        env:
+          SUPPORTED: ${{ matrix.supported }}
+        run: |
+          mkdir package-smoke
+          npm pack ./runtimes/node --pack-destination package-smoke
+          cd package-smoke
+          npm init --yes
+          npm install --ignore-scripts ./traceforge-cloud-node-*.tgz
+          npm exec --no -- traceforge doctor --help
+          export TRACEFORGE_DSN="http://127.0.0.1:8000/v1/traces#fixture.key.fixture.key.fixture.key"
+          if [ "$SUPPORTED" = "1" ]; then
+            npm ls --all >/dev/null
+            npm exec --no -- traceforge doctor
+          else
+            if npm exec --no -- traceforge doctor >doctor.log 2>&1; then
+              exit 1
+            fi
+            cat doctor.log
+            grep -F "requires Node.js 22.15" doctor.log
+          fi
+
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -21,11 +101,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/traceforge-node"
           npm pack ./runtimes/node --pack-destination "$RUNNER_TEMP/traceforge-node"
-          npm install --ignore-scripts --prefix "$RUNNER_TEMP/traceforge-node" "$RUNNER_TEMP"/traceforge-node/*.tgz
+          npm install --ignore-scripts --prefix "$RUNNER_TEMP/traceforge-node" "$RUNNER_TEMP"/traceforge-node/*.tgz express@5 fastify@5
           python -m pip install build
           python -m build --wheel runtimes/python --outdir "$RUNNER_TEMP/traceforge-dist"
           python -m venv "$RUNNER_TEMP/traceforge-python"
-          "$RUNNER_TEMP/traceforge-python/bin/pip" install "$RUNNER_TEMP"/traceforge-dist/*.whl fastapi flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1'
+          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip install "$RUNNER_TEMP"/traceforge-dist/*.whl fastapi flask 'django>=4.2,<6' httpx requests 'sqlalchemy>=2,<2.1' redis 'psycopg[binary]' psycopg2-binary uvicorn gunicorn
+          "$RUNNER_TEMP/traceforge-python/bin/python" -m pip check
           echo "TRACEFORGE_TEST_NODE_PROJECT=$RUNNER_TEMP/traceforge-node" >> "$GITHUB_ENV"
           echo "TRACEFORGE_TEST_PYTHON_BIN=$RUNNER_TEMP/traceforge-python/bin" >> "$GITHUB_ENV"
       - run: python -m pytest -q tests
@@ -45,6 +126,7 @@ jobs:
           done
       - run: docker compose --profile demo config --quiet
       - run: docker compose --profile demo up --build --detach --wait
+        id: compose
       - name: Verify FastAPI and Celery traces
         run: |
           for attempt in $(seq 1 30); do
@@ -56,6 +138,6 @@ jobs:
           done
           exit 1
       - run: docker compose --profile demo logs --tail 100
-        if: failure()
+        if: failure() && steps.compose.outcome != 'skipped'
       - run: docker compose --profile demo down -v
-        if: always()
+        if: always() && steps.compose.outcome != 'skipped'

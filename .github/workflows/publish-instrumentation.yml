@@ -21,11 +21,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: |
+          cmp runtimes/node/preload.cjs apps/web/public/traceforge.cjs
           npm ci --ignore-scripts --prefix runtimes/node
           mkdir npm-dist
           npm pack ./runtimes/node --pack-destination npm-dist
