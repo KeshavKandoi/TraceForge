@@ -433,20 +433,24 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
         </div>
       </details>}
       <details><summary>Verify a specific trace ID</summary>
-      <label className="field-stack">Trace ID<input value={probeId} maxLength={40} onChange={event => setProbeId(event.target.value)} /></label>{" "}
-      <button type="button" disabled={checking || !/^[a-f0-9]{32}$/.test(traceId)} onClick={() => void verifyTrace()}>Verify trace</button>
+        <div className="controls integration-trace-lookup">
+          <label className="field-stack">Trace ID<input value={probeId} maxLength={40} onChange={event => setProbeId(event.target.value)} /></label>
+          <button type="button" disabled={checking || !/^[a-f0-9]{32}$/.test(traceId)} onClick={() => void verifyTrace()}>Verify trace</button>
+        </div>
       </details>
       {probeResult && <p role="status">{probeResult.message}</p>}
       {probeResult?.found && <button type="button" onClick={() => onTrace(traceId)}>Open trace</button>}
       </>}
     </section>
     {!browser && <details><summary>Advanced settings</summary>
-      {usesPreload && <label className="field-stack">Existing NODE_OPTIONS (optional)
-        <input placeholder="--max-old-space-size=4096" value={nodeOptions} onChange={event => setNodeOptions(event.target.value)}/>
-      </label>}
-      {language !== "otel" && <label><input type="checkbox" checked={debug} onChange={event => setDebug(event.target.checked)}/> Include debug export logging</label>}
-      <p>Keep your existing sampling policy. Use Sampling Studio to evaluate changes separately.</p>
-      <p><a href="/runtime-compatibility">Runtime compatibility and platform examples</a></p>
+      <div className="integration-detail-fields">
+        {usesPreload && <label className="field-stack">Existing NODE_OPTIONS (optional)
+          <input placeholder="--max-old-space-size=4096" value={nodeOptions} onChange={event => setNodeOptions(event.target.value)}/>
+        </label>}
+        {language !== "otel" && <label className="integration-checkbox"><input type="checkbox" checked={debug} onChange={event => setDebug(event.target.checked)}/> Include debug export logging</label>}
+        <p>Keep your existing sampling policy. Use Sampling Studio to evaluate changes separately.</p>
+        <p><a href="/runtime-compatibility">Runtime compatibility and platform examples</a></p>
+      </div>
     </details>}
     <details><summary>Troubleshoot missing traces</summary>
       <p>Check the deployed process command, the dependency used by its build and the environment configured on that service. Check stderr for missing instrumentation or export errors. For dependency conflicts, run <code>python -m pip check</code> or <code>npm ls</code>. For authentication errors, copy a fresh connection URL from this workspace. For timeouts, check connectivity and backend readiness.</p>
