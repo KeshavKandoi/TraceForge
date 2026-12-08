@@ -16,8 +16,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [nodeOptions, setNodeOptions] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [language, setLanguage] = useState<"node" | "next" | "python" | "otel">("node");
-  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm")
-  ;
+  const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm");
   const [pythonManager, setPythonManager] = useState<"pip" | "uv" | "poetry">("pip");
   const [pythonFramework, setPythonFramework] = useState<"fastapi" | "flask" | "django">("fastapi");
   const [status, setStatus] = useState("");
@@ -157,14 +156,14 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
           onChange={event => setPackageManager(event.target.value as typeof packageManager)}>
           <option value="npm">npm</option><option value="pnpm">pnpm</option><option value="yarn">Yarn</option><option value="bun">Bun (package manager only)</option>
         </select></label>}
-        {javascript && <p>Requirements: Node.js 22.x. Bun can install dependencies, but the application must run on Node.js, not the Bun runtime.</p>}
+        {javascript && <p>Requirements: Node.js 22.x. Bun package-manager compatibility is not yet verified; the application must run on Node.js, not the Bun runtime.</p>}
         {language === "python" && <>
           <p>Requirements: Python 3.10+, an active application virtual environment, and compatible OpenTelemetry dependencies. Check your existing environment before installing.</p>
           <label>Package manager{" "}<select value={pythonManager} onChange={event => setPythonManager(event.target.value as typeof pythonManager)}>
             <option value="pip">pip</option><option value="uv">uv</option><option value="poetry">Poetry</option>
           </select></label>
           <pre><code>python --version{"\n"}python -m pip check</code></pre>
-          <p>On macOS or Linux, if Python is not on PATH as python, use python3. If needed, create and activate a virtual environment with python3 -m venv .venv and source .venv/bin/activate. On Windows use py -m venv .venv and .venv\Scripts\activate.</p>
+          <p>On macOS or Linux, if Python is not on PATH as python, use python3. If needed, create and activate a virtual environment with python3 -m venv .venv and source .venv/bin/activate. On Windows use py -m venv .venv and <code>.venv\\Scripts\\activate</code>.</p>
         </>}
         <div className="integration-command">
           <pre><code>{install}</code></pre>
