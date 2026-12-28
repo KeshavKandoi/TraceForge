@@ -1,3 +1,4 @@
+from evidence import rank
 import asyncio
 import logging
 import math
@@ -171,6 +172,7 @@ class TracePage(BaseModel):
 
 
 class TraceDetail(BaseModel):
+    evidence: list[dict[str, Any]] = []
     trace_id: str
     spans: list[dict[str, Any]]
     truncated: bool
@@ -435,7 +437,7 @@ async def trace(request: Request, trace_id: str):
                     row[field] = [{key: value for key, value in attrs.items() if native.allowed(key)}
                                   for attrs in row[field]]
             spans.append(row)
-    return {"trace_id": trace_id, "spans": spans, "truncated": len(rows) > 5000}
+    return {"trace_id": trace_id, "evidence": rank(spans), "spans": spans, "truncated": len(rows) > 5000}
 
 
 @app.get("/api/v1/services/graph", dependencies=[Depends(authorize)])
@@ -499,3 +501,76 @@ async def metrics(request: Request, minutes: Annotated[int, Query(ge=5, le=1440)
 
     values = await asyncio.gather(*(value(expression) for expression in expressions.values()))
     return dict(zip(expressions, values))
+
+
+@app.post("/v1/logs")
+@app.post("/v1/metrics")
+async def ingest_signal(request: Request):
+    import signals
+    workspace = await ingestion_workspace(request)
+    return await signals.ingest(request, workspace, request.url.path.split("/")[-1])
+
+
+@app.get("/api/v1/signals", dependencies=[Depends(authorize)])
+async def signal_page(request: Request, trace_id: str = Query("", pattern="^([a-f0-9]{32})?$"),
+                      severity: int = Query(0, ge=0, le=24)):
+    import signals
+    rows = await signals.explore(request, clickhouse, trace_id, severity)
+    return {"items": rows[:100], "truncated": len(rows) > 100}
+
+
+@app.get("/api/v1/source/review", dependencies=[Depends(authorize)])
+async def source_review(request: Request, response: Response, commit: str = Query(min_length=40, max_length=40),
+                        path: str = Query(max_length=200), line: int = Query(ge=1, le=64000),
+                        seconds: int = Query(ge=1, le=300)):
+    import repository
+    response.headers["Cache-Control"] = "private, no-store"
+    return await repository.review(request.app.state.client, request.state.workspace, commit, path, line, seconds)
+
+
+@app.post("/webhooks/github")
+async def github_delivery(request: Request):
+    import repository
+    if not os.getenv("DATABASE_URL") or request.headers.get("x-github-event") != "deployment_status":
+        return Response(status_code=204)
+    body = bytearray()
+    try:
+        async with asyncio.timeout(5):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 131072:
+                    raise HTTPException(413, "Delivery too large")
+                body.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, "Delivery timed out") from None
+    event = repository.deployment(body, request.headers.get("x-hub-signature-256", ""))
+    if event:
+        async with accounts.database() as conn:
+            await repository.record(conn, event)
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/source/deployments", dependencies=[Depends(authorize)])
+async def deployments(request: Request, response: Response):
+    import repository
+    response.headers["Cache-Control"] = "private, no-store"
+    repo, _ = repository.binding(request.state.workspace)
+    if not os.getenv("DATABASE_URL"):
+        raise HTTPException(503, "Deployment storage unavailable")
+    async with accounts.database() as conn:
+        await conn.execute(repository.SCHEMA)
+        cursor = await conn.execute(
+            "SELECT environment,revision,observed FROM traceforge_deployments "
+            "WHERE workspace=%s AND repository=%s ORDER BY observed DESC LIMIT 20",
+            (request.state.workspace, repo))
+        return [{"environment": env, "commit": sha, "observed": date} for env, sha, date in await cursor.fetchall()]
+
+
+@app.post("/api/v1/advisor/{trace_id}", dependencies=[Depends(authorize)])
+async def advise(trace_id: str, request: Request, response: Response):
+    import advisor
+    response.headers["Cache-Control"] = "private, no-store"
+    if request.headers.get("x-traceforge-consent") != "diagnostic-rule-ids":
+        raise HTTPException(403, "Explicit consent required")
+    detail = await trace(request, trace_id)
+    rules = [check["rule"] for entry in detail["evidence"] for check in entry["checks"]]
+    return await advisor.prioritize(request.app.state.client, request.state.workspace, rules, True)
