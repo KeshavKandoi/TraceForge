@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS traceforge_intelligence_incidents (
     first_ms bigint NOT NULL, last_ms bigint NOT NULL, state text NOT NULL DEFAULT 'open',
     payload jsonb NOT NULL, PRIMARY KEY (workspace_id, incident_id)
 );
+ALTER TABLE traceforge_intelligence_incidents ADD COLUMN IF NOT EXISTS resolution jsonb;
 CREATE INDEX IF NOT EXISTS traceforge_intelligence_incidents_recent
     ON traceforge_intelligence_incidents (workspace_id, last_ms DESC);
 CREATE TABLE IF NOT EXISTS traceforge_intelligence_models (
@@ -142,7 +143,16 @@ def feature_from_spans(rows):
     }
 
 
+class Resolution(BaseModel):
+    cause: Literal["dependency timeout", "connection exhaustion", "deployment regression",
+                   "slow query", "retry storm", "resource saturation", "other"]
+    action: Literal["rollback", "release resources", "adjust timeout", "bound retries",
+                    "optimize query", "scale capacity", "other"]
+    recovery: Literal["error rate recovered", "latency recovered", "reproduction passed", "operator observation"]
+
+
 class IncidentState(BaseModel):
+    resolution: Resolution | None = None
     state: Literal["open", "acknowledged", "resolved"]
 
 
@@ -187,10 +197,10 @@ async def persist(workspace, clusters, database=None):
         if clusters:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 97))", (workspace,))
         cursor = await conn.execute(
-            "SELECT incident_id, signature, first_ms, last_ms, state, payload FROM traceforge_intelligence_incidents "
+            "SELECT incident_id, signature, first_ms, last_ms, state, payload, resolution FROM traceforge_intelligence_incidents "
             "WHERE workspace_id = %s ORDER BY last_ms DESC LIMIT 100", (workspace,),
         )
-        incidents = {row[0]: {**row[5], "id": row[0], "signature": row[1], "first_ms": row[2], "last_ms": row[3], "state": row[4]}
+        incidents = {row[0]: {**row[5], "resolution": row[6], "id": row[0], "signature": row[1], "first_ms": row[2], "last_ms": row[3], "state": row[4]}
                      for row in await cursor.fetchall()}
         for signature, rows in clusters:
             signature = hashlib.sha256(repr(signature).encode()).hexdigest()
@@ -790,21 +800,27 @@ def create_router(authorize, query):
                 evidence.append("operation")
             if len(evidence) >= 2:
                 similar.append({"id": other["id"], "service": other["service"], "operation": other["operation"],
-                                "matches": evidence})
+                                "matches": evidence,
+                                "resolution": other.get("resolution") if other["state"] == "resolved"
+                                and item["signature"] == other["signature"] else None})
         trace_id = item["timeline"][-1]["trace_id"] if item.get("timeline") else None
         async def work():
             rows = await query(request, GRAPH_SPAN_QUERY, trace_id=trace_id, workspace=request.state.workspace)
             return await graph_for_trace(rows, trace_id) if rows else None
         graph = await bounded(request.state.workspace, work) if trace_id else None
-        return {**item, "similar": sorted(similar, key=lambda i: -len(i["matches"]))[:8], "representative_graph": graph}
+        return {**item, "similar": sorted(similar, key=lambda i: (-len(i["matches"]), not i["resolution"]))[:8], "representative_graph": graph}
 
     @router.post("/incidents/{incident_id}/state")
     async def update(incident_id: str, value: IncidentState, request: Request, response: Response):
         no_store(response)
+        if value.resolution and value.state != "resolved":
+            raise HTTPException(422, "Recovery evidence requires resolved state")
+        resolution = Jsonb({**value.resolution.model_dump(), "version": 1,
+                            "resolved_ms": int(time.time() * 1000), "method": "operator"}) if value.resolution else None
         async with storage() as conn:
             updated = await conn.execute(
-                "UPDATE traceforge_intelligence_incidents SET state=%s WHERE workspace_id=%s AND incident_id=%s",
-                (value.state, request.state.workspace, incident_id),
+                "UPDATE traceforge_intelligence_incidents SET state=%s, resolution=%s WHERE workspace_id=%s AND incident_id=%s",
+                (value.state, resolution, request.state.workspace, incident_id),
             )
             if updated.rowcount != 1:
                 raise HTTPException(404, "Incident not found")
