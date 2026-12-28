@@ -4,6 +4,9 @@ import { Activity, ArrowRight, ChevronRight, CircleHelp, Filter, GitBranch, Laye
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { notifySessionChange, sessionChangeKey } from "../session-events";
+import Advisor from "./advisor";
+import SourceReview from "./source-review";
+import Signals from "./signals";
 import { apiRequest, sessionRejectedEvent } from "../api-request";
 import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
@@ -484,7 +487,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
               return <article className="panel metric" key={key}><Activity size={18} aria-hidden="true"/><span>{label}</span><strong>{display}</strong><small>{metrics.source ? "Retained server spans" : "Prometheus"}</small></article>;
             })}
           </div> : page === "Service Map" ? <ServiceDependencies key={minutes} graph={graph} onTrace={openTrace}/> : traceId ? detail?.trace_id === traceId && <TraceInvestigation key={detail.trace_id} detail={detail} selected={selected}
-            onSelect={setSelected} onBack={allTraces} enabled={accountOverview}/> : <>
+            token={token} onSelect={setSelected} onBack={allTraces} enabled={accountOverview}/> : <>
+            {!demo && <Signals key={token} token={token} onTrace={openTrace}/>}
             <div className="trace-toolbar">
               <form className="trace-search" onSubmit={submit}>
                 <input aria-label="Search by operation, route, destination or trace ID" placeholder="Search traces"
@@ -803,8 +807,8 @@ function WorkspaceOverview({ data, onTrace, onConnect, onExplore }: {
   </>;
 }
 
-function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
-  detail: Detail; selected?: Span; onSelect: (span: Span | undefined) => void; onBack: () => void; enabled: boolean;
+function TraceInvestigation({ detail, token, selected, onSelect, onBack, enabled }: {
+  detail: Detail; token: string; selected?: Span; onSelect: (span: Span | undefined) => void; onBack: () => void; enabled: boolean;
 }) {
   const { request, demo } = useTelemetry();
   const [result, setResult] = useState<Investigation>();
@@ -866,6 +870,39 @@ function TraceInvestigation({ detail, selected, onSelect, onBack, enabled }: {
     {enabled && <section className="panel">
       <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? (demo ? "Loading investigation…" : "Analyzing…") : demo ? "View trace investigation" : error || result?.partial_reasons?.length || result?.model?.state === "training_failed" ? "Retry analysis" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
+    </section>}
+    {!demo && <Signals key={token} token={token} trace={detail.trace_id} onTrace={(_, span) => {
+      const recorded = timing.byId.get(span);
+      if (recorded) onSelect(recorded);
+      else setError("The referenced span is absent from the retained trace.");
+    }}/>}
+    {!demo && enabled && <Advisor trace={detail.trace_id} ids={Array.from(new Set(detail.evidence?.flatMap(row => row.checks?.map(check => check.rule) ?? [])))}/>}
+    {!demo && <SourceReview key={token} token={token}
+      frames={Array.from(new Set(detail.evidence?.flatMap(item => Object.values(item.errors).flatMap(error => error.frames)))).filter(frame => frame.includes(".py:")).slice(0, 8)}/>}
+    {detail.evidence && <section className="panel">
+      <h3>Failure hypotheses</h3>
+      {!detail.evidence.length && <p>No failed spans in this sample. An exception may have been handled.</p>}
+      {detail.evidence.map(candidate => <details key={candidate.span_id}>
+        <summary>{timing.byId.get(candidate.span_id)?.operation} · Evidence score {candidate.score}</summary>
+        <p>{candidate.support.join(" · ")}</p>
+        {candidate.against.map(note => <p key={note}>{note}</p>)}
+        {candidate.missing.length > 0 && <p>Missing {candidate.missing.join(", ")}</p>}
+        {Object.entries(candidate.errors).map(([id, error]) => <div key={id}>
+          <code>{error.kind} × {error.count} · {id}</code>
+          <pre>{error.frames.join("\n")}</pre>
+        </div>)}
+        {candidate.checks?.map(check => <aside key={check.rule}>
+          <h4>Diagnostic check · {check.rule}</h4>
+          <p>{check.inspect}</p><p>{check.alternative}</p><p>{check.verify}</p>
+        </aside>)}
+        <p>Inspect the earliest exception and compare caller deadlines along this possible failure path.</p>
+        {candidate.path.map(id => {
+          const step = timing.byId.get(id);
+          return step && <button key={id} onClick={() => onSelect(step)}>
+            {step.service} · {step.operation} · {step.duration_ms.toFixed(2)} ms
+          </button>;
+        })}
+      </details>)}
     </section>}
     <SpanTimeline timing={timing} traceId={detail.trace_id} selected={selected} onSelect={onSelect} onDismiss={() => onSelect(undefined)} critical={result?.graph.critical_span_ids} utc={utc}/>
     {result && <InvestigationPanel result={result} spans={timing.byId} timings={timing.timings} onSpan={id => {
