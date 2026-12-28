@@ -3,7 +3,9 @@ import asyncio
 import logging
 import math
 import os
+import resource
 import secrets
+import sys
 import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
@@ -302,9 +304,34 @@ async def health(request: Request):
     return {"status": "ready"}
 
 
+def current_rss_mib() -> float:
+    try:
+        with open("/proc/self/statm", "r", encoding="utf-8") as handle:
+            pages = int(handle.read().split()[1])
+        return round(pages * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024), 2)
+    except OSError:
+        raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return round(raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024, 2)
+
+
 @app.get("/health/live")
 async def live():
     return {"status": "live"}
+
+
+@app.get("/health/resources")
+async def health_resources():
+    rss = current_rss_mib()
+    budget = float(os.getenv("TRACEFORGE_MAX_RSS_MIB", "384"))
+    low_mem = os.getenv("TRACEFORGE_LOW_MEMORY_MODE") == "1" or rss >= budget
+    return {
+        "rss_mib": rss,
+        "budget_mib": budget,
+        "low_memory_mode": low_mem,
+        "degraded": rss >= budget,
+        "rca_engine": os.getenv("TRACEFORGE_RCA_ENGINE", "enhanced"),
+        "max_payload_bytes": native.MAX_BYTES,
+    }
 
 
 @app.get("/health/ready")
@@ -528,6 +555,14 @@ async def source_review(request: Request, response: Response, commit: str = Quer
     return await repository.review(request.app.state.client, request.state.workspace, commit, path, line, seconds)
 
 
+@app.get("/api/v1/source/diff", dependencies=[Depends(authorize)])
+async def source_diff(request: Request, response: Response, base: str = Query(min_length=40, max_length=40),
+                      head: str = Query(min_length=40, max_length=40)):
+    import repository
+    response.headers["Cache-Control"] = "private, no-store"
+    return await repository.compare_commits(request.app.state.client, request.state.workspace, base, head)
+
+
 @app.post("/webhooks/github")
 async def github_delivery(request: Request):
     import repository
@@ -542,7 +577,11 @@ async def github_delivery(request: Request):
                 body.extend(chunk)
     except TimeoutError:
         raise HTTPException(408, "Delivery timed out") from None
-    event = repository.deployment(body, request.headers.get("x-hub-signature-256", ""))
+    event = repository.deployment(
+        body,
+        request.headers.get("x-hub-signature-256", ""),
+        delivery_id=request.headers.get("x-github-delivery"),
+    )
     if event:
         async with accounts.database() as conn:
             await repository.record(conn, event)
@@ -573,4 +612,56 @@ async def advise(trace_id: str, request: Request, response: Response):
         raise HTTPException(403, "Explicit consent required")
     detail = await trace(request, trace_id)
     rules = [check["rule"] for entry in detail["evidence"] for check in entry["checks"]]
-    return await advisor.prioritize(request.app.state.client, request.state.workspace, rules, True)
+    evidence_refs = [entry["span_id"] for entry in detail["evidence"] if entry.get("span_id")]
+    user_override = None
+    user_key = request.headers.get("x-traceforge-provider-key")
+    user_provider = request.headers.get("x-traceforge-provider")
+    if user_key and user_provider:
+        user_override = {
+            "provider": user_provider,
+            "model": request.headers.get("x-traceforge-model") or "gpt-4o-mini",
+            "key": user_key,
+        }
+    return await advisor.investigate(
+        request.app.state.client,
+        request.state.workspace,
+        rules,
+        evidence_refs,
+        True,
+        user_override=user_override,
+    )
+
+
+@app.get("/api/v1/knowledge", dependencies=[Depends(authorize)])
+async def knowledge_catalog(q: Annotated[str, Query(max_length=128)] = "", verified_only: bool = True):
+    import knowledge_base
+    summary = knowledge_base.VALIDATION_SUMMARY
+    entries = []
+    for idx, entry in enumerate(knowledge_base.CATALOG):
+        if verified_only and entry["validation_status"] != "experimentally_verified":
+            continue
+        score = knowledge_base.bm25_score(q, idx) if q.strip() else 1.0
+        if q.strip() and score <= 0:
+            continue
+        entries.append({
+            "id": entry["id"],
+            "title": entry["title"],
+            "category": entry["category"],
+            "summary": entry["summary"],
+            "validation_status": entry["validation_status"],
+            "applicable_frameworks": entry["applicable_frameworks"],
+            "trusted_references": entry["trusted_references"],
+            "recommended_fixes": entry["recommended_fixes"],
+            "known_limitations": entry["known_limitations"],
+            "repair_pattern": entry.get("repair_pattern"),
+            "score": round(score, 3),
+        })
+    if q.strip():
+        entries.sort(key=lambda item: (-item["score"], item["id"]))
+    return {
+        "total_entries": summary["total_entries"],
+        "verified_count": summary["verified_count"],
+        "documented_only_count": summary["documented_only_count"],
+        "target_catalog_size": summary["target_catalog_size"],
+        "items": entries,
+    }
