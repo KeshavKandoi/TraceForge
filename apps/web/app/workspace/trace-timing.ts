@@ -20,7 +20,14 @@ export type Span = OperationContext & {
   link_traces?: string[]; link_spans?: string[];
 };
 
-export type Detail = { trace_id: string; spans: Span[]; truncated: boolean };
+export type Detail = {
+  evidence?: {
+    span_id: string; score: number; path: string[];
+    support: string[]; against: string[]; missing: string[];
+    checks?: { rule: string; inspect: string; alternative: string; verify: string }[];
+    errors: Record<string, { kind: string; frames: string[]; count: number }>;
+  }[];
+ trace_id: string; spans: Span[]; truncated: boolean };
 type Interval = { start: bigint; end: bigint };
 const min = (a: bigint, b: bigint) => a < b ? a : b;
 const max = (a: bigint, b: bigint) => a > b ? a : b;
