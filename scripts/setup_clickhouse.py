@@ -20,6 +20,7 @@ DATABASE = "traceforge"
 LEDGER = "traceforge.schema_migrations"
 TABLE = "traceforge.otel_traces_lite"
 VIEW = "traceforge.otel_traces_lite_read"
+SIGNALS = "traceforge.tf_signals"
 SQL_TOKEN = re.compile(
     r"""\s+|--[^\n]*|\#[^\n]*|/\*.*?\*/|"""
     r"""'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|`(?:\\.|``|[^`\\])*`|"""
@@ -199,9 +200,9 @@ def verify(admin, reader, writer):
         raise SetupError("Required tables or view are missing or have unexpected engines")
     reader.execute(f"SELECT * FROM {VIEW} LIMIT 0", "Verify reader access and view schema")
     for client, name, permitted, denied in (
-        (reader, "trace_reader", (f"SELECT ON {VIEW}", f"SELECT ON {TABLE}"),
+        (reader, "trace_reader", (f"SELECT ON {VIEW}", f"SELECT ON {TABLE}", f"SELECT ON {SIGNALS}"),
          (f"INSERT ON {TABLE}", f"SELECT ON {LEDGER}", "CREATE TABLE ON traceforge.*")),
-        (writer, "trace_ingest", (f"INSERT ON {TABLE}",),
+        (writer, "trace_ingest", (f"INSERT ON {TABLE}", f"INSERT ON {SIGNALS}"),
          (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}", f"INSERT ON {LEDGER}", "CREATE TABLE ON traceforge.*")),
     ):
         for grant, expected in [(grant, "1") for grant in permitted] + [(grant, "0") for grant in denied]:
@@ -364,8 +365,8 @@ def main():
     writer = ClickHouse(url, "trace_ingest", config["CLICKHOUSE_WRITER_PASSWORD"])
     admin.execute("SELECT 1", "Connect as administrator")
     runtime_users = (
-        (reader, "trace_reader", "CLICKHOUSE_READER_PASSWORD", (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}")),
-        (writer, "trace_ingest", "CLICKHOUSE_WRITER_PASSWORD", (f"INSERT ON {TABLE}",)),
+        (reader, "trace_reader", "CLICKHOUSE_READER_PASSWORD", (f"SELECT ON {TABLE}", f"SELECT ON {VIEW}", f"SELECT ON {SIGNALS}")),
+        (writer, "trace_ingest", "CLICKHOUSE_WRITER_PASSWORD", (f"INSERT ON {TABLE}", f"INSERT ON {SIGNALS}")),
     )
     actions = []
     for client, name, key, grants in runtime_users:
