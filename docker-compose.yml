@@ -3,7 +3,7 @@ services:
     image: clickhouse/clickhouse-server:25.3.6.56
     volumes:
       - clickhouse:/var/lib/clickhouse
-      - ./infrastructure/clickhouse/migrations/002_signals.sql:/docker-entrypoint-initdb.d/002_signals.sql:ro
+      - ./infrastructure/clickhouse/migrations/002_signals.sql:/etc/traceforge/002_signals.sql:ro
       - ./infrastructure/clickhouse/reader.sh:/docker-entrypoint-initdb.d/reader.sh:ro
     healthcheck:
       test: >-
