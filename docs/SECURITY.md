@@ -1,0 +1,14 @@
+# Security review scope
+
+|Boundary|Controls exercised or inspected|Open risk|
+|---|---|---|
+|Identity|Bearer or existing server sessions for reads, ingestion credentials for writes, origin checks for proxied writes. Spoofed OTLP workspace attributes discarded.|Shared workspace members can inspect configured source. Session roles need explicit review before broader access.|
+|Signals|Bounded protobuf, finite values, severity validation, workspace parameter in both signal and span subquery, expiry, concurrency limits. SQL parameters are distinct from identifiers.|Identifiers can carry secrets. Existing span payloads require a separate data review. No distributed quota or exact retry deduplication.|
+|Repository|Exact workspace binding, fixed host, bounded reads, SHA and path validation, disabled redirects, private caching policy. Only controlled examples in tests.|No automated token rotation, granular reviewer role or guarantee of sanitized private files. Access logs can contain request paths. Static analysis of hostile input still consumes resources.|
+|Delivery|Signature checked over raw bytes. Only recognized installation and repository pairs with recent successful deployments are accepted. Database order rejects duplicate and stale status writes.|A shared signing key is a privileged secret. Rotation and distributed rate controls remain operator responsibilities.|
+|UI|React text rendering for source and provider results, bounded summaries and abort cleanup. The proxy allowlist controls accepted paths.|No independent accessibility, browser security or cross-site session audit.|
+|Advice|Explicit request consent, backend-only keys, fixed domains, no telemetry strings, code, free-form outputs or automatic action. Invalid reference sets fall back.|Process-local limits reset on restart. No live provider verification, guaranteed free quota or tenant-managed key vault.|
+|Verification|The API exposes static suggestions only. The local fixture runner has no backend trigger or host mounts.|No Docker integration run. Containers alone cannot establish safety against hostile code. Trusted sanitized fixtures only.|
+|Incidents|Workspace-bound SQL and validated categorical fields. PostgreSQL tests check persistence, isolation and clearing evidence.|An operator report can be wrong. Current summaries are mutable and lack independent trust promotion.|
+
+Tests include invalid credentials, cross-workspace data, malformed paths, provider abstention, replayed deployment records and bounded payloads. Review the [existing hardening guide](hardening.md) before running on a shared system. Dependency advisories, external deployment policies, malicious fixture isolation and a comprehensive audit remain outstanding. Do not log credentials, full exception data or proposal diffs in shared reports.
