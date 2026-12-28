@@ -154,3 +154,32 @@ test("two copies share one initialization and yield to a pre-registered provider
     rmSync(directory, { recursive: true });
   }
 });
+
+test("symlinked package under --preserve-symlinks resolves its own OpenTelemetry dependencies", () => {
+  const directory = mkdtempSync(join(tmpdir(), "traceforge-symlink-preload-"));
+  try {
+    const link = join(directory, "node_modules", "@traceforge-cloud", "node");
+    mkdirSync(dirname(link), { recursive: true });
+    require("node:fs").symlinkSync(runtime, link, "dir");
+    const result = spawnSync(process.execPath, [
+      "--preserve-symlinks",
+      "--require", join(link, "preload.cjs"),
+      "-e", 'console.log(JSON.stringify({ ok: true }))',
+    ], {
+      cwd: directory,
+      env: {
+        PATH: process.env.PATH,
+        TRACEFORGE_DSN: dsn,
+        TRACEFORGE_LOG_EXPORTS: "1",
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { ok: true });
+    assert.match(result.stderr, /HTTP tracing enabled \(Node\.js provider\)/);
+    assert.doesNotMatch(result.stderr, /runtime initialization failed/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
