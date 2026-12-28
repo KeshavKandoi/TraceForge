@@ -13,8 +13,9 @@ export default function Advisor({ trace, ids }: { trace: string; ids: string[] }
         headers: { "Content-Type": "application/json", "x-traceforge-consent": "diagnostic-rule-ids" } });
       if (!response.ok) throw Error();
       const result = await response.json();
-      setMessage(result.assisted ? "Model-suggested order · " + result.order.join(" → ") :
-        "Local order retained. Provider unavailable, disabled or rate limited.");
+      const suffix = result.evidence_refs?.length ? ` (refs: ${result.evidence_refs.join(", ")})` : "";
+      setMessage(result.assisted ? "Model-suggested order · " + result.order.join(" → ") + suffix :
+        `Local order retained (${result.fallback_reason || "provider disabled or rate limited"}).`);
     } catch {
       setMessage("Using local checks. Advice unavailable.");
     } finally {

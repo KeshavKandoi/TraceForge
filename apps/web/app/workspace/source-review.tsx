@@ -3,7 +3,7 @@ import { apiRequest } from "../api-request";
 
 type Review = {
   commit: string; repository: string; path: string; first: number; excerpt: string[];
-  candidate: { diff: string; hypothesis: string; risk: string; verification: string; rollback: string } | null;
+  candidate: { pattern?: string; evidence_rule?: string; diff: string; hypothesis: string; risk: string; verification: string; rollback: string } | null;
 };
 
 export default function SourceReview({ token, frames }: { token: string; frames: string[] }) {
@@ -61,8 +61,8 @@ export default function SourceReview({ token, frames }: { token: string; frames:
   }
 
   return <details className="panel">
-    <summary>Inspect Python source at a deployed commit</summary>
-    <p>Use the release SHA and repository path. This reads the configured GitHub repository and displays private source here.</p>
+    <summary>Inspect source at a deployed commit</summary>
+    <p>Use the release SHA and repository path (.py, .js, .ts). This reads the configured GitHub repository and displays private source here.</p>
     {frames.length > 0 && <p>Recorded locations · {frames.join(" · ")}</p>}
     <button onClick={() => void deployments()}>Find latest releases</button>
     <p role="status">{history}</p>
@@ -75,9 +75,9 @@ export default function SourceReview({ token, frames }: { token: string; frames:
     <form onChange={() => { pending.current?.abort(); setReview(undefined); setMessage(""); }}
       onSubmit={event => { event.preventDefault(); void inspect(new FormData(event.currentTarget)); }}>
       <label>Commit SHA <input ref={commitField} name="commit" required pattern="[a-f0-9]{40}" maxLength={40}/></label>
-      <label>Python path <input name="path" required maxLength={200} defaultValue={frames[0]?.split(":")[0]}/></label>
+      <label>Source path <input name="path" required maxLength={200} defaultValue={frames[0]?.split(":")[0]}/></label>
       <label>Line <input name="line" type="number" required min={1} max={64000} defaultValue={frames[0]?.split(":")[1]}/></label>
-      <label>Requests timeout in seconds <input name="seconds" type="number" required min={1} max={300}/></label>
+      <label>Timeout in seconds <input name="seconds" type="number" required min={1} max={300}/></label>
       <button>Review change</button>
     </form>
     <p role="status">{message}</p>
@@ -86,6 +86,9 @@ export default function SourceReview({ token, frames }: { token: string; frames:
       <pre style={{overflowX:"auto"}}>{review.excerpt.map((line, i) => (review.first+i) + "  " + line).join("\n")}</pre>
       {review.candidate && <>
         <h4>{review.candidate.hypothesis}</h4>
+        {(review.candidate.pattern || review.candidate.evidence_rule) && (
+          <p><small>Pattern: {review.candidate.pattern || "custom"}{review.candidate.evidence_rule ? ` · Rule: ${review.candidate.evidence_rule}` : ""}</small></p>
+        )}
         <pre style={{overflowX:"auto"}}>{review.candidate.diff}</pre>
         <p>{review.candidate.risk}</p><p>{review.candidate.verification}</p><p>{review.candidate.rollback}</p>
       </>}
