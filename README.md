@@ -242,3 +242,6 @@ Retained traces and derived metrics reflect sampling and buffering. The latest s
 ## License
 
 [Apache License 2.0](LICENSE).
+
+See the [trace evidence implementation and validation report](docs/IMPLEMENTATION_STATUS.md)
+for failure hypotheses, offline timeout proposals and reproduction commands.
