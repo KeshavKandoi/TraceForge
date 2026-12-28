@@ -3,6 +3,9 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
+import resource
+import sys
 import time
 import uuid
 from collections import Counter, OrderedDict
@@ -15,6 +18,7 @@ from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 import accounts
+from learning import build_fingerprint, rerank_solutions
 from intelligence import (
     ANALYSIS_RUN, FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit,
     incident_groups, operational_failure, operation_fields, operation_frequency, operation_key, safe_label, summarize, utc_now, vector,
@@ -111,6 +115,31 @@ CREATE INDEX IF NOT EXISTS traceforge_intelligence_incidents_recent
 CREATE TABLE IF NOT EXISTS traceforge_intelligence_models (
     workspace_id text PRIMARY KEY, metadata jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS traceforge_incident_solutions (
+    workspace_id text NOT NULL,
+    solution_id text NOT NULL,
+    incident_id text NOT NULL,
+    fingerprint text NOT NULL,
+    signature text NOT NULL,
+    service text NOT NULL,
+    operation text NOT NULL,
+    pattern text NOT NULL,
+    cause text NOT NULL,
+    action text NOT NULL,
+    recovery text NOT NULL,
+    patch_diff text,
+    verification_level text NOT NULL DEFAULT 'operator_reported',
+    framework_version text,
+    preconditions jsonb NOT NULL DEFAULT '{}'::jsonb,
+    accepted_count integer NOT NULL DEFAULT 0,
+    rejected_count integer NOT NULL DEFAULT 0,
+    status text NOT NULL DEFAULT 'operator_verified',
+    created_ms bigint NOT NULL,
+    updated_ms bigint NOT NULL,
+    PRIMARY KEY (workspace_id, solution_id)
+);
+CREATE INDEX IF NOT EXISTS traceforge_incident_solutions_fp
+    ON traceforge_incident_solutions (workspace_id, fingerprint, updated_ms DESC);
 """
 
 
@@ -149,6 +178,17 @@ class Resolution(BaseModel):
     action: Literal["rollback", "release resources", "adjust timeout", "bound retries",
                     "optimize query", "scale capacity", "other"]
     recovery: Literal["error rate recovered", "latency recovered", "reproduction passed", "operator observation"]
+    patch_diff: str | None = Field(default=None, max_length=20000)
+    verification_level: Literal["operator_reported", "syntax_only", "behaviorally_verified"] = "operator_reported"
+    framework_version: str | None = Field(default=None, max_length=64)
+    preconditions: dict[str, Any] = Field(default_factory=dict)
+    knowledge_id: str | None = Field(default=None, max_length=64)
+
+
+class SolutionFeedback(BaseModel):
+    verdict: Literal["accepted", "rejected"]
+    recovery: str = Field(min_length=3, max_length=256)
+    reason: str | None = Field(default=None, max_length=512)
 
 
 class IncidentState(BaseModel):
@@ -483,6 +523,22 @@ def create_router(authorize, query):
     def no_store(response):
         response.headers["Cache-Control"] = "no-store"
 
+    def budget_limits():
+        try:
+            with open("/proc/self/statm", "r", encoding="utf-8") as handle:
+                rss = int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / (1024 * 1024)
+        except OSError:
+            raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            rss = raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024
+        budget = float(os.getenv("TRACEFORGE_MAX_RSS_MIB", "384"))
+        if os.getenv("TRACEFORGE_LOW_MEMORY_MODE") == "1" or rss >= budget:
+            while len(analyses) > 4:
+                analyses.popitem(last=False)
+            while len(overviews) > 4:
+                overviews.popitem(last=False)
+            return 400, 150, True
+        return TRAIN_LIMIT, WINDOW_LIMIT, False
+
     async def overview_result(request, minutes, days, refresh=False):
         workspace = request.state.workspace
         features = configured_features()
@@ -495,8 +551,9 @@ def create_router(authorize, query):
         async def work():
             now = int(time.time()*1000)
             cutoff = now - minutes * 60000
+            _, win_limit, degraded = budget_limits()
             history_task = asyncio.create_task(trained(request, cutoff, days, feature_names=features))
-            current_task = asyncio.create_task(measured("current_query", extract, request, cutoff, now, WINDOW_LIMIT))
+            current_task = asyncio.create_task(measured("current_query", extract, request, cutoff, now, win_limit))
             try:
                 (history, model, status, _), current = await asyncio.gather(history_task, current_task)
             finally:
@@ -808,22 +865,85 @@ def create_router(authorize, query):
             rows = await query(request, GRAPH_SPAN_QUERY, trace_id=trace_id, workspace=request.state.workspace)
             return await graph_for_trace(rows, trace_id) if rows else None
         graph = await bounded(request.state.workspace, work) if trace_id else None
-        return {**item, "similar": sorted(similar, key=lambda i: (-len(i["matches"]), not i["resolution"]))[:8], "representative_graph": graph}
+        async with storage() as conn:
+            sol_cursor = await conn.execute(
+                "SELECT solution_id, incident_id, fingerprint, signature, service, operation, pattern, "
+                "cause, action, recovery, patch_diff, verification_level, framework_version, preconditions, "
+                "accepted_count, rejected_count, status, created_ms, updated_ms "
+                "FROM traceforge_incident_solutions WHERE workspace_id=%s ORDER BY updated_ms DESC LIMIT 200",
+                (request.state.workspace,),
+            )
+            sol_rows = [
+                {
+                    "solution_id": r[0], "incident_id": r[1], "fingerprint": r[2], "signature": r[3],
+                    "service": r[4], "operation": r[5], "pattern": r[6], "cause": r[7], "action": r[8],
+                    "recovery": r[9], "patch_diff": r[10], "verification_level": r[11],
+                    "framework_version": r[12], "preconditions": r[13] or {},
+                    "accepted_count": r[14], "rejected_count": r[15], "status": r[16],
+                    "created_ms": r[17], "updated_ms": r[18],
+                }
+                for r in await sol_cursor.fetchall()
+            ]
+        fp = build_fingerprint(item["service"], item["operation"], item["pattern"], item["signature"])
+        learned, _ = rerank_solutions(
+            sol_rows,
+            context={"service": item["service"], "operation": item["operation"],
+                     "pattern": item["pattern"], "signature": item["signature"], "fingerprint": fp},
+        )
+        return {**item, "similar": sorted(similar, key=lambda i: (-len(i["matches"]), not i["resolution"]))[:8],
+                "representative_graph": graph, "learned_solutions": learned[:5]}
 
     @router.post("/incidents/{incident_id}/state")
     async def update(incident_id: str, value: IncidentState, request: Request, response: Response):
         no_store(response)
         if value.resolution and value.state != "resolved":
             raise HTTPException(422, "Recovery evidence requires resolved state")
-        resolution = Jsonb({**value.resolution.model_dump(), "version": 1,
-                            "resolved_ms": int(time.time() * 1000), "method": "operator"}) if value.resolution else None
+        now_ms = int(time.time() * 1000)
+        res_dump = value.resolution.model_dump() if value.resolution else None
+        resolution = Jsonb({**res_dump, "version": 1, "resolved_ms": now_ms, "method": "operator"}) if res_dump else None
+        solution_id = None
+        solution_status = None
         async with storage() as conn:
-            updated = await conn.execute(
-                "UPDATE traceforge_intelligence_incidents SET state=%s, resolution=%s WHERE workspace_id=%s AND incident_id=%s",
+            cursor = await conn.execute(
+                "UPDATE traceforge_intelligence_incidents SET state=%s, resolution=%s "
+                "WHERE workspace_id=%s AND incident_id=%s RETURNING signature, payload",
                 (value.state, resolution, request.state.workspace, incident_id),
             )
-            if updated.rowcount != 1:
+            row = await cursor.fetchone()
+            if row is None:
                 raise HTTPException(404, "Incident not found")
+            if value.resolution and value.state == "resolved":
+                signature, payload = row[0], row[1] or {}
+                service = str(payload.get("service") or "unknown")
+                operation = str(payload.get("operation") or "unknown")
+                pattern = str(payload.get("pattern") or "unknown")
+                fingerprint = build_fingerprint(service, operation, pattern, signature, value.resolution.knowledge_id)
+                patch_diff = (value.resolution.patch_diff or "").strip() or None
+                solution_id = hashlib.sha256(f"{fingerprint}:{patch_diff or ''}".encode()).hexdigest()[:24]
+                if patch_diff:
+                    solution_status = "verified" if value.resolution.verification_level == "behaviorally_verified" else "unverified_patch"
+                else:
+                    solution_status = "operator_verified"
+                preconditions = {**value.resolution.preconditions}
+                preconditions.setdefault("service", service)
+                preconditions.setdefault("operation", operation)
+                await conn.execute(
+                    "INSERT INTO traceforge_incident_solutions "
+                    "(workspace_id, solution_id, incident_id, fingerprint, signature, service, operation, pattern, "
+                    "cause, action, recovery, patch_diff, verification_level, framework_version, preconditions, "
+                    "accepted_count, rejected_count, status, created_ms, updated_ms) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0,0,%s,%s,%s) "
+                    "ON CONFLICT (workspace_id, solution_id) DO UPDATE SET "
+                    "recovery=excluded.recovery, verification_level=excluded.verification_level, "
+                    "framework_version=excluded.framework_version, preconditions=excluded.preconditions, "
+                    "status=excluded.status, updated_ms=excluded.updated_ms",
+                    (
+                        request.state.workspace, solution_id, incident_id, fingerprint, signature,
+                        service, operation, pattern, value.resolution.cause, value.resolution.action,
+                        value.resolution.recovery, patch_diff, value.resolution.verification_level,
+                        value.resolution.framework_version, Jsonb(preconditions), solution_status, now_ms, now_ms,
+                    ),
+                )
         workspace = request.state.workspace
         for key in tuple(overviews):
             if key[0] == workspace:
@@ -831,6 +951,82 @@ def create_router(authorize, query):
         for key in tuple(overview_flights):
             if key[0] == workspace:
                 del overview_flights[key]
-        return {"state": value.state}
+        return {"state": value.state, **({"solution_id": solution_id, "solution_status": solution_status} if solution_id else {})}
+
+    @router.get("/solutions")
+    async def list_solutions(
+        request: Request,
+        response: Response,
+        service: str | None = None,
+        operation: str | None = None,
+        pattern: str | None = None,
+        signature: str | None = None,
+        framework_version: str | None = None,
+        exception_type: str | None = None,
+        knowledge_id: str | None = None,
+        include_stale: bool = False,
+    ):
+        no_store(response)
+        async with storage() as conn:
+            cursor = await conn.execute(
+                "SELECT solution_id, incident_id, fingerprint, signature, service, operation, pattern, "
+                "cause, action, recovery, patch_diff, verification_level, framework_version, preconditions, "
+                "accepted_count, rejected_count, status, created_ms, updated_ms "
+                "FROM traceforge_incident_solutions WHERE workspace_id=%s ORDER BY updated_ms DESC LIMIT 200",
+                (request.state.workspace,),
+            )
+            rows = [
+                {
+                    "solution_id": r[0], "incident_id": r[1], "fingerprint": r[2], "signature": r[3],
+                    "service": r[4], "operation": r[5], "pattern": r[6], "cause": r[7], "action": r[8],
+                    "recovery": r[9], "patch_diff": r[10], "verification_level": r[11],
+                    "framework_version": r[12], "preconditions": r[13] or {},
+                    "accepted_count": r[14], "rejected_count": r[15], "status": r[16],
+                    "created_ms": r[17], "updated_ms": r[18],
+                }
+                for r in await cursor.fetchall()
+            ]
+        fp = build_fingerprint(service or "", operation or "", pattern or "", signature or "", knowledge_id) if (service and operation and signature) else None
+        ctx = {
+            "service": service, "operation": operation, "pattern": pattern,
+            "signature": signature, "framework_version": framework_version,
+            "exception_type": exception_type, "knowledge_id": knowledge_id,
+            "fingerprint": fp,
+        }
+        ranked, excluded = rerank_solutions(rows, context=ctx, current_version=framework_version, include_stale=include_stale)
+        return {"items": ranked[:25], "excluded": excluded, "total": len(rows)}
+
+    @router.post("/solutions/{solution_id}/feedback")
+    async def feedback_solution(solution_id: str, value: SolutionFeedback, request: Request, response: Response):
+        no_store(response)
+        if not re.fullmatch(r"[0-9a-f]{24}", solution_id):
+            raise HTTPException(422, "Invalid solution ID")
+        if not value.recovery.strip():
+            raise HTTPException(422, "Recovery evidence is required")
+        now_ms = int(time.time() * 1000)
+        async with storage() as conn:
+            cursor = await conn.execute(
+                "SELECT accepted_count, rejected_count, status, patch_diff FROM traceforge_incident_solutions "
+                "WHERE workspace_id=%s AND solution_id=%s",
+                (request.state.workspace, solution_id),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise HTTPException(404, "Solution not found")
+            accepted, rejected, status, patch_diff = row[0], row[1], row[2], row[3]
+            if status == "unverified_patch" and value.verdict == "accepted":
+                raise HTTPException(422, "Unverified patch cannot be promoted by feedback alone")
+            if value.verdict == "accepted":
+                accepted += 1
+            else:
+                rejected += 1
+                if rejected >= 2 or (patch_diff and rejected > accepted):
+                    status = "stale"
+            await conn.execute(
+                "UPDATE traceforge_incident_solutions SET accepted_count=%s, rejected_count=%s, status=%s, updated_ms=%s "
+                "WHERE workspace_id=%s AND solution_id=%s",
+                (accepted, rejected, status, now_ms, request.state.workspace, solution_id),
+            )
+        return {"solution_id": solution_id, "accepted_count": accepted, "rejected_count": rejected, "status": status}
 
     return router
