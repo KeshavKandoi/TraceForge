@@ -3,6 +3,7 @@ services:
     image: clickhouse/clickhouse-server:25.3.6.56
     volumes:
       - clickhouse:/var/lib/clickhouse
+      - ./infrastructure/clickhouse/migrations/002_signals.sql:/docker-entrypoint-initdb.d/002_signals.sql:ro
       - ./infrastructure/clickhouse/reader.sh:/docker-entrypoint-initdb.d/reader.sh:ro
     healthcheck:
       test: >-
@@ -15,6 +16,7 @@ services:
       CLICKHOUSE_USER: trace_writer
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_WRITER_PASSWORD: ${CLICKHOUSE_WRITER_PASSWORD:-}
       CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD}
   postgres:
     image: postgres:17.5-alpine
@@ -64,6 +66,7 @@ services:
       TRACEFORGE_INGESTION_KEY: ${TRACEFORGE_INGESTION_KEY:-}
       TRACEFORGE_COLLECTOR_URL: http://collector:4318
       TRACEFORGE_TOKEN: ${TRACEFORGE_TOKEN:?Set TRACEFORGE_TOKEN}
+      CLICKHOUSE_WRITER_PASSWORD: ${CLICKHOUSE_WRITER_PASSWORD:-}
       CLICKHOUSE_READER_PASSWORD: ${CLICKHOUSE_READER_PASSWORD:?Set CLICKHOUSE_READER_PASSWORD}
       CLICKHOUSE_URL: http://clickhouse:8123
       PROMETHEUS_URL: http://prometheus:9090
