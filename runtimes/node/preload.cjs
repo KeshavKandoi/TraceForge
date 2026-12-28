@@ -1,6 +1,19 @@
 // Canonical runtime. Keep apps/web/public/traceforge.cjs byte-identical.
 const initialized = Symbol.for("traceforge.node.initialized");
 const safeMetadata = Symbol("traceforge.safeMetadata");
+let resolvedSdkRequire;
+
+function sdkRequire(id) {
+  try {
+    return require(id);
+  } catch (error) {
+    if (error?.code !== "MODULE_NOT_FOUND") throw error;
+    const { realpathSync } = require("node:fs");
+    const { createRequire } = require("node:module");
+    resolvedSdkRequire ??= createRequire(realpathSync(__filename));
+    return resolvedSdkRequire(id);
+  }
+}
 
 function startupMode(devDirectory) {
   const { isInternalThread, isMainThread } = require("node:worker_threads");
@@ -157,7 +170,7 @@ function alignNextTracingApi(directory) {
     const sentryApi = createRequire(sentryRequire.resolve("@sentry/node")).resolve("@opentelemetry/api");
     // A newer API minor cannot read a provider registered by an older one.
     // Limit the alias to the known Next Node tracing consumers and versions.
-    if (version(nextApi) !== "1.10.0" || version(sentryApi) !== "1.9.1") return;
+    if (!/^1\.10\./.test(version(nextApi) ?? "") || !/^1\.9\./.test(version(sentryApi) ?? "")) return;
     if (typeof registerHooks !== "function") {
       diagnostic("[TraceForge] This Next.js and Sentry API combination requires a Node.js 22 release with module.registerHooks.");
       return;
@@ -366,7 +379,7 @@ function sentryProgress(client, responses, exporting, counts) {
 }
 
 function enqueueSentryTransaction(event, processor, resource, counts) {
-  const { SpanKind } = require("@opentelemetry/api");
+  const { SpanKind } = sdkRequire("@opentelemetry/api");
   const kinds = new Map([
     ["SERVER", SpanKind.SERVER], ["CLIENT", SpanKind.CLIENT],
     ["PRODUCER", SpanKind.PRODUCER], ["CONSUMER", SpanKind.CONSUMER],
@@ -514,7 +527,7 @@ function safeSpanAttributes(source, kind) {
   const route = source["http.route"];
   if (typeof route === "string" && route.length <= 192 && route.startsWith("/") && route.split("/").every(segment => !segment || routeSegment.test(segment)) &&
       !/(?:^|\/)[a-fA-F0-9]{16,}(?:\/|$)/.test(route)) attributes["http.route"] = route;
-  const { SpanKind } = require("@opentelemetry/api");
+  const { SpanKind } = sdkRequire("@opentelemetry/api");
   const target = source["url.path"] ?? source["http.target"];
   if (kind === SpanKind.SERVER && !attributes["http.route"]) {
     const path = pathShape(target);
@@ -558,7 +571,7 @@ function safeSpanAttributes(source, kind) {
 function serviceResource(directory = process.cwd()) {
   const { readFileSync } = require("node:fs");
   const { basename, join } = require("node:path");
-  const { resourceFromAttributes } = require("@opentelemetry/resources");
+  const { resourceFromAttributes } = sdkRequire("@opentelemetry/resources");
   let packageName;
   try {
     packageName = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")).name;
@@ -572,9 +585,9 @@ function serviceResource(directory = process.cwd()) {
 
 function spanProcessor(value, nextRuntime, runWithoutTracing, counts) {
   const { endpoint, key } = connection(value);
-  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
-  const { SpanKind } = require("@opentelemetry/api");
-  const { BatchSpanProcessor } = require("@opentelemetry/sdk-trace");
+  const { ProtobufTraceSerializer } = sdkRequire("@opentelemetry/otlp-transformer");
+  const { SpanKind } = sdkRequire("@opentelemetry/api");
+  const { BatchSpanProcessor } = sdkRequire("@opentelemetry/sdk-trace");
   const exportTimeout = timeoutSetting("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", 60_000);
   const batchTimeout = timeoutSetting("OTEL_BSP_EXPORT_TIMEOUT", exportTimeout + 5_000);
   if (batchTimeout <= exportTimeout) {
@@ -681,11 +694,11 @@ function optionalInstrumentation(load, name) {
 }
 
 function startTracing(dsn, nextRuntime, directory) {
-  const { UndiciInstrumentation } = require("@opentelemetry/instrumentation-undici");
-  const { context } = require("@opentelemetry/api");
-  const { suppressTracing } = require("@opentelemetry/core");
-  const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
-  const { NodeSDK } = require("@opentelemetry/sdk-node");
+  const { UndiciInstrumentation } = sdkRequire("@opentelemetry/instrumentation-undici");
+  const { context } = sdkRequire("@opentelemetry/api");
+  const { suppressTracing } = sdkRequire("@opentelemetry/core");
+  const { HttpInstrumentation } = sdkRequire("@opentelemetry/instrumentation-http");
+  const { NodeSDK } = sdkRequire("@opentelemetry/sdk-node");
 
   const config = {
     autoDetectResources: false,
@@ -704,8 +717,8 @@ function startTracing(dsn, nextRuntime, directory) {
         },
       }),
       new UndiciInstrumentation(),
-      ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-express").ExpressInstrumentation)(), "Express"),
-      ...optionalInstrumentation(() => new (require("@opentelemetry/instrumentation-pg").PgInstrumentation)(), "PostgreSQL"),
+      ...optionalInstrumentation(() => new (sdkRequire("@opentelemetry/instrumentation-express").ExpressInstrumentation)(), "Express"),
+      ...optionalInstrumentation(() => new (sdkRequire("@opentelemetry/instrumentation-pg").PgInstrumentation)(), "PostgreSQL"),
     ],
   };
   // NodeSDK's constructor installs a console logger when OTEL_LOG_LEVEL is
@@ -855,8 +868,8 @@ async function doctor(send) {
     return 1;
   }
   loadLocalSettings();
-  const { TraceFlags, SpanKind, SpanStatusCode } = require("@opentelemetry/api");
-  const { ProtobufTraceSerializer } = require("@opentelemetry/otlp-transformer");
+  const { TraceFlags, SpanKind, SpanStatusCode } = sdkRequire("@opentelemetry/api");
+  const { ProtobufTraceSerializer } = sdkRequire("@opentelemetry/otlp-transformer");
   if (globalThis[Symbol.for("opentelemetry.js.api.1")]?.trace) {
     console.log("An OpenTelemetry provider is already active in this process.");
   }

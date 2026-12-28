@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+if [ -f /etc/traceforge/002_signals.sql ]; then
+  clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "${CLICKHOUSE_DB:-traceforge}" --multiquery < /etc/traceforge/002_signals.sql
+fi
 # Hex encoding prevents SQL metacharacters from entering the DDL.
 hash=$(printf '%s' "$CLICKHOUSE_READER_PASSWORD" | sha256sum | cut -d ' ' -f 1)
 clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery <<SQL
