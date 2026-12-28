@@ -9,6 +9,11 @@ import { ms, type Span, type SpanTiming } from "./trace-timing";
 type Operation = { service: string; operation: string; operation_id?: string; route?: string; destination?: string };
 type OperationCount = Operation & { count: number };
 type Resolution = { cause: string; action: string; recovery: string; resolved_ms: number };
+type LearnedSolution = {
+  solution_id: string; cause: string; action: string; recovery: string; status: string;
+  verification_level: string; score: number; accepted_count: number; rejected_count: number;
+  patch_diff?: string | null; matched_preconditions?: string[]; framework_version?: string | null;
+};
 type Incident = Operation & {
   resolution?: Resolution;
   id: string; severity: string; state: string;
@@ -16,6 +21,7 @@ type Incident = Operation & {
   timeline?: { trace_id: string; start_ms: number; duration_ms: number; errors: number }[];
   representative_graph?: Investigation["graph"];
   similar?: { id: string; service: string; operation: string; resolution?: Resolution; matches: string[] }[];
+  learned_solutions?: LearnedSolution[];
 };
 type Model = {
   state: string; version: string; samples: number; minimum_samples: number;
@@ -289,6 +295,35 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
         {item.service} · {item.operation}
       </button> Matching {item.matches.join(", ")}
         {item.resolution && <span> · Operator-reported recovery · {item.resolution.cause} · {item.resolution.action} · {item.resolution.recovery}</span>}</p>)}
+      <h3>Learned solutions</h3>
+      {!incident.learned_solutions?.length && <p>No verified historical solutions match the current preconditions.</p>}
+      {incident.learned_solutions?.map(sol => <article className="panel" key={sol.solution_id}>
+        <p><strong>{sol.cause}</strong> → {sol.action} ({sol.verification_level}, score {sol.score.toFixed(2)})</p>
+        <small>Recovery: {sol.recovery} · Accepted {sol.accepted_count} · Rejected {sol.rejected_count}{sol.framework_version ? ` · v${sol.framework_version}` : ""}</small>
+        {sol.patch_diff && <pre>{sol.patch_diff}</pre>}
+        {!demo && <div className="controls">
+          <button disabled={busy} onClick={() => {
+            setBusy(true);
+            void intelligence(request, `solutions/${sol.solution_id}/feedback`, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ verdict: "accepted", recovery: sol.recovery }),
+            }).then(() => setRevision(v => v + 1)).catch(reason => {
+              setError(reason instanceof Error ? reason.message : "Feedback failed.");
+              setBusy(false);
+            });
+          }}>Mark helpful</button>
+          <button disabled={busy} onClick={() => {
+            setBusy(true);
+            void intelligence(request, `solutions/${sol.solution_id}/feedback`, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ verdict: "rejected", recovery: "issue persisted after applying fix" }),
+            }).then(() => setRevision(v => v + 1)).catch(reason => {
+              setError(reason instanceof Error ? reason.message : "Feedback failed.");
+              setBusy(false);
+            });
+          }}>Mark unhelpful</button>
+        </div>}
+      </article>)}
     </section> : data && <>
       <div className="metrics intelligence-metrics">
         {[

@@ -2,9 +2,16 @@
 import asyncio
 import base64
 import binascii
+from collections import OrderedDict
+from datetime import datetime, timezone
+import hmac
 import json
 import os
+from pathlib import Path
 import re
+import shutil
+import subprocess
+import time
 
 import httpx
 from fastapi import HTTPException
@@ -12,21 +19,67 @@ from fastapi import HTTPException
 from repair import propose
 
 SHA = re.compile("[a-f0-9]{40}")
-PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}\.py")
+PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}\.(?:py|[cm]?[jt]sx?)")
 REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
+DELIVERY_ID = re.compile(r"[A-Za-z0-9_.-]{8,128}")
+PROPOSE_JS = Path(__file__).resolve().parents[2] / "scripts" / "propose_fetch.cjs"
 capacity = asyncio.Semaphore(2)
+_REPLAY_CACHE: OrderedDict[str, float] = OrderedDict()
+MAX_REPLAY_ENTRIES = 2048
+REPLAY_TTL_SECONDS = 86400
 
 
-def binding(workspace):
+def binding(workspace, require_contents_read: bool = False):
     try:
         settings = json.loads(os.getenv("TRACEFORGE_GITHUB_INSTALLATIONS", "{}"))[workspace]
         repo = settings["repository"]
         token = settings["installation_token"]
-        if REPO.fullmatch(repo) and re.fullmatch(r"[A-Za-z0-9_.-]{20,512}", token):
-            return repo, token
     except (ValueError, KeyError, TypeError):
-        pass
-    raise HTTPException(404, "Repository is not connected")
+        raise HTTPException(404, "Repository is not connected") from None
+    if not (REPO.fullmatch(repo) and re.fullmatch(r"[A-Za-z0-9_.-]{20,512}", token)):
+        raise HTTPException(404, "Repository is not connected")
+    expires_at = settings.get("expires_at")
+    if expires_at:
+        try:
+            exp = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) >= exp:
+                raise HTTPException(401, "GitHub installation token expired")
+        except ValueError:
+            raise HTTPException(401, "Invalid GitHub installation token expiry") from None
+    perms = settings.get("permissions")
+    if require_contents_read and isinstance(perms, dict):
+        if perms.get("contents") not in ("read", "write"):
+            raise HTTPException(403, "GitHub installation lacks repository contents read permission")
+    return repo, token
+
+
+def map_stack_frame(raw_path: str, known_paths: set[str] | list[str] | None = None) -> str | None:
+    if not raw_path or len(raw_path) > 512 or "?" in raw_path or "#" in raw_path or "\0" in raw_path:
+        return None
+    normalized = raw_path.strip().replace("\\", "/")
+    if normalized.startswith(("http://", "https://")):
+        return None
+    if normalized.startswith("file://"):
+        normalized = normalized[7:]
+    for prefix in ("/app/", "/workspace/", "/srv/app/", "/var/task/", "/code/", "./"):
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix):]
+            break
+    normalized = normalized.lstrip("/")
+    if not normalized or any(part in ("", ".", "..") or part.startswith(".") for part in normalized.split("/")):
+        return None
+    if known_paths:
+        known = {p.lstrip("./") for p in known_paths}
+        if normalized in known:
+            return normalized
+        parts = normalized.split("/")
+        for idx in range(1, len(parts)):
+            suffix = "/".join(parts[idx:])
+            if suffix in known and PATH.fullmatch(suffix):
+                return suffix
+    return normalized if PATH.fullmatch(normalized) else None
 
 
 async def read(client, repo, token, suffix, params=None):
@@ -34,6 +87,17 @@ async def read(client, repo, token, suffix, params=None):
                              params=params, headers={"Authorization": "Bearer " + token,
                              "Accept": "application/vnd.github+json", "Accept-Encoding": "identity"},
                              follow_redirects=False, timeout=5) as response:
+        if response.status_code == 401:
+            raise HTTPException(401, "GitHub installation credentials rejected or expired")
+        if response.status_code in (403, 429):
+            remaining = response.headers.get("x-ratelimit-remaining")
+            if response.status_code == 429 or remaining == "0":
+                retry_after = response.headers.get("retry-after", "")
+                headers = {"Retry-After": retry_after} if retry_after.isdigit() else None
+                raise HTTPException(429, "GitHub API rate limit exceeded", headers=headers)
+            raise HTTPException(403, "GitHub installation lacks repository access")
+        if response.status_code == 404:
+            raise HTTPException(404, "Requested commit or source file was not found")
         if response.status_code != 200:
             raise HTTPException(503, "Check installation access and commit")
         body = bytearray()
@@ -44,11 +108,25 @@ async def read(client, repo, token, suffix, params=None):
         return json.loads(body)
 
 
+def propose_for_path(source, path, line, seconds):
+    if path.endswith(".py"):
+        return propose(source, path, line, seconds)
+    node = shutil.which("node")
+    if node and PROPOSE_JS.is_file():
+        res = subprocess.run(
+            [node, str(PROPOSE_JS), "--stdin", path, str(line), str(seconds * 1000)],
+            input=source, text=True, capture_output=True, timeout=5,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return json.loads(res.stdout)
+    return None
+
+
 async def review(client, workspace, commit, path, line, seconds):
-    repo, token = binding(workspace)
+    repo, token = binding(workspace, require_contents_read=True)
     if not SHA.fullmatch(commit) or not PATH.fullmatch(path) or any(
             part in ("", ".", "..") or part.startswith(".") for part in path.split("/")):
-        raise HTTPException(422, "Supply full commit and relative Python path")
+        raise HTTPException(422, "Supply full commit and relative Python or JS/TS path")
     if capacity.locked():
         raise HTTPException(429, "Source review busy")
     async with capacity:
@@ -69,23 +147,76 @@ async def review(client, workspace, commit, path, line, seconds):
                 lines = source.splitlines()
                 if not 1 <= line <= len(lines):
                     raise HTTPException(422, "Line outside file")
-                candidate = await asyncio.to_thread(propose, source, path, line, seconds) if source.endswith("\n") else None
+                candidate = await asyncio.to_thread(propose_for_path, source, path, line, seconds) if source.endswith("\n") else None
                 first = max(1, line - 3)
                 return dict(repository=repo, commit=commit, path=path, first=first,
                             excerpt=lines[first-1:line+3], candidate=candidate)
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, SyntaxError,
-                RecursionError, OverflowError, binascii.Error, AttributeError):
+                RecursionError, OverflowError, binascii.Error, AttributeError, subprocess.SubprocessError):
             raise HTTPException(422, "Source unavailable or unsupported") from None
 
 
-def deployment(payload, signature):
-    import hmac
+async def compare_commits(client, workspace, base, head):
+    repo, token = binding(workspace, require_contents_read=True)
+    if not SHA.fullmatch(base) or not SHA.fullmatch(head):
+        raise HTTPException(422, "Supply full 40-character base and head commit SHAs")
+    if capacity.locked():
+        raise HTTPException(429, "Source review busy")
+    async with capacity:
+        try:
+            async with asyncio.timeout(8):
+                payload = await read(client, repo, token, f"compare/{base}...{head}")
+                files = []
+                for entry in (payload.get("files") or [])[:50]:
+                    filename = entry.get("filename", "")
+                    if not isinstance(filename, str) or any(part in ("", ".", "..") or part.startswith(".") for part in filename.split("/")):
+                        continue
+                    files.append({
+                        "filename": filename,
+                        "status": str(entry.get("status") or "modified"),
+                        "additions": int(entry.get("additions") or 0),
+                        "deletions": int(entry.get("deletions") or 0),
+                        "patch": str(entry.get("patch") or "")[:4096],
+                    })
+                return {
+                    "repository": repo,
+                    "base": base,
+                    "head": head,
+                    "status": str(payload.get("status") or "unknown"),
+                    "ahead_by": int(payload.get("ahead_by") or 0),
+                    "behind_by": int(payload.get("behind_by") or 0),
+                    "files": files,
+                }
+        except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError):
+            raise HTTPException(422, "Commit comparison unavailable") from None
+
+
+def check_replay(delivery_id: str | None) -> None:
+    if not delivery_id:
+        return
+    if not DELIVERY_ID.fullmatch(delivery_id):
+        raise HTTPException(400, "Invalid webhook delivery ID")
+    now = time.monotonic()
+    cutoff = now - REPLAY_TTL_SECONDS
+    while _REPLAY_CACHE:
+        oldest_key, oldest_ts = next(iter(_REPLAY_CACHE.items()))
+        if oldest_ts < cutoff or len(_REPLAY_CACHE) >= MAX_REPLAY_ENTRIES:
+            _REPLAY_CACHE.popitem(last=False)
+        else:
+            break
+    if delivery_id in _REPLAY_CACHE:
+        raise HTTPException(409, "Duplicate webhook delivery")
+    _REPLAY_CACHE[delivery_id] = now
+
+
+def deployment(payload, signature, delivery_id: str | None = None):
     secret = os.environ.get("TRACEFORGE_GITHUB_WEBHOOK_SECRET", "")
     if len(secret) < 32:
         raise HTTPException(404, "Deployment tracking disabled")
     expected = "sha256=" + hmac.new(secret.encode(), payload, "sha256").hexdigest()
     if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise HTTPException(401, "Invalid delivery signature")
+    check_replay(delivery_id)
     try:
         event = json.loads(payload)
         status = event["deployment_status"]
