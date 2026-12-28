@@ -8,12 +8,14 @@ import { ms, type Span, type SpanTiming } from "./trace-timing";
 
 type Operation = { service: string; operation: string; operation_id?: string; route?: string; destination?: string };
 type OperationCount = Operation & { count: number };
+type Resolution = { cause: string; action: string; recovery: string; resolved_ms: number };
 type Incident = Operation & {
+  resolution?: Resolution;
   id: string; severity: string; state: string;
   first_ms: number; last_ms: number; observed_in_window?: boolean; retained_trace_count: number; traces: string[]; pattern: string;
   timeline?: { trace_id: string; start_ms: number; duration_ms: number; errors: number }[];
   representative_graph?: Investigation["graph"];
-  similar?: { id: string; service: string; operation: string; matches: string[] }[];
+  similar?: { id: string; service: string; operation: string; resolution?: Resolution; matches: string[] }[];
 };
 type Model = {
   state: string; version: string; samples: number; minimum_samples: number;
@@ -189,13 +191,13 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
     return () => controller.abort();
   }, [selection, minutes, refresh, revision, incidentId, request]);
 
-  async function updateState(state: string) {
+  async function updateState(state: string, resolution?: Record<string, string>) {
     if (demo || !incident) return;
     setBusy(true);
     setError("");
     try {
       await intelligence(request, `incidents/${incident.id}/state`, { method: "POST",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, resolution }) });
       setRevision(value => value + 1);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Update failed.");
@@ -242,6 +244,26 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
         <button key={state} disabled={busy} onClick={() => void updateState(state)}>
           {state === "open" ? "Reopen" : state === "resolved" ? "Resolve" : "Acknowledge"}
         </button>)}</div>}
+      {incident.resolution && <p>Operator report · {incident.resolution.cause} · {incident.resolution.action} · {incident.resolution.recovery} · {new Date(incident.resolution.resolved_ms).toLocaleString()}</p>}
+      {!demo && incident.state !== "resolved" && <details>
+        <summary>Record recovery evidence</summary>
+        <form key={incident.id} onSubmit={event => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void updateState("resolved", { cause: String(form.get("cause")), action: String(form.get("action")), recovery: String(form.get("recovery")) });
+        }}>
+          {Object.entries({
+            cause: ["dependency timeout", "connection exhaustion", "deployment regression", "slow query", "retry storm", "resource saturation", "other"],
+            action: ["rollback", "release resources", "adjust timeout", "bound retries", "optimize query", "scale capacity", "other"],
+            recovery: ["error rate recovered", "latency recovered", "reproduction passed", "operator observation"]
+          }).map(([name, options]) => <label key={name}>{name}
+            <select name={name} defaultValue="" required><option disabled value="">Select {name}</option>
+              {options.map(option => <option key={option}>{option}</option>)}
+            </select>
+          </label>)}
+          <button disabled={busy}>Resolve with operator evidence</button>
+        </form>
+      </details>}
       {incident.representative_graph && <>
         <h3>Candidate causes in the latest retained trace</h3>
         <p>Affected services {incident.representative_graph.candidate_ranking.map(item => item.service)
@@ -265,7 +287,8 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
       {!incident.similar?.length && <p>No similar incidents within the available history.</p>}
       {incident.similar?.map(item => <p key={item.id}><button onClick={() => setIncidentId(item.id)}>
         {item.service} · {item.operation}
-      </button> Matching {item.matches.join(", ")}</p>)}
+      </button> Matching {item.matches.join(", ")}
+        {item.resolution && <span> · Operator-reported recovery · {item.resolution.cause} · {item.resolution.action} · {item.resolution.recovery}</span>}</p>)}
     </section> : data && <>
       <div className="metrics intelligence-metrics">
         {[

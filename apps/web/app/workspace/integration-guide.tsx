@@ -4,7 +4,7 @@ import { apiRequest } from "../api-request";
 
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Detail } from "./trace-timing";
 
 export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onTrace }: {
@@ -35,7 +35,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [deliveryUnavailable, setDeliveryUnavailable] = useState(false);
 
 
-  async function refreshDelivery(signal: AbortSignal) {
+  const refreshDelivery = useCallback(async (signal: AbortSignal) => {
     const [deliveryResult, healthResult] = await Promise.allSettled([
       apiRequest("integrations/status", {
         headers: token ? { authorization: `Bearer ${token}` } : undefined,
@@ -51,12 +51,12 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     setDeliveryUnavailable(deliveryResult.status === "rejected");
     if (deliveryResult.status === "rejected") throw deliveryResult.reason;
     setStorageError(healthResult.status === "fulfilled" && healthResult.value?.writerUnavailable === true);
-  }
+  }, [token]);
 
   useEffect(() => {
     if (!authenticated || deployment === "browser") return;
     return liveRefresh(refreshIntervals.Integrations, refreshDelivery);
-  }, [authenticated, deployment, token]);
+  }, [authenticated, deployment, refreshDelivery]);
 
   const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
   const traceId = probeId.trim().toLowerCase();
