@@ -6,13 +6,16 @@ export const maxDuration = 30;
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, endpoint: string, body?: string) {
-  const previewToken = /^(traces|overview|metrics|services\/graph)/.test(endpoint)
+  const previewToken = /^(traces|signals|source\/(review|deployments)|overview|metrics|services\/graph)/.test(endpoint)
     ? localPreviewToken(request.headers.get("host")) : "";
   const authorization = request.headers.get("authorization") || (previewToken ? `Bearer ${previewToken}` : "");
   const headers = new Headers({ authorization });
   const session = request.cookies.get("__Host-traceforge-session")?.value;
   if (session && /^[A-Za-z0-9_-]{43}$/.test(session)) {
     headers.set("Cookie", `__Host-traceforge-session=${session}`);
+  }
+  if (endpoint.startsWith("advisor/") && request.headers.get("x-traceforge-consent") === "diagnostic-rule-ids") {
+    headers.set("x-traceforge-consent", "diagnostic-rule-ids");
   }
   if (body !== undefined) headers.set("Content-Type", "application/json");
   const timeout = AbortSignal.timeout(endpoint.startsWith("auth/") && request.method === "POST" ? 25_000 : 12_000);
@@ -49,7 +52,7 @@ export async function GET(request: NextRequest, context: Context) {
     }
   }
   if (/^intelligence\/(overview|anomalies|models\/status|sampling\/recommendations|incidents(?:\/[0-9a-f]{24})?|traces\/[0-9a-f]{32}\/analysis)$/.test(endpoint)) return proxy(request, endpoint);
-  if (!/^(traces(\/[0-9a-f]{32})?|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
+  if (!/^(traces(\/[0-9a-f]{32})?|signals|source\/(review|deployments)|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
   return proxy(request, endpoint);
@@ -57,7 +60,7 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
-  const allowed = /^auth\/(signup|login|logout|password)$/.test(endpoint) ||
+  const allowed = /^advisor\/[0-9a-f]{32}$/.test(endpoint) || /^auth\/(signup|login|logout|password)$/.test(endpoint) ||
     /^intelligence\/(traces\/[0-9a-f]{32}\/analyze|incidents\/[0-9a-f]{24}\/state)$/.test(endpoint);
   if (!allowed || process.env.TRACEFORGE_MULTI_USER !== "1") {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
