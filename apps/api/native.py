@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from fastapi import HTTPException
 from google.protobuf.message import DecodeError
 from google.rpc.status_pb2 import Status
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -291,7 +292,17 @@ async def ingest(request, workspace):
                      retained=batch.retained, deduplicated=batch.duplicates)
         if batch.retained:
             stats["attempted_rows"] = batch.retained
-            if not await write_batch(request.app.state.client, batch.payload, stats):
+            store = getattr(request.app.state, "tinybird", None)
+            if store:
+                from tinybird_store import TRACES
+                try:
+                    stored = await store.write(request.app.state.client, TRACES, batch.payload, workspace)
+                except HTTPException as error:
+                    stats.update(outcome="storage_error", rejected=batch.retained)
+                    return otlp_error(error.status_code, error.detail)
+            else:
+                stored = await write_batch(request.app.state.client, batch.payload, stats)
+            if not stored:
                 stats.update(outcome="storage_failed", rejected=batch.retained)
                 return otlp_error(503, "Trace storage temporarily unavailable")
             stats.update(outcome="stored", storage_acknowledged=True)

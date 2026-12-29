@@ -90,12 +90,17 @@ async def ingest(request, workspace, kind):
                     data.extend(chunk)
             body = await asyncio.to_thread(normalize, bytes(data), kind, workspace)
             if body:
-                if not os.getenv("CLICKHOUSE_WRITER_PASSWORD"):
-                    return native.otlp_error(503, "Signal writer unavailable")
-                result = await native.writer_query(request.app.state.client,
-                    "INSERT INTO tf_signals FORMAT JSONEachRow", content=body)
-                if not result.is_success or result.headers.get("x-clickhouse-exception-code", "0") != "0":
-                    raise HTTPException(503, "Signal storage unavailable")
+                store = getattr(request.app.state, "tinybird", None)
+                if store:
+                    from tinybird_store import SIGNALS
+                    await store.write(request.app.state.client, SIGNALS, body, workspace)
+                else:
+                    if not os.getenv("CLICKHOUSE_WRITER_PASSWORD"):
+                        return native.otlp_error(503, "Signal writer unavailable")
+                    result = await native.writer_query(request.app.state.client,
+                        "INSERT INTO tf_signals FORMAT JSONEachRow", content=body)
+                    if not result.is_success or result.headers.get("x-clickhouse-exception-code", "0") != "0":
+                        raise HTTPException(503, "Signal storage unavailable")
         except (DecodeError, ValueError, OverflowError):
             return native.otlp_error(400, "Invalid or unsupported signal batch")
         except (TimeoutError, httpx.HTTPError, KeyError):
