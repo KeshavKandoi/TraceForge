@@ -80,3 +80,28 @@ def test_retry_config_cap_and_bare_except():
     assert "except Exception:" in bare_res["proposed"]
     # Shadowed Exception -> reject
     assert propose("def parse(Exception):\n    try:\n        return 1\n    except:\n        return 0\n", "parser.py", 4, 5) is None
+
+
+def test_sqlite_close_on_success_and_error(monkeypatch):
+    import sqlite3
+    import pytest
+    source = "import sqlite3\ndef check(sql):\n    db = sqlite3.connect(':memory:')\n    result = db.execute(sql).fetchone()\n    return result\n"
+    change = propose(source, "client.py", 3, 2)
+    assert change and "finally:" in change["proposed"]
+    fixed = source.replace(change["original"], change["proposed"])
+    handles = []
+    connect = sqlite3.connect
+
+    def record(*args):
+        handles.append(connect(*args))
+        return handles[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", record)
+    scope = {}
+    exec(fixed, scope)  # This test owns this constant in-memory fixture.
+    assert scope["check"]("SELECT 1") == (1,)
+    with pytest.raises(sqlite3.OperationalError):
+        scope["check"]("SELECT * FROM missing")
+    for conn in handles:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            conn.execute("SELECT 1")

@@ -1,5 +1,5 @@
 import unittest
-from apps.api.evidence import rank
+from apps.api.evidence import rank_v1 as rank
 
 
 class Evidence(unittest.TestCase):
@@ -78,3 +78,23 @@ class Checks(unittest.TestCase):
         self.assertEqual(rank([span]), [])
         root = dict(service="api", span_id="root", failed=True, end_ns="15")
         self.assertEqual(rank([root, span])[0]["span_id"], "root")
+
+def test_graph_is_default_and_mixed_failure_is_ordered(monkeypatch):
+    import evidence
+    import intelligence
+    monkeypatch.delenv("TRACEFORGE_RCA_ENGINE", raising=False)
+
+    def failure(sid, parent, start, end, error):
+        return dict(span_id=sid, parent_id=parent, service=sid, operation="fetch", failed=True,
+                    start_ns=str(start), end_ns=str(end), event_attributes=[{"exception.type":error}])
+
+    spans = [failure("caller", "", 1, 90, "PermissionError"),
+             failure("first", "caller", 3, 14, "ConnectionError"),
+             failure("last", "caller", 42, 80, "PermissionError")]
+    graph = intelligence.analyze_graph(spans)["candidate_ranking"]
+    assert [r["span_id"] for r in evidence.rank(spans)] == [r["span_id"] for r in graph]
+    assert evidence.rank(spans, "enhanced")[0]["span_id"] == "last"
+    # Input order must not determine which failure propagated.
+    assert evidence.rank(spans[::-1], "enhanced")[0]["span_id"] == "last"
+    assert evidence.rank(spans, "original") == evidence.rank(spans, "graph")
+    assert evidence.rank(spans, "v1") == evidence.rank_v1(spans)
