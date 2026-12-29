@@ -172,7 +172,16 @@ def feature_from_spans(rows):
     }
 
 
+class RunnerReceipt(BaseModel):
+    revision: str = Field(pattern="^[0-9a-f]{40}$")
+    image: str = Field(pattern="^sha256:[0-9a-f]{64}$")
+    runs: str = Field(pattern="^[0-9a-f]{64}$")
+    issued: int = Field(strict=True)
+    signature: str = Field(pattern="^[0-9a-f]{64}$")
+
+
 class Resolution(BaseModel):
+    receipt: RunnerReceipt | None = None
     cause: Literal["dependency timeout", "connection exhaustion", "deployment regression",
                    "slow query", "retry storm", "resource saturation", "other"]
     action: Literal["rollback", "release resources", "adjust timeout", "bound retries",
@@ -899,7 +908,12 @@ def create_router(authorize, query):
         if value.resolution and value.state != "resolved":
             raise HTTPException(422, "Recovery evidence requires resolved state")
         now_ms = int(time.time() * 1000)
-        res_dump = value.resolution.model_dump() if value.resolution else None
+        import attestations
+        if value.resolution:
+            claims = value.resolution.model_dump()
+            if not attestations.check(request.state.workspace, incident_id, claims):
+                raise HTTPException(422, "A current isolated verifier receipt is required for behavioral verification")
+        res_dump = value.resolution.model_dump(exclude={"receipt"}) if value.resolution else None
         resolution = Jsonb({**res_dump, "version": 1, "resolved_ms": now_ms, "method": "operator"}) if res_dump else None
         solution_id = None
         solution_status = None
@@ -924,7 +938,12 @@ def create_router(authorize, query):
                     solution_status = "verified" if value.resolution.verification_level == "behaviorally_verified" else "unverified_patch"
                 else:
                     solution_status = "operator_verified"
-                preconditions = {**value.resolution.preconditions}
+                preconditions = dict(value.resolution.preconditions)
+                if any(str(name).startswith("_tf_") for name in preconditions):
+                    raise HTTPException(422, "Reserved evidence metadata")
+                if any(name in preconditions and preconditions[name] != observed
+                       for name, observed in [("service", service), ("operation", operation)]):
+                    raise HTTPException(422, "Service or operation contradicts the incident")
                 preconditions.setdefault("service", service)
                 preconditions.setdefault("operation", operation)
                 await conn.execute(
@@ -1007,7 +1026,7 @@ def create_router(authorize, query):
         async with storage() as conn:
             cursor = await conn.execute(
                 "SELECT accepted_count, rejected_count, status, patch_diff FROM traceforge_incident_solutions "
-                "WHERE workspace_id=%s AND solution_id=%s",
+                "WHERE workspace_id=%s AND solution_id=%s FOR UPDATE",
                 (request.state.workspace, solution_id),
             )
             row = await cursor.fetchone()
