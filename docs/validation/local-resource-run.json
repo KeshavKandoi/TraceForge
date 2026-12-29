@@ -1,0 +1,102 @@
+{
+  "container_limits": {
+    "memory": "512m",
+    "cpus": 0.1,
+    "platform": "local Docker simulation of Render Free Tier"
+  },
+  "scope": "Local API startup, oversize rejection and knowledge only. No cloud requests.",
+  "peak_bytes": 97828864,
+  "burst_cpu_seconds": 0.114714,
+  "burst_requests_per_second": 45.74,
+  "p99_ms": 399.273,
+  "raw_ms": [
+    79.0607079397887,
+    80.90604189783335,
+    5.9813749976456165,
+    5.1729578990489244,
+    83.47433293238282,
+    79.15670913644135,
+    83.92462506890297,
+    84.32737505063415,
+    84.90299992263317,
+    180.70349982008338,
+    182.00449994765222,
+    183.23724996298552,
+    182.0141659118235,
+    182.8019160311669,
+    204.4454999268055,
+    204.6686669345945,
+    206.8716671783477,
+    299.9424999579787,
+    300.58783292770386,
+    301.39820789918303,
+    397.7932499255985,
+    302.5013750884682,
+    302.75570903904736,
+    301.88183300197124,
+    311.78466603159904,
+    399.2734169587493,
+    306.33266689255834,
+    308.01795795559883,
+    392.7740410435945,
+    297.49708296731114,
+    296.98254098184407,
+    296.85250017791986,
+    200.32687508501112,
+    294.37891696579754,
+    294.98595790937543,
+    295.38633301854134
+  ],
+  "cold_start_ms": 10489.7,
+  "startup_resources": {
+    "rss_mib": 67.59,
+    "budget_mib": 384.0,
+    "low_memory_mode": true,
+    "degraded": false,
+    "rca_engine": "graph",
+    "max_payload_bytes": 4194304
+  },
+  "idle_docker_stats": {
+    "BlockIO": "35.6MB / 0B",
+    "CPUPerc": "0.63%",
+    "Container": "tf-free-bench-f3f6b83902",
+    "ID": "1dc7856f7770",
+    "MemPerc": "14.14%",
+    "MemUsage": "72.38MiB / 512MiB",
+    "Name": "tf-free-bench-f3f6b83902",
+    "NetIO": "8.76kB / 6.36kB",
+    "PIDs": "1"
+  },
+  "oversized_payload_test": {
+    "bytes": 4194368,
+    "status": 413,
+    "latency_ms": 126.57
+  },
+  "concurrent_burst": {
+    "requests": 36,
+    "workers": 12,
+    "ok_count": 36,
+    "wall_seconds": 0.787,
+    "p50_ms": 294.38,
+    "p95_ms": 392.77
+  },
+  "post_burst_resources": {
+    "rss_mib": 67.54,
+    "budget_mib": 384.0,
+    "low_memory_mode": true,
+    "degraded": false,
+    "rca_engine": "graph",
+    "max_payload_bytes": 4194304
+  },
+  "post_burst_docker_stats": {
+    "BlockIO": "35.7MB / 0B",
+    "CPUPerc": "0.74%",
+    "Container": "tf-free-bench-f3f6b83902",
+    "ID": "1dc7856f7770",
+    "MemPerc": "14.16%",
+    "MemUsage": "72.52MiB / 512MiB",
+    "Name": "tf-free-bench-f3f6b83902",
+    "NetIO": "4.27MB / 101kB",
+    "PIDs": "1"
+  }
+}
