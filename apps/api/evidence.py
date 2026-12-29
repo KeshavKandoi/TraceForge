@@ -296,31 +296,7 @@ def rank_enhanced(spans):
                         against.append("Caller propagated a different exception type matched by a sibling.")
                         score -= 1.5
 
-        kb_context = {
-            "failed": key in failed,
-            "exception_types": sorted(leaves),
-            "http_status": status,
-            "db_system": attrs.get("db.system.name") or attrs.get("db.system") or "",
-            "http_client": bool(attrs.get("http.request.method") or attrs.get("http.method")) or str(span.get("kind", "")).lower() == "client",
-            "http_method": attrs.get("http.request.method") or attrs.get("http.method") or "",
-            "duration_ms": (end_ns - start_ns) / 1e6 if end_ns > start_ns > 0 else 0,
-            "retry_count": retry_group_sizes.get(key, 1),
-            "failure_chain_depth": len(path),
-            "has_stacktrace": any(e["frames"] for e in errors.values()),
-        }
-        kb_matches = [
-            {
-                "id": m.entry_id,
-                "title": m.title,
-                "category": m.category,
-                "score": m.score,
-                "validation_status": m.validation_status,
-                "matched_evidence": m.matched_evidence,
-                "recommended_fixes": m.recommended_fixes,
-                "trusted_references": m.trusted_references,
-            }
-            for m in retrieve_knowledge(kb_context, limit=3, verified_only=True)
-        ]
+        kb_matches = knowledge_for(span, errors, len(path), retry_group_sizes.get(key, 1))
 
         candidates.append(dict(
             span_id=key,
@@ -338,11 +314,68 @@ def rank_enhanced(spans):
     return candidates[:10]
 
 
-def rank(spans, mode=None):
-    engine = mode or os.getenv("TRACEFORGE_RCA_ENGINE", "enhanced")
-    if engine in ("v1", "original"):
+def knowledge_for(span, errors, depth, attempts):
+    key = span["span_id"]
+    attrs = span.get("attributes") or {}
+    status = _http_status(attrs)
+    leaves = _exception_leaves(errors)
+    start_ns, end_ns = _ns(span, "start_ns"), _ns(span, "end_ns")
+    kb_context = {
+        "failed": bool(span.get("failed")),
+        "exception_types": sorted(leaves),
+        "http_status": status,
+        "db_system": attrs.get("db.system.name") or attrs.get("db.system") or "",
+        "http_client": bool(attrs.get("http.request.method") or attrs.get("http.method")) or str(span.get("kind", "")).lower() == "client",
+        "http_method": attrs.get("http.request.method") or attrs.get("http.method") or "",
+        "duration_ms": (end_ns - start_ns) / 1e6 if end_ns > start_ns > 0 else 0,
+        "retry_count": attempts,
+        "failure_chain_depth": depth,
+        "has_stacktrace": any(e["frames"] for e in errors.values()),
+    }
+    return [
+        {
+            "id": m.entry_id,
+            "title": m.title,
+            "category": m.category,
+            "score": m.score,
+            "validation_status": m.validation_status,
+            "matched_evidence": m.matched_evidence,
+            "recommended_fixes": m.recommended_fixes,
+            "trusted_references": m.trusted_references,
+        }
+        for m in retrieve_knowledge(kb_context, limit=3, verified_only=True)
+    ]
+
+def ranking_engine():
+    return os.getenv("TRACEFORGE_RCA_ENGINE", "graph").strip().lower()
+
+
+def rank(spans, mode=None, *, truncated=False):
+    engine = (mode or ranking_engine()).lower()
+    if engine == "enhanced":
+        return rank_enhanced(spans)
+    if engine in {"v1", "trace_local_v1"}:
         return rank_v1(spans)
-    return rank_enhanced(spans)
+    if not any(span.get("failed") for span in spans):
+        return []
+    from intelligence import analyze_graph
+    # Offline OTLP records can omit service and time fields. Normalize them for the graph.
+    rows = [{**span, "service": span.get("service") or "unknown",
+             "operation": span.get("operation") or "unknown",
+             "start_ns": _ns(span, "start_ns"), "end_ns": _ns(span, "end_ns")} for span in spans]
+    graph = analyze_graph(rows, truncated=truncated)
+    by_id = {row["span_id"]: row for row in spans}
+    result = []
+    for item in graph["candidate_ranking"]:
+        row = by_id[item["span_id"]]
+        errors = _extract_span_errors(row)
+        attrs = row.get("attributes") or {}
+        result.append(dict(span_id=item["span_id"], score=item["score"],
+            support=item["evidence"], against=item["limitations"],
+            missing=graph["limitations"], path=item["failure_chain"][:16] or [item["span_id"]],
+            errors=errors, checks=investigations(errors, row.get("failed"), attrs),
+            knowledge_matches=knowledge_for(row, errors, len(item["failure_chain"]), 1)))
+    return result
 
 
 # Operator checklists. Require independent observations before surfacing guidance.
