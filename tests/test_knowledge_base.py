@@ -48,7 +48,7 @@ def test_unverified_entries_never_counted_as_verified():
 
 
 def test_real_executed_fault_scenarios_match_knowledge_base():
-    # 1. Real SQLite deadlock/missing-table OperationalError
+    # A missing table produces OperationalError without a deadlock.
     exc_name = ""
     try:
         with sqlite3.connect(":memory:") as conn:
@@ -56,7 +56,7 @@ def test_real_executed_fault_scenarios_match_knowledge_base():
     except sqlite3.OperationalError as exc:
         exc_name = type(exc).__name__
     matches = kb.retrieve({"failed": True, "db_system": "sqlite", "exception_types": [exc_name], "duration_ms": 50})
-    assert any(m.entry_id == "db.deadlock" for m in matches)
+    assert not any(m.entry_id in ("db.deadlock","db.connection_leak") for m in matches)
 
     # 2. Real ThreadPoolExecutor TimeoutError on HTTP client
     with ThreadPoolExecutor(max_workers=1) as ex:
