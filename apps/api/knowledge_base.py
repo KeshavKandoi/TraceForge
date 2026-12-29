@@ -751,6 +751,17 @@ def match_entry(entry: dict[str, Any], context: dict[str, Any]) -> tuple[bool, f
     deploy_changed = bool(context.get("deployment_changed"))
     has_timeout_attr = context.get("has_timeout_attr")
 
+    # A missing table also produces OperationalError. Generic database errors
+    # do not establish cyclic contention or leaked connections.
+    if entry["id"] == "db.deadlock" and "OperationalError" in exceptions and not context.get("db_deadlock_cycle"):
+        exceptions.discard("OperationalError")
+    if entry["id"] == "db.connection_leak" and not any(
+            label.startswith(("db.connections.leaked", "db.pool.checked_out")) for label in signals):
+        contradictions.append("Missing pool checkout evidence")
+    if entry["id"] == "auth.expired_token" and not ({"ExpiredSignatureError", "TokenExpiredError"} & exceptions):
+        contradictions.append("Unauthorized response alone does not establish expiration")
+    if entry["id"] == "runtime.resource_leak" and "OSError" in exceptions and context.get("errno") not in (23,24):
+        exceptions.discard("OSError")
     # Contradiction checks
     if contra.get("requires_healthy_forbidden") and not failed:
         contradictions.append("Trace/span did not fail")

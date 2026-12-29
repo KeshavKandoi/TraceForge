@@ -6,7 +6,7 @@ export const maxDuration = 30;
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, endpoint: string, body?: string) {
-  const previewToken = /^(traces|signals|source\/(review|deployments)|overview|metrics|services\/graph)/.test(endpoint)
+  const previewToken = /^(traces|storage\/usage|signals|source\/(review|deployments)|overview|metrics|services\/graph)/.test(endpoint)
     ? localPreviewToken(request.headers.get("host")) : "";
   const authorization = request.headers.get("authorization") || (previewToken ? `Bearer ${previewToken}` : "");
   const headers = new Headers({ authorization });
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest, context: Context) {
     }
   }
   if (/^intelligence\/(overview|anomalies|models\/status|sampling\/recommendations|solutions|incidents(?:\/[0-9a-f]{24})?|traces\/[0-9a-f]{32}\/analysis)$/.test(endpoint)) return proxy(request, endpoint);
-  if (!/^(traces(\/[0-9a-f]{32})?|signals|knowledge|source\/(review|deployments|diff)|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
+  if (!/^(traces(\/[0-9a-f]{32})?|signals|storage\/usage|knowledge|source\/(review|deployments|diff)|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
   }
   return proxy(request, endpoint);
