@@ -1,5 +1,7 @@
 # TraceForge
 
+[Tinybird deployment and retention settings](docs/TINYBIRD.md) support direct ingestion in Hong Kong without ClickHouse or a Collector.
+
 **Open-source distributed tracing and observability for OpenTelemetry applications.**
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
