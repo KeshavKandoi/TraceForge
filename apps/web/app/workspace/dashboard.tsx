@@ -283,7 +283,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     }
     setRefreshError("");
     let checkStorage = initial;
-    return liveRefresh(demo || paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 : refreshIntervals[page], async signal => {
+    return liveRefresh(demo || paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 :
+      process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird" ? 300000 : refreshIntervals[page], async signal => {
       try {
         const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
         const response = await request(path, options);
