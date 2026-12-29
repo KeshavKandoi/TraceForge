@@ -1,0 +1,4 @@
+.tinyb*
+.env*
+.tinybird*
+*.token
