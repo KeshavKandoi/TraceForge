@@ -144,7 +144,7 @@ def test_continuous_learning_lifecycle_and_retrieval_accuracy(monkeypatch):
         assert after_unverified["excluded"]["unverified"] == 1
 
         # Reopen and resolve with a behaviorally verified patch + version + precondition
-        verified_res = client.post(inc_path, json={
+        submitted = {
             "state": "resolved",
             "resolution": {
                 "cause": "dependency timeout", "action": "adjust timeout", "recovery": "reproduction passed",
@@ -152,7 +152,22 @@ def test_continuous_learning_lifecycle_and_retrieval_accuracy(monkeypatch):
                 "verification_level": "behaviorally_verified", "framework_version": "3.12.0",
                 "preconditions": {"exception_type": "TimeoutError"},
             },
-        })
+        }
+        # A browser cannot promote a candidate simply by editing the label.
+        assert client.post(inc_path, json=submitted).status_code == 422
+        from attestations import proof
+        from intelligence_api import Resolution
+        import time
+        issued = int(time.time())
+        key = "test-only"*6
+        monkeypatch.setenv("TRACEFORGE_VERIFIER_SECRET", key)
+        report = Resolution(**submitted["resolution"]).model_dump(exclude={"receipt"})
+        rev, image, runs = "b"*40, "sha256:"+"c"*64, "d"*64
+        signed = proof(
+            key, current_ws["id"], item["id"], rev, image, report, runs, issued)
+        submitted["resolution"]["receipt"] = dict(revision=rev, image=image, runs=runs,
+                                                   issued=issued, signature=signed)
+        verified_res = client.post(inc_path, json=submitted)
         assert verified_res.status_code == 200
         assert verified_res.json()["solution_status"] == "verified"
         verified_id = verified_res.json()["solution_id"]
@@ -198,3 +213,22 @@ def test_continuous_learning_lifecycle_and_retrieval_accuracy(monkeypatch):
         assert after_reject["items"] == []
         assert after_reject["excluded"]["stale"] == 1
 
+
+
+def test_receipt_is_bound_to_report_workspace_and_incident(monkeypatch):
+    import attestations
+    import time
+    secret = "disposable-test-only-" * 3
+    monkeypatch.setenv("TRACEFORGE_VERIFIER_SECRET", secret)
+    claim = dict(patch_diff="reviewed diff", verification_level="behaviorally_verified")
+    fields = dict(revision="a"*40, image="sha256:"+"d"*64, runs="b"*64, issued=int(time.time()))
+    signature = attestations.proof(secret, "first", "item", fields["revision"], fields["image"],
+                                   claim, fields["runs"], fields["issued"])
+    report = dict(claim, receipt=dict(fields, signature=signature))
+    assert attestations.check("first","item",report.copy())
+    assert not attestations.check("second","item",report.copy())
+    assert not attestations.check("first","other",report.copy())
+    assert not attestations.check("first","item",dict(report, patch_diff="substituted"))
+    assert not attestations.check("first","item",claim.copy())
+    monkeypatch.setattr(time, "time", lambda: fields["issued"] + 90000)
+    assert not attestations.check("first","item",report.copy())

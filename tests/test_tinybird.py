@@ -1,0 +1,158 @@
+"""Tinybird transport contract, plus embedded SQL dialect checks. No cloud account."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import time
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+import main
+import native
+import queries
+import intelligence_api
+import signals
+import tinybird_store as tb
+from test_native import batch
+from test_signals import packet
+from scripts.tinybird_schema import SPAN_FIELDS, SIGNAL_FIELDS
+
+
+@pytest.fixture
+def config(monkeypatch):
+    for k in list(__import__("os").environ):
+        if k.startswith("CLICKHOUSE_"):
+            monkeypatch.delenv(k)
+    for k,v in dict(TRACEFORGE_TOKEN="a"*48, TRACEFORGE_INGESTION_KEY="b"*48,
+                    TELEMETRY_STORAGE_BACKEND="tinybird", TRACEFORGE_MODE="standard",
+                    TRACEFORGE_MULTI_USER="0", TINYBIRD_READ_TOKEN="read-test",
+                    TINYBIRD_WRITE_TOKEN="append-test", TINYBIRD_BATCH_MS="1").items():
+        monkeypatch.setenv(k, v)
+
+
+def spans():
+    message = batch()
+    now = time.time_ns()
+    for span in message.resource_spans[0].scope_spans[0].spans:
+        span.start_time_unix_nano = now
+        span.end_time_unix_nano = now+5000000
+        span.events[0].time_unix_nano = now
+    return message.SerializeToString()
+
+
+def test_independent(config, monkeypatch):
+    calls = []
+    async def answer(request):
+        assert request.url.host == "api.ap-east-1.aws.tinybird.co"
+        calls.append(request.url.path)
+        if request.url.path == "/v0/events":
+            assert request.headers["authorization"] == "Bearer append-test"
+            assert request.url.params["wait"] == "true"
+            fields = SPAN_FIELDS if request.url.params["name"] == tb.TRACES else SIGNAL_FIELDS
+            for raw in request.content.splitlines():
+                record = json.loads(raw)
+                assert set(record) == set(fields) | {"Workspace", "EventTime"}
+                assert record["Workspace"] == ""
+                assert "spoofed" not in raw.decode()
+            return httpx.Response(200,json={"successful_rows":len(request.content.splitlines()),"quarantined_rows":0})
+        assert request.url.path == "/v0/sql"
+        assert request.headers["authorization"] == "Bearer read-test"
+        return httpx.Response(200, json={"data":[]})
+    with TestClient(main.app) as client:
+        monkeypatch.setattr(main.app.state.client, "_transport", httpx.MockTransport(answer))
+        headers = {"authorization":"Bearer "+"b"*48,"content-type":"application/x-protobuf"}
+        for source in ["traces","logs","metrics"]:
+            result = client.post("/v1/"+source, headers=headers,
+                                 content=spans() if source=="traces" else packet(source))
+            assert result.status_code == 200, result.status_code
+        assert client.get("/health/ingestion").status_code == 200
+        assert client.get("/api/v1/storage/usage").status_code == 401
+        client.headers["authorization"] = "Bearer "+"a"*48
+        assert client.get("/api/v1/signals").status_code == 200
+        assert client.get("/api/v1/traces").status_code == 200
+        assert client.get("/api/v1/storage/usage").json()["writes"] == 3
+        assert len(calls) == 6
+
+
+def test_sql(config):
+    chdb = pytest.importorskip("chdb")
+    with chdb.session.Session() as db:
+        for src, fields in [(tb.TRACES,SPAN_FIELDS),(tb.SIGNALS,SIGNAL_FIELDS)]:
+            cols = ", ".join(k+" "+v for k,v in fields.items())
+            db.query(f"CREATE TABLE {src} (Workspace String, EventTime DateTime, {cols}) ENGINE=Memory")
+            for tenant in ("team", "denied"):
+                body = (native.decode_traces(spans(), tenant) if src == tb.TRACES else signals.normalize(packet("logs"),"logs",tenant))
+                for line in tb.encode_rows(src,body,tenant).splitlines():
+                    record = json.loads(line)
+                    db.query(f"INSERT INTO {src} VALUES " + repr(tuple([record["Workspace"],record["EventTime"]]+[record[k] for k in fields])))
+        def execute(sql, **args):
+            rendered = tb.compile_query(sql, args, "team", 7)
+            assert "otel_traces" not in rendered and "{workspace:" not in rendered
+            return json.loads(str(db.query(rendered)))["data"]
+        params = dict(workspace="team", trace_id="61"*16, minutes=60, bucket_ms=60000,
+                      start=0, end=int(time.time()*1000)+60000, limit=12)
+        for name in ("SPAN_QUERY","GRAPH_QUERY","REMOTE_DEPENDENCIES_QUERY","OVERVIEW_QUERY",
+                     "OVERVIEW_TRENDS_QUERY","OVERVIEW_SERVICES_QUERY","OVERVIEW_OPERATIONS_QUERY","LITE_METRICS_QUERY"):
+            rows = execute(getattr(queries,name), **params)
+            if name=="SPAN_QUERY":
+                assert len(rows)==1 and rows[0]["resource"][native.WORKSPACE]=="team"
+        execute(intelligence_api.FEATURE_QUERY, **params)
+        execute(intelligence_api.GRAPH_SPAN_QUERY, **params)
+        sql, args = queries.trace_search(60,10,None,None,None,None,0,workspace="team")
+        assert len(execute(sql,**args))==1
+        from types import SimpleNamespace
+        async def run(req, sql, **args):
+            return execute(sql,**args)
+        req=SimpleNamespace(state=SimpleNamespace(workspace="team"))
+        assert len(asyncio.run(signals.explore(req,run,"",0)))==1
+
+
+def test_filters(config):
+    sql, args = queries.trace_search(60,10,"a' OR 1=1 --",None,None,None,0,workspace="team")
+    assert "OR 1=1" not in tb.compile_query(sql,args,"team",7)
+    with pytest.raises(ValueError):
+        tb.compile_query(sql,args,"other",7)
+
+
+def test_coalescing(config):
+    store = tb.Tinybird()
+    calls = []
+    async def answer(request):
+        calls.append(request.url.path)
+        await asyncio.sleep(0.01)
+        if request.url.path == "/v0/events":
+            assert request.content.count(b"\n")==1
+            return httpx.Response(200,json={"successful_rows":2})
+        return httpx.Response(200,json={"data":[dict(n=1)]})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            async def read(tenant):
+                return await store.query(client,"SELECT 1 FROM otel_traces LIMIT 1",{},tenant)
+            a,b=await asyncio.gather(read("a"),read("a"))
+            a[0]["n"]=2
+            assert b==await read("a")==[dict(n=1)]
+            await read("b")
+            body=signals.normalize(packet("logs"),"logs","a")
+            await asyncio.gather(*(store.write(client,tb.SIGNALS,body,"a") for _ in range(2)))
+            assert len(calls)==3
+    asyncio.run(run())
+
+
+def test_quarantine_and_budget(config):
+    store=tb.Tinybird()
+    store.limit=2
+    async def answer(request):
+        if request.url.path.endswith("sql"):
+            return httpx.Response(429)
+        return httpx.Response(200,json={"successful_rows":0,"quarantined_rows":1})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            with pytest.raises(HTTPException) as exc:
+                await store.write(client,tb.SIGNALS,signals.normalize(packet("logs"),"logs","a"),"a")
+            assert exc.value.status_code==503
+            with pytest.raises(HTTPException) as exc:
+                await store.query(client,"SELECT 1 FROM otel_traces",{},"a")
+            assert exc.value.status_code==429 and store.report()["remaining"]==0
+    asyncio.run(run())
