@@ -1,33 +1,143 @@
 # TraceForge 2.0 implementation status
 
-## Continuation checklist
+## Cancellation audit · 29 December 2026
 
-**Production acceptance is pending.** Local verification means the named behavior was exercised locally. A passing mock test establishes a contract only. Every changed path is in the [file inventory](CHANGED_FILES.md). [Test commands](TEST_REPORT.md), [security coverage](SECURITY.md) and [performance data](BENCHMARKS.md) apply across the table. Unmeasured items have no time, cost, accuracy or hosting assurance.
+**Partial implementation. Production acceptance remains open.** This audit supersedes the older checklists and their uncommitted-file descriptions. The working tree was clean on main at the same local revision as origin/main before this document edit. The inventory uses the first trace evidence API change through the inspected HEAD because implementation spans multiple commits. Session ownership of individual commits cannot be established from the diff.
 
-|Requirement|Status|Implementation, route and UI|Validation and remaining work|
-|---|---|---|---|
-|1. Test environment|Locally verified|Python 3.12 venv, Node runtime fixtures, separate SDK exporter, web production build|See [report](VALIDATION_REPORT.md) for counts and skipped services.|
-|1. Collector and storage chain|Blocked|/v1/traces, native.py, main.py, embedded SQL|Both query variants passed locally. Docker daemon unavailable for collector and real HTTP credentials.|
-|2. Structured events|Partially implemented|signals.py, /v1/logs, /v1/metrics, /api/v1/signals, migration 002, workspace signals.tsx|Controlled SDK, protobuf, tenant and embedded SQL tests passed. Log bodies discarded. No complete SDK auto-install, independent incident correlation, histogram buckets or metric dimensions.|
-|3. Ranking and propagation|Partially implemented|evidence.py, /api/v1/traces/{trace_id}, Trace Explorer dashboard and existing Intelligence graph|Handled exceptions, cycle prevention, paths and grouping covered. Runtime summaries, source hints, deployment observations and incident history are separate panels. No multi-source causal inference or held-out accuracy.|
-|4. Repository review|Partially implemented|repository.py, /api/v1/source/review, /api/v1/source/deployments, /webhooks/github, source-review.tsx|Mock API and signed delivery tests passed. Private file reads require operator binding. No live provider, automatic token rotation, branch/PR timeline, revision comparison or full App installation flow.|
-|5. Failure catalog|Partially implemented|evidence.py diagnostic checks, trace response and hypothesis panels|Five original heuristics, zero independently verified entries. No 200-entry validated collection, BM25 or version-aware retrieval.|
-|6. Candidate generation|Partially implemented|repair.py, source review diff panel, scripts/propose_timeout.py and scripts/propose_fetch.cjs|Local Python and Node tests cover targeted edits and abstention. No full control-flow engine, automatic commit, arbitrary database release, broad retry analysis or JS dashboard.|
-|7. Verification|Implemented but unverified|scripts/verify_candidate.py manual Docker command, no execution endpoint|Snapshot and report tests passed. Docker unavailable. No actual isolated repair verdict, hosted runner, dependency comparison, trusted artifact upload or dashboard verification.|
-|8. Resolution evidence|Partially implemented|intelligence_api.py, /api/v1/intelligence/incidents/{incident_id}/state and incident details in intelligence.tsx|Private temporary PostgreSQL tests passed. Mutable recovery data and signature matching only. Verified fix attribution, audit trail, compatibility, stale rejection and held-out benefit pending.|
-|9. Advice|Partially implemented|advisor.py, POST /api/v1/advisor/{trace_id}, advisor.tsx|Mock routing and invalid references tested. External accounts disabled. Only predefined rules can be ordered. No general tool calling, free-text hypotheses, model patches or per-user key interface.|
-|10. Workspace|Partially implemented|Workspace dashboard, signals, source review, operator resolution form, optional advice and authenticated Next proxy|Build, typecheck, targeted ESLint and existing browser tests passed. New screens need live browser testing and accessibility assessment. Repair verification loop remains disconnected.|
-|11. Evaluation|Partially implemented|scripts/benchmark_evidence.py, benchmark_signals.py, evaluate_ranking.py, export_signals.py|[Raw runs and limits](BENCHMARKS.md). SDK logs and metrics, seven controlled faults and controls, synthetic chains and cleanup fixture. In the mixed-fault case the failed fallback outranked the propagated policy denial. No licensed production traces, held-out incident set, full six-way comparison or verified repair rate.|
-|12. Hosting constraints|Partially implemented|Signal storage TTL, limits, fixed credentials, query parameters, writer grants and semaphore. Existing API and web images.|Embedded tests and local process RSS only. No Render or Vercel load run, cross-worker quotas, observed zero-cost guarantee or measured deployment headroom.|
-|13. Security|Partially implemented|See [scope matrix](SECURITY.md) and regression tests|Targeted checks passed. Full auth, source review permissions, dependency audit and hosted isolation review pending.|
-|14. Execution|Partially implemented|Working tree, validation commands, raw artifacts and setup guides|No deployment, publication, production DB access, commit, new branch or push.|
-|15. Reporting|Locally verified|This checklist, [architecture](ARCHITECTURE.md), [release procedure](DEPLOYMENT.md) and [validation](VALIDATION_REPORT.md)|Known incomplete workflows are tracked here.|
+**First task on resumption:** Restore the existing Intelligence graph as the default investigation path and put the enhanced trace-local ordering behind explicit opt-in. Add a regression case where a handled fallback fails before a later policy denial propagates. Freeze the scoring rules, then compare the graph, trace-local v1 and enhanced engine on identical, split inputs with scripts/evaluate_rca_holdout.py. Save the per-case results before changing the default again. A failed descendant alone does not prove propagation.
 
-## Resume order
+## Ranking evidence
 
-1. Provision disposable Docker ClickHouse and Collector and run the gated suite with its test flags. Check the new SQL initializer, writer grants, template configuration and a tenant-to-tenant denial using the actual server. Restore the SQL fixture only in the test environment. Reproduce the terminal file read failure with the local container verifier before presenting a repair outcome.
-2. Add browser coverage for signal navigation, missing log groups, private source authorization, resolved reports and provider fallback. Correlate request IDs, versions and minute-level metrics with incident references. Preserve the current span-only ranking as a comparison.
-3. Build reproducible isolated database and networking faults. Record appropriate counterexamples and bind each knowledge record to a version, source and test report. Expand retry, async and database transformations only with control-flow tests. Establish a new blind evaluation after freezing the algorithms.
-4. Complete App installation lifecycle, bounded diff review, scoped incident feedback history and attested verification ingestion. Use an operator-approved disposable App and review role grants before testing private source. Evaluate higher-cost enrichment only after baseline regression and resource checks.
+[Recorded controlled exercise](fault-comparison.jsonl) with five failures and two controls, separate from the [synthetic examples](ranking.jsonl). These are small development samples. The added enhanced algorithm has no saved evaluation in the inspected files.
 
-Related topics include [telemetry](TELEMETRY_CORRELATION.md), [temporal paths](TEMPORAL_EVIDENCE_GRAPH.md), [diagnostic coverage](FAILURE_KNOWLEDGE_BASE.md), [GitHub setup](GITHUB_INTEGRATION.md), [candidate review](PATCH_GENERATION.md), [isolated execution](PATCH_VERIFICATION.md), [learning](CONTINUOUS_LEARNING.md) and [optional providers](LLM_INTEGRATION.md).
+|Method|Top 1|Top 3|MRR|Abstained on controls|
+|---|---:|---:|---:|---:|
+|Existing Intelligence graph|5/5|5/5|1.00|0/2|
+|Earlier trace-local method|4/5|5/5|0.90|2/2|
+|Current enhanced method|Unknown|Unknown|Unknown|Unknown|
+
+The earlier local method chose the failed fallback ahead of the policy denial. The newer scorer considers caller paths, error propagation, timestamps, retry groups, contradictions and alternative explanations. Trace detail still defaults to enhanced. TRACEFORGE_RCA_ENGINE=original or v1 selects the earlier trace-local method. The graph is separate. Replaying a script that imports rank without pinning the mode may change the historical comparison. [Benchmark details](BENCHMARKS.md)
+
+## Implementation checklist
+
+|Area|Status|What exists and what remains|
+|---|---|---|
+|Telemetry and investigation UI|Partially implemented|Workspace-scoped OTLP logs, numeric metrics, histogram summaries, retention, severity filtering, trace/span links, service-minute associations, exception groups, stack parsing and failure paths. Log bodies and arbitrary dimensions discarded. Full cross-signal and incident-level causal analysis, cardinality controls and replay deduplication pending.|
+|GitHub|Partially implemented|Workspace-bound installation token, permission and expiry checks, commit-pinned source and diff reads, stack path mapping, signed deployment events, replay checks and source UI. Local Git and mocked API fixtures exist. Live installation, token lifecycle, PR attribution and private access validation outstanding.|
+|Failure catalog|Partially implemented|Read-only inspection of the import-time summary returned **25/25 fixture-validated entries**, 0 documented-only, target 200. BM25, evidence requirements, counterexamples, contradictions, references and knowledge API exist. The verifier checks metadata and example matching. Independent real-fault verification of all 25 is unestablished. No independently certified total is available.|
+|Candidate repairs|Partially implemented|Six Python patterns: file context management, database connection lifetime, async HTTP session cleanup, network timeouts, retry bounds and bare exception narrowing. Three JS/TS patterns: fetch deadline, retry cap and asynchronous file cleanup. Static checks, diff review, revision selection and rejection cases exist. Each transformation supports restricted shapes. No automatic merge or deployment.|
+|Isolated verification|Implemented but unverified end to end|Approval-gated CLI checks a Git revision and original content, packs bounded snapshots and runs before/after syntax, reproduction and regression checks in limited offline containers. Separate manual Actions workflow exists. Earlier classification and snapshot tests passed. The local tf-verifier:test image exists. No saved Docker or Actions outcome establishes a successful behavioral repair or bad-patch rejection rate. No automated attestation into the dashboard.|
+|Learning|Partially implemented|Workspace PostgreSQL resolution and solution records, fingerprints, preconditions, version compatibility, trust filters, stale detection, feedback, retrieval, reranking and workspace UI. Feedback alone cannot promote an unverified patch. The state handler can trust a submitted behavioral verification label. Require independent runner evidence before trusting a repair. History, poisoning resistance and measured benefit remain open.|
+|Optional advice|Partially implemented|Consent, operator settings and per-request credential handling, fixed provider endpoints, redaction, prompt screening, bounded calls and structured ordering with evidence references and fallback. Gemini, Groq, OpenRouter, OpenAI and Anthropic adapters exist. Check browser key forwarding and live provider behavior. No trusted model-generated patch or production credential test.|
+|Diagnostics, UI and infrastructure|Partially implemented|Workspace signal, source, incident and advice panels, API proxy routes, ClickHouse signals schema and grants, resource endpoint, evaluation and free-tier benchmark scripts, security regression cases. Hosted quotas, full dashboard workflows, security audit, live storage modes and production capacity remain unverified.|
+
+## Fixes visible in the changes
+
+- Python 3.12 and a separate SDK interpreter resolved missing pytest, driver-wheel and telemetry API conflicts. Explicit UTC fixed the embedded ClickHouse recent-event window.
+- Failed-span fixtures now mark failure explicitly. Handled exceptions alone no longer qualify under the original trace-local failure check. Propagation paths stop on cycles and incompatible ordering.
+- Repair guards cover malformed trailing-comma edits, shadowed bindings, existing deadlines and escaping handles. Reviewed rollback and test guidance accompany candidates. SQLite connection context exit alone does **not** close a connection. Review that transformation before use.
+- The workspace forwards signal authorization and links to the recorded span. A stable refresh callback addressed a hook warning. Node preload now retries dependency resolution from the real package path for symlinks. The nonstandard Next 15/Sentry failure has no recorded passing rerun on that exact combination.
+- Added tenant controls, bounded source paths and responses, signed delivery checks, replay handling, restricted candidate inputs, provider fallback and rejection gates. New test files establish intended coverage only.
+
+## Completed runs and interruption boundaries
+
+The retained logs predate the latest commits. No suite was rerun in this audit. Counts below are separate executions with overlapping tests.
+
+|Saved run|Outcome|
+|---|---|
+|Python baseline and intermediate|76 passed, 36 skipped. Later 80 passed, 36 skipped.|
+|Earlier expanded Python run|113 passed, 15 skipped.|
+|Nonstandard Next 15 plus Sentry fixture|114 passed, 1 failed, 15 skipped. Development hook emitted no spans.|
+|Latest available full Python log, tf-all.log|111 passed, 19 skipped, 2 warnings. Includes embedded ClickHouse, controlled SDK logs/metrics and disposable PostgreSQL. Standard Collector transport substituted.|
+|Separate CI Next fixture, tf-next-ci.log|13 passed, including four Sentry cases skipped above.|
+|Node and browser logs|12 Node tests and 2 browser tests passed. Both show zero cancellations.|
+|Earlier web validation|Production build, typecheck and scoped ESLint passed. No project lint script. See [commands](TEST_REPORT.md) and [prior report](VALIDATION_REPORT.md).|
+
+No named test could be confirmed interrupted. The 19 skips comprise four alternate-fixture cases, one opt-in database check, one load check and 13 Docker-related checks. No final aggregate log for the later commits, no saved enhanced 66-scenario scores, no isolated repair outcome report and no free-tier measurements were located. Their completion or cancellation is unknown. The pytest cache contains no listed failures, which cannot establish full-suite success.
+
+## Repository and runtime
+
+Before this edit there were no tracked edits, untracked files reported by Git, staged changes or unmerged entries. The historical range has extra trailing blank lines in three test files (advisor, repository and resolution). Earlier status and inventory documents lag the code. The main unresolved issues are the default ranking choice, the catalog verification label, SQLite cleanup semantics and trust in reported verification. No obvious partial file write was found in the inspected changes. No active TraceForge test, benchmark, verification process or running TraceForge container was identified. Docker was reachable. One unrelated MySQL container was running. Stopped containers, the verifier image and temporary fixtures were left alone.
+
+After ranking, validate both live ClickHouse modes and Collector, repeat the failing exact SDK fixture, independently reproduce catalog entries, verify good and deliberately bad patches, validate GitHub and advisor consent end to end, and close the held-out, free-tier, security and browser coverage gaps. See [deployment](DEPLOYMENT.md) and [security scope](SECURITY.md).
+
+## Complete Git inventory
+
+The 71 paths below cover the evidence feature series including the continuation. Git reports 56 additions and 15 modifications. This audit only updated this existing status document.
+
+### Added
+
+- `.github/workflows/verify-patch.yml`
+- `apps/api/advisor.py`
+- `apps/api/evidence.py`
+- `apps/api/knowledge_base.py`
+- `apps/api/learning.py`
+- `apps/api/repair.py`
+- `apps/api/repository.py`
+- `apps/api/signals.py`
+- `apps/web/app/workspace/advisor.tsx`
+- `apps/web/app/workspace/signals.tsx`
+- `apps/web/app/workspace/source-review.tsx`
+- `docs/ARCHITECTURE.md`
+- `docs/BENCHMARKS.md`
+- `docs/CHANGED_FILES.md`
+- `docs/CONTINUOUS_LEARNING.md`
+- `docs/DEPLOYMENT.md`
+- `docs/FAILURE_KNOWLEDGE_BASE.md`
+- `docs/GITHUB_INTEGRATION.md`
+- `docs/IMPLEMENTATION_STATUS.md`
+- `docs/LLM_INTEGRATION.md`
+- `docs/PATCH_GENERATION.md`
+- `docs/PATCH_VERIFICATION.md`
+- `docs/SECURITY.md`
+- `docs/TELEMETRY_CORRELATION.md`
+- `docs/TEMPORAL_EVIDENCE_GRAPH.md`
+- `docs/TEST_REPORT.md`
+- `docs/VALIDATION_REPORT.md`
+- `docs/evidence-current.jsonl`
+- `docs/evidence.jsonl`
+- `docs/fault-comparison.jsonl`
+- `docs/fault-spans.jsonl`
+- `docs/ranking.jsonl`
+- `docs/signals.jsonl`
+- `infrastructure/clickhouse/migrations/002_signals.sql`
+- `scripts/benchmark_evidence.py`
+- `scripts/benchmark_free_tier.py`
+- `scripts/benchmark_signals.py`
+- `scripts/eslint-review.cjs`
+- `scripts/evaluate_ranking.py`
+- `scripts/evaluate_rca_holdout.py`
+- `scripts/export_signals.py`
+- `scripts/fault_comparison.py`
+- `scripts/propose_fetch.cjs`
+- `scripts/propose_timeout.py`
+- `scripts/verify_candidate.py`
+- `tests/repair.cjs`
+- `tests/test_advisor.py`
+- `tests/test_embedded_trace.py`
+- `tests/test_evidence.py`
+- `tests/test_knowledge_base.py`
+- `tests/test_repair_patterns.py`
+- `tests/test_repository.py`
+- `tests/test_resolution.py`
+- `tests/test_security.py`
+- `tests/test_signals.py`
+- `tests/test_verification.py`
+
+### Modified
+
+- `.env.example`
+- `README.md`
+- `apps/api/intelligence_api.py`
+- `apps/api/main.py`
+- `apps/web/app/api/[...path]/route.ts`
+- `apps/web/app/workspace/dashboard.tsx`
+- `apps/web/app/workspace/integration-guide.tsx`
+- `apps/web/app/workspace/intelligence.tsx`
+- `apps/web/app/workspace/trace-timing.ts`
+- `apps/web/public/traceforge.cjs`
+- `docker-compose.yml`
+- `infrastructure/clickhouse/reader.sh`
+- `runtimes/node/preload.cjs`
+- `scripts/setup_clickhouse.py`
+- `tests/test_node_preload.cjs`
