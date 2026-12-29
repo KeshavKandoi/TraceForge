@@ -1,5 +1,7 @@
 # Development rollout procedure
 
+[Tinybird deployment and retention settings](TINYBIRD.md) support direct ingestion in Hong Kong without ClickHouse or a Collector.
+
 Keep the current [operations guide](operations.md) for the original deployment. The following work applies to disposable infrastructure first. No hosted service was changed.
 
 1. Install Python 3.12 and API requirements, then install the web lockfile. The API Dockerfile already includes the new top-level Python modules. Deploy the backend before rolling out the new UI. No additional always-on service is required.
