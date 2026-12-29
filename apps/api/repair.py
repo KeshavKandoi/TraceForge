@@ -57,6 +57,8 @@ def _variable_escapes(func: ast.FunctionDef | ast.AsyncFunctionDef, var_name: st
 
 def _result(lines: list[str], updated: list[str], path: str, line: int, span_len: int,
             *, pattern: str, evidence_rule: str, hypothesis: str, risk: str, verification: str) -> dict:
+    # Multiline rewrites are assembled from source segments. Normalize physical
+    # lines before creating the unified diff so the verifier can replay it exactly.
     return {
         "pattern": pattern,
         "evidence_rule": evidence_rule,
@@ -64,7 +66,7 @@ def _result(lines: list[str], updated: list[str], path: str, line: int, span_len
         "proposed": "".join(updated[line - 1:line - 1 + span_len]),
         "line": line,
         "path": path,
-        "diff": "".join(difflib.unified_diff(lines, updated, "a/" + path, "b/" + path)),
+        "diff": "".join(difflib.unified_diff(lines, "".join(updated).splitlines(True), "a/" + path, "b/" + path)),
         "status": "static validation passed",
         "syntax_valid": True,
         "hypothesis": hypothesis,
@@ -159,12 +161,17 @@ def db_connection_release(tree: ast.AST, source: str, path: str, line: int) -> d
             block = lines[line:last_line]
             if not block or any(not ln.startswith(indent) and ln.strip() for ln in block):
                 continue
-            # Avoid wrapping if the body ends with a bare return using a sub-expression?
-            # `with psycopg.connect(...) as conn:` safely executes the return inside the block and closes on exit!
             updated = lines.copy()
-            updated[line - 1] = f"{indent}with {ast.get_source_segment(source, call)} as {target}:\n"
+            sqlite = mod == "sqlite3"
+            if sqlite:
+                # sqlite3.Connection.__exit__ handles transactions, not resource lifetime.
+                updated[line - 1] = assign_line + f"{indent}try:\n"
+            else:
+                updated[line - 1] = f"{indent}with {ast.get_source_segment(source, call)} as {target}:\n"
             for offset in range(line, last_line):
                 updated[offset] = ("    " + lines[offset]) if lines[offset].strip() else lines[offset]
+            if sqlite:
+                updated[last_line-1] = updated[last_line-1].rstrip("\n") + f"\n{indent}finally:\n{indent}    {target}.close()\n"
             if not _syntax_ok(updated, path):
                 return None
             return _result(
@@ -172,7 +179,8 @@ def db_connection_release(tree: ast.AST, source: str, path: str, line: int) -> d
                 pattern="python.db_connection_release",
                 evidence_rule="db.connection_leak",
                 hypothesis="Database connection is opened without deterministic context-managed release.",
-                risk="Context exit commits or rolls back and closes the connection; verify transaction boundaries.",
+                risk=("Closing discards any open transaction; keep explicit commit or rollback."
+                      if sqlite else "Context exit commits or rolls back and closes the connection; verify transaction boundaries."),
                 verification="Simulate an exception mid-query and verify borrowed connections return to baseline.",
             )
     return None

@@ -1,5 +1,6 @@
-from evidence import rank
+from evidence import rank, ranking_engine
 import asyncio
+import tinybird_store
 import logging
 import math
 import os
@@ -37,11 +38,18 @@ analysis_log = logging.getLogger("uvicorn.error.intelligence")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.mode = os.getenv("TRACEFORGE_MODE", "standard")
+    backend = os.getenv("TELEMETRY_STORAGE_BACKEND", "clickhouse").strip().lower()
+    if backend not in {"tinybird", "clickhouse"}:
+        raise RuntimeError("Choose tinybird or clickhouse for TELEMETRY_STORAGE_BACKEND")
+    app.state.storage_backend = backend
+    app.state.tinybird = tinybird_store.Tinybird() if backend == "tinybird" else None
+    # Tinybird uses the existing authenticated direct OTLP decoder in either deployment.
+    app.state.mode = "lite" if app.state.tinybird else os.getenv("TRACEFORGE_MODE", "standard")
     if app.state.mode not in {"standard", "lite"}:
         raise RuntimeError("TRACEFORGE_MODE must be standard or lite")
     if app.state.mode == "lite":
-        native.validate_config()
+        if not app.state.tinybird:
+            native.validate_config()
         app.state.sampling_ratio = native.sampling_ratio()
     app.state.ingestion_slots = asyncio.Semaphore(4)
     token = os.environ.get("TRACEFORGE_TOKEN", "")
@@ -97,6 +105,9 @@ async def authorize(request: Request, credential: Annotated[HTTPAuthorizationCre
 
 
 async def clickhouse(request: Request, sql: str, **parameters):
+    store = getattr(request.app.state, "tinybird", None)
+    if store:
+        return await store.query(request.app.state.client, sql, parameters, request.state.workspace)
     lite = getattr(request.app.state, "mode", "standard") == "lite"
     if lite:
         # Query text is internal and all user inputs are ClickHouse parameters.
@@ -267,7 +278,9 @@ async def forward_standard_traces(request, workspace, content_type):
                 payload.extend(chunk)
     except TimeoutError:
         raise HTTPException(503, "Trace upload timed out") from None
-    if multi_user:
+    # The storage reader includes only the authenticated workspace. Never let
+    # single-user SDKs shadow it with a resource property either.
+    if multi_user or native.WORKSPACE.encode() in payload:
         batch = ExportTraceServiceRequest()
         try:
             batch.ParseFromString(bytes(payload))
@@ -300,7 +313,12 @@ app.include_router(create_router(authorize, clickhouse))
 
 @app.get("/health")
 async def health(request: Request):
-    await clickhouse(request, "SELECT 1 FROM otel_traces LIMIT 1")
+    if request.app.state.tinybird:
+        # Health checks have no tenant and must never expose telemetry.
+        await request.app.state.tinybird.query(request.app.state.client,
+            "SELECT count() AS n FROM (SELECT 1 FROM otel_traces LIMIT 1)", {}, "")
+    else:
+        await clickhouse(request, "SELECT 1 FROM otel_traces LIMIT 1")
     return {"status": "ready"}
 
 
@@ -329,7 +347,7 @@ async def health_resources():
         "budget_mib": budget,
         "low_memory_mode": low_mem,
         "degraded": rss >= budget,
-        "rca_engine": os.getenv("TRACEFORGE_RCA_ENGINE", "enhanced"),
+        "rca_engine": ranking_engine(),
         "max_payload_bytes": native.MAX_BYTES,
     }
 
@@ -348,6 +366,9 @@ async def ingestion_health(request: Request):
     if state.mode == "standard":
         return {"mode": "standard", "status": "collector_managed"}
     await ready(request)
+    if state.tinybird:
+        return {"mode": "lite", "storage": "tinybird", "status": "reader_ready",
+                "last_storage_ack": state.last_ingestion_ack, "last_storage_failure": state.last_ingestion_failure}
     writer = bool(state.ingestion_key) and await native.writer_ready(state.client)
     return JSONResponse({
         "mode": "lite",
@@ -464,7 +485,7 @@ async def trace(request: Request, trace_id: str):
                     row[field] = [{key: value for key, value in attrs.items() if native.allowed(key)}
                                   for attrs in row[field]]
             spans.append(row)
-    return {"trace_id": trace_id, "evidence": rank(spans), "spans": spans, "truncated": len(rows) > 5000}
+    return {"trace_id": trace_id, "evidence": rank(spans, truncated=len(rows) > 5000), "spans": spans, "truncated": len(rows) > 5000}
 
 
 @app.get("/api/v1/services/graph", dependencies=[Depends(authorize)])
@@ -665,3 +686,17 @@ async def knowledge_catalog(q: Annotated[str, Query(max_length=128)] = "", verif
         "target_catalog_size": summary["target_catalog_size"],
         "items": entries,
     }
+
+@app.get("/api/v1/storage/usage", dependencies=[Depends(authorize)])
+async def storage_usage(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    store = request.app.state.tinybird
+    if not store:
+        return {"backend": "clickhouse"}
+    # Never reveal other tenants' operations or workspace identifiers.
+    report = store.report()
+    if request.app.state.multi_user:
+        spent = store.tenants[request.state.workspace]
+        return {"backend": "tinybird", "day": report["day"], "budget": store.tenant_limit,
+                "attempts": spent, "remaining": min(report["remaining"], store.tenant_limit-spent)}
+    return report
