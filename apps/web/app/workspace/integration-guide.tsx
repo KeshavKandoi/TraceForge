@@ -18,6 +18,23 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [debug, setDebug] = useState(false);
   const [deployment, setDeployment] = useState<"local" | "docker" | "compose" | "managed" | "vps" | "kubernetes" | "serverless" | "edge" | "browser">("local");
   const [nodeFramework, setNodeFramework] = useState<"node" | "express" | "fastify" | "typescript">("node");
+  const [usage, setUsage] = useState<{backend: string; remaining: number; budget: number; attempts?: number}>();
+  useEffect(() => {
+    setUsage(undefined);
+    if (!authenticated) return;
+    const controller = new AbortController();
+    void apiRequest("storage/usage", {
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      signal: controller.signal, cache: "no-store",
+    }).then(async response => {
+      if (response.ok) {
+        const data = await response.json();
+        if (!controller.signal.aborted) setUsage(data);
+      }
+    }).catch(() => undefined); // A legacy server can still deliver traces.
+    return () => controller.abort();
+  }, [authenticated, token]);
+
   const [storageError, setStorageError] = useState(false);
   const [language, setLanguage] = useState<"node" | "next" | "python" | "otel">("node");
   const [startupInput, setStartupInput] = useState("");
@@ -298,6 +315,13 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
 
   return <article className="panel guide integration-guide">
     <h2>Connect an app</h2>
+    {usage?.backend === "tinybird" && <section className="integration-step">
+      <h3>Tinybird · daily API budget</h3>
+      <p role="status">{usage.remaining} of {usage.budget} local attempts available at last check.
+        {usage.remaining <= usage.budget * 0.2 && " Reduce polling or increase exporter batch sizes."}</p>
+      <meter min={0} max={usage.budget} value={usage.remaining} aria-label="Local telemetry request budget remaining" />
+      <p>These counters cover the current API process since startup or midnight UTC. Check the Tinybird console for organization usage.</p>
+    </section>}
     <section className="integration-step">
       <h3>1. Select your application</h3>
       <div className="controls">
