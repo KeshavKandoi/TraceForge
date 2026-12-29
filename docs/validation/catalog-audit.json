@@ -1,0 +1,596 @@
+{
+  "async.cleanup_failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: CancelledError"
+    ],
+    "observed": {
+      "exception_types": [
+        "CancelledError"
+      ],
+      "failed": true,
+      "has_stacktrace": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "auth.expired_token": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: ExpiredSignatureError",
+      "HTTP status 401"
+    ],
+    "observed": {
+      "exception_types": [
+        "ExpiredSignatureError"
+      ],
+      "failed": true,
+      "http_client": true,
+      "http_status": 401
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "auth.failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "HTTP status 403"
+    ],
+    "observed": {
+      "exception_types": [],
+      "failed": true,
+      "http_client": true,
+      "http_status": 403
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "code.missing_exception_handling": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: JSONDecodeError",
+      "Stack trace frames present"
+    ],
+    "observed": {
+      "exception_types": [
+        "JSONDecodeError"
+      ],
+      "failed": true,
+      "has_stacktrace": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "config.error": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: KeyError"
+    ],
+    "observed": {
+      "exception_types": [
+        "KeyError"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "db.connection_exhaustion": {
+    "control": {
+      "db_system": "sqlite",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Database system: sqlite",
+      "Exception: TimeoutError"
+    ],
+    "observed": {
+      "db_system": "sqlite",
+      "exception_types": [
+        "TimeoutError"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "db.connection_leak": {
+    "control": {
+      "db_system": "sqlite",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Database system: sqlite",
+      "Signal: db.pool.checked_out"
+    ],
+    "observed": {
+      "db_system": "sqlite",
+      "failed": true,
+      "signal_labels": [
+        "db.pool.checked_out"
+      ]
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "db.deadlock": {
+    "control": {
+      "db_system": "postgresql",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Database system: postgresql",
+      "Exception: DeadlockDetected"
+    ],
+    "observed": {
+      "db_deadlock_cycle": true,
+      "db_system": "postgresql",
+      "exception_types": [
+        "DeadlockDetected"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "db.n_plus_one": {
+    "control": {
+      "db_system": "sqlite",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Database system: sqlite",
+      "15 sequential DB queries"
+    ],
+    "observed": {
+      "child_db_queries": 15,
+      "db_system": "sqlite"
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "db.slow_query": {
+    "control": {
+      "db_system": "sqlite",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Database system: sqlite",
+      "Duration 558ms >= 500ms"
+    ],
+    "observed": {
+      "db_system": "sqlite",
+      "duration_ms": 557.6350840274245
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "deploy.regression": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Deployment revision changed before incident"
+    ],
+    "observed": {
+      "deployment_changed": true,
+      "exception_types": [
+        "ZeroDivisionError"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "dns.failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: gaierror"
+    ],
+    "observed": {
+      "exception_types": [
+        "gaierror"
+      ],
+      "failed": true,
+      "http_client": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "external.dependency_failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Outbound HTTP client call",
+      "HTTP 502 error response"
+    ],
+    "observed": {
+      "exception_types": [],
+      "failed": true,
+      "http_client": true,
+      "http_status": 502
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "http.connection_failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": false,
+    "matched": [
+      "Observed span/request failure",
+      "Outbound HTTP client call"
+    ],
+    "observed": {
+      "exception_types": [
+        "TimeoutError"
+      ],
+      "failed": true,
+      "http_client": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "http.missing_timeout": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Outbound HTTP client call",
+      "No explicit timeout attribute recorded",
+      "Duration 10213ms >= 10000ms"
+    ],
+    "observed": {
+      "duration_ms": 10213.173000141978,
+      "has_timeout_attr": false,
+      "http_client": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "http.rate_limit": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "HTTP status 429"
+    ],
+    "observed": {
+      "exception_types": [],
+      "failed": true,
+      "http_client": true,
+      "http_status": 429
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "http.timeout": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Outbound HTTP client call",
+      "Exception: TimeoutError"
+    ],
+    "observed": {
+      "exception_types": [
+        "TimeoutError"
+      ],
+      "failed": true,
+      "http_client": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "node.blocking_event_loop": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Signal: nodejs.eventloop.delay",
+      "Duration 140ms >= 100ms"
+    ],
+    "observed": {
+      "duration_ms": 140.44154199999997,
+      "signal_labels": [
+        "nodejs.eventloop.delay"
+      ]
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "resilience.cascading_failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Failure chain depth 5"
+    ],
+    "observed": {
+      "exception_types": [
+        "ZeroDivisionError"
+      ],
+      "failed": true,
+      "failure_chain_depth": 5
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "resilience.retry_storm": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "6 retry attempts"
+    ],
+    "observed": {
+      "exception_types": [
+        "ZeroDivisionError"
+      ],
+      "failed": true,
+      "retry_count": 6
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "runtime.cpu_saturation": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Signal: process.cpu",
+      "Duration 240ms >= 200ms"
+    ],
+    "observed": {
+      "duration_ms": 240.012,
+      "signal_labels": [
+        "process.cpu"
+      ]
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "runtime.memory_exhaustion": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Exception: MemoryError"
+    ],
+    "observed": {
+      "exception_types": [
+        "MemoryError"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "runtime.resource_leak": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: OSError"
+    ],
+    "observed": {
+      "errno": 24,
+      "exception_types": [
+        "OSError"
+      ],
+      "failed": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "runtime.service_crash": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": false,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: ZeroDivisionError"
+    ],
+    "observed": {
+      "exception_types": [
+        "ZeroDivisionError"
+      ],
+      "failed": true,
+      "has_stacktrace": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  },
+  "tls.failure": {
+    "control": {
+      "db_system": "",
+      "duration_ms": 3,
+      "failed": false,
+      "has_timeout_attr": true,
+      "http_client": true,
+      "http_status": 200
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: SSLError"
+    ],
+    "observed": {
+      "exception_types": [
+        "SSLError"
+      ],
+      "failed": true,
+      "http_client": true
+    },
+    "scope": "local controlled mechanism or simulation"
+  }
+}
