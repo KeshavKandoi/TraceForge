@@ -1,0 +1,26 @@
+{
+  "scope": "Mock HTTP, 10 ms response delay, four waves of log batches and identical reads",
+  "concurrency": 8,
+  "operations": 64,
+  "cpu_seconds": 0.008297999999999972,
+  "operations_per_second": 95.9151451231918,
+  "usage": {
+    "backend": "tinybird",
+    "day": "2026-12-29",
+    "budget": 900,
+    "remaining": 895,
+    "combined": 28,
+    "attempts": 5,
+    "writes": 4,
+    "bytes_sent": 9244,
+    "coalesced": 7,
+    "reads": 1,
+    "bytes_read": 0,
+    "hits": 24
+  },
+  "latency_ms": {
+    "50": 11.74050010740757,
+    "95": 163.66991586983204,
+    "99": 164.92629190906882
+  }
+}

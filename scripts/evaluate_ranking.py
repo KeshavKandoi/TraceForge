@@ -2,7 +2,7 @@
 import json
 import statistics
 import time
-from apps.api.evidence import rank
+from apps.api.evidence import rank_v1 as rank
 from apps.api.intelligence import analyze_graph
 
 

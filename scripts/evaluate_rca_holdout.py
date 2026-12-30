@@ -455,7 +455,7 @@ def collect() -> None:
         print(json.dumps(item))
 
 
-def score(dataset: list[dict[str, Any]]) -> None:
+def score(dataset: list[dict[str, Any]], ranking_only=False) -> None:
     sys.path.insert(0, str(ROOT / "apps" / "api"))
     import evidence
     import intelligence
@@ -497,7 +497,7 @@ def score(dataset: list[dict[str, Any]]) -> None:
         "throughput_traces_per_sec": round(len(held_spans) / wall, 1) if wall > 0 else 0.0,
         "peak_rss_mib": round(rss_mib, 2),
     }
-    report["patch_metrics"] = evaluate_patches()
+    report["patch_metrics"] = None if ranking_only else evaluate_patches()
     print(json.dumps(report, indent=2))
 
 
@@ -505,14 +505,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--collect", action="store_true", help="Collect 66 OTLP scenarios to stdout JSONL")
     parser.add_argument("--score", action="store_true", help="Score JSONL scenarios from stdin")
+    parser.add_argument("--ranking-only", action="store_true", help="Skip verification fixtures and Docker")
     args = parser.parse_args()
     if args.collect:
         collect()
     elif args.score:
         dataset = [json.loads(line) for line in sys.stdin if line.strip()]
-        score(dataset)
+        score(dataset, ranking_only=args.ranking_only)
     else:
-        score(build_dataset())
+        score(build_dataset(), ranking_only=args.ranking_only)
 
 
 if __name__ == "__main__":

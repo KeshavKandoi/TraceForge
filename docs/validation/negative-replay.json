@@ -1,0 +1,45 @@
+{
+  "revision": "a4e18202589d75de24f97204f9a22dde4b50a22b593e01c717ec4231632f1a63",
+  "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "pattern": "python.file_context_manager",
+  "evidence_rule": "runtime.resource_leak",
+  "baseline": {
+    "syntax": {
+      "exit": 0,
+      "seconds": 1.9806
+    },
+    "static_check": {
+      "exit": 0,
+      "seconds": 0.6004
+    },
+    "reproduction": {
+      "exit": 1,
+      "seconds": 2.6416
+    },
+    "regression": {
+      "exit": 0,
+      "seconds": 0.9798
+    }
+  },
+  "candidate": {
+    "syntax": {
+      "exit": 0,
+      "seconds": 0.3372
+    },
+    "static_check": {
+      "exit": 0,
+      "seconds": 0.3373
+    },
+    "reproduction": {
+      "exit": 1,
+      "seconds": 0.9094
+    },
+    "regression": {
+      "exit": 1,
+      "seconds": 0.9651
+    }
+  },
+  "image": "sha256:14aab015b5fa7c9d19231882bd1ea4caafc7f3b2783b3992137fbc095392255b",
+  "status": "verification failed",
+  "verification_level": "verification_failed"
+}

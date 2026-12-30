@@ -1,0 +1,178 @@
+{
+  "async.cleanup_failure": {
+    "candidates": [
+      "async.cleanup_failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "auth.expired_token": {
+    "candidates": [
+      "auth.expired_token",
+      "auth.failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "auth.failure": {
+    "candidates": [
+      "auth.failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "code.missing_exception_handling": {
+    "candidates": [
+      "code.missing_exception_handling"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "config.error": {
+    "candidates": [
+      "config.error"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "db.connection_exhaustion": {
+    "candidates": [
+      "db.connection_exhaustion"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "db.connection_leak": {
+    "candidates": [
+      "db.connection_leak"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "db.deadlock": {
+    "candidates": [
+      "db.deadlock"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "db.n_plus_one": {
+    "candidates": [
+      "db.n_plus_one"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "db.slow_query": {
+    "candidates": [
+      "db.slow_query"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "deploy.regression": {
+    "candidates": [
+      "deploy.regression"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "dns.failure": {
+    "candidates": [
+      "dns.failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "external.dependency_failure": {
+    "candidates": [
+      "external.dependency_failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "http.connection_failure": {
+    "candidates": [
+      "http.connection_failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "http.missing_timeout": {
+    "candidates": [
+      "http.missing_timeout"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "http.rate_limit": {
+    "candidates": [
+      "http.rate_limit"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "http.timeout": {
+    "candidates": [
+      "http.timeout"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "node.blocking_event_loop": {
+    "candidates": [
+      "node.blocking_event_loop"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "resilience.cascading_failure": {
+    "candidates": [
+      "resilience.cascading_failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "resilience.retry_storm": {
+    "candidates": [
+      "resilience.retry_storm"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "runtime.cpu_saturation": {
+    "candidates": [
+      "runtime.cpu_saturation"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "runtime.memory_exhaustion": {
+    "candidates": [
+      "runtime.memory_exhaustion"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "runtime.resource_leak": {
+    "candidates": [
+      "runtime.resource_leak"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "runtime.service_crash": {
+    "candidates": [
+      "runtime.service_crash"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "tls.failure": {
+    "candidates": [
+      "tls.failure"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  }
+}

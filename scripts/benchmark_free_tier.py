@@ -5,6 +5,8 @@ import concurrent.futures
 import json
 import subprocess
 import sys
+import os
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -12,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "tf-api-free:bench"
-PORT = 18089
+
 
 
 def _docker_stats(name: str) -> dict[str, str]:
@@ -48,28 +50,29 @@ def main() -> None:
     if build.returncode != 0:
         raise RuntimeError(f"Docker build failed: {build.stderr}")
 
-    cname = "tf-free-bench"
-    subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
-    token = "t" * 48
-    ikey = "k" * 48
-
+    cname = "tf-free-bench-"+secrets.token_hex(5)
+    token = secrets.token_hex(32)
+    ikey = secrets.token_hex(32)
+    cpu = float(os.getenv("TF_BENCH_CPU", "0.1"))
+    env = dict(os.environ,TRACEFORGE_TOKEN=token,TRACEFORGE_INGESTION_KEY=ikey,
+               TINYBIRD_READ_TOKEN="local-read",TINYBIRD_WRITE_TOKEN="local-append")
     started = time.perf_counter()
     subprocess.check_call([
         "docker", "run", "-d", "--rm", "--name", cname,
-        "--memory=512m", "--memory-swap=512m", "--cpus=0.5",
-        "-p", f"{PORT}:8000",
-        "-e", f"TRACEFORGE_TOKEN={token}",
-        "-e", f"TRACEFORGE_INGESTION_KEY={ikey}",
-        "-e", "TRACEFORGE_MODE=standard",
-        "-e", "TRACEFORGE_LOW_MEMORY_MODE=1",
-        IMAGE,
-    ], stdout=subprocess.DEVNULL)
+        "--memory=512m", "--memory-swap=512m", f"--cpus={cpu}", "--network=bridge",
+        "-p", "127.0.0.1::8000", "-e", "TRACEFORGE_TOKEN", "-e", "TRACEFORGE_INGESTION_KEY",
+        "-e", "TELEMETRY_STORAGE_BACKEND=tinybird", "-e", "TINYBIRD_READ_TOKEN",
+        "-e", "TINYBIRD_WRITE_TOKEN", "-e", "TRACEFORGE_LOW_MEMORY_MODE=1", IMAGE
+    ], stdout=subprocess.DEVNULL, env=env)
 
     try:
+        port = subprocess.check_output(["docker","port",cname,"8000/tcp"],text=True).strip().split(":")[-1]
+        def cgroup(file):
+            return subprocess.check_output(["docker","exec",cname,"cat","/sys/fs/cgroup/"+file],text=True).strip()
         cold_start_ms = None
         for _ in range(100):
             try:
-                status, _, _ = _http_get(f"http://127.0.0.1:{PORT}/health/live", timeout=1.0)
+                status, _, _ = _http_get(f"http://127.0.0.1:{port}/health/live", timeout=1.0)
                 if status == 200:
                     cold_start_ms = round((time.perf_counter() - started) * 1000, 1)
                     break
@@ -79,26 +82,27 @@ def main() -> None:
             raise RuntimeError("API container failed to become live within 10s")
 
         # Idle memory & startup RSS
-        _, res_body, _ = _http_get(f"http://127.0.0.1:{PORT}/health/resources")
+        _, res_body, _ = _http_get(f"http://127.0.0.1:{port}/health/resources")
         startup_resources = json.loads(res_body)
         idle_stats = _docker_stats(cname)
 
         # Oversized payload (> 4 MiB) rejection test
         oversized = b"X" * (4 * 1024 * 1024 + 64)
         oversize_code, _, oversize_ms = _http_post(
-            f"http://127.0.0.1:{PORT}/v1/traces",
+            f"http://127.0.0.1:{port}/v1/traces",
             oversized,
             {"Authorization": f"Bearer {ikey}", "Content-Type": "application/x-protobuf"},
         )
 
         # Concurrent requests under constrained CPU/memory (32 concurrent /knowledge & /health/resources calls)
         auth_headers = {"Authorization": f"Bearer {token}"}
-        t0 = time.perf_counter()
+        start_cpu = int(cgroup("cpu.stat").split()[1])
         latencies: list[float] = []
         statuses: list[int] = []
+        t0=time.perf_counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             futs = [
-                pool.submit(_http_get, f"http://127.0.0.1:{PORT}/api/v1/knowledge?q=timeout", auth_headers)
+                pool.submit(_http_get, f"http://127.0.0.1:{port}/api/v1/knowledge?q=timeout", auth_headers)
                 for _ in range(36)
             ]
             for fut in futs:
@@ -106,14 +110,21 @@ def main() -> None:
                 statuses.append(st)
                 latencies.append(lat)
         wall = time.perf_counter() - t0
-        _, after_body, _ = _http_get(f"http://127.0.0.1:{PORT}/health/resources")
+        cpu_seconds=(int(cgroup("cpu.stat").split()[1])-start_cpu)/1_000_000
+        _, after_body, _ = _http_get(f"http://127.0.0.1:{port}/health/resources")
         after_resources = json.loads(after_body)
         after_stats = _docker_stats(cname)
 
         ordered = sorted(latencies)
         p95 = ordered[int(0.95 * (len(ordered) - 1))]
         report = {
-            "container_limits": {"memory": "512m", "cpus": "0.5", "platform": "local Docker simulation of Render Free Tier"},
+            "container_limits": {"memory": "512m", "cpus": cpu, "platform": "local Docker simulation of Render Free Tier"},
+            "scope":"Local API startup, oversize rejection and knowledge only. No cloud requests.",
+            "peak_bytes":int(cgroup("memory.peak")),
+            "burst_cpu_seconds":cpu_seconds,
+            "burst_requests_per_second":round(len(statuses)/wall,2),
+            "p99_ms":round(max(ordered),3),
+            "raw_ms":latencies,
             "cold_start_ms": cold_start_ms,
             "startup_resources": startup_resources,
             "idle_docker_stats": idle_stats,

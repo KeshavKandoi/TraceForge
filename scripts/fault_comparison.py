@@ -79,7 +79,7 @@ def collect():
 
 
 def score():
-    from apps.api.evidence import rank
+    from apps.api.evidence import rank_v1 as rank
     from apps.api.intelligence import analyze_graph
     cases = [json.loads(row) for row in sys.stdin]
     for name, algorithm in [("existing",lambda spans:analyze_graph(spans)["candidate_ranking"]),("trace-local",rank)]:
