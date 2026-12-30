@@ -72,8 +72,29 @@ def causal(rows, graph, signals=(), revision=None):
                             + int("Span-linked error log" in observations[sid])))
     options.sort(key=lambda item: (bool(item["contradictions"]), -item["score"], item["span_id"]))
     eligible = [item for item in options if not item["contradictions"]]
-    decision = eligible[0] if len(eligible) == 1 else None
-    return dict(decision="candidate" if decision else "abstain", primary=decision,
+    # A unique path is needed to name a primary, not to present competing
+    # origins. Keep one result per origin service, even if the root is ambiguous.
+    credible = []
+    seen_services = set()
+    entry_failed = any(nodes[key].get("failed") for key in roots)
+    for item in options:
+        sid = item["span_id"]
+        node = nodes[sid]
+        if item["service"] in seen_services:
+            continue
+        if not entry_failed or graph["cycle_count"] or graph["orphan_count"]:
+            continue
+        if any(key in contradictions for key in item["path"] if contradictions.get(key)):
+            continue
+        if item["path"][-1] not in roots:
+            continue
+        if len(item["path"]) == 1 and not (node.get("exception_observed") or
+                any("error log" in v for v in observations[sid]) or node.get("database_span")):
+            continue
+        credible.append(item)
+        seen_services.add(item["service"])
+    decision = eligible[0] if len(eligible)==1 and len(credible)==1 and eligible[0] is credible[0] else None
+    return dict(decision="candidate" if decision else "abstain", primary=decision, ranked=credible[:5],
                 uncertainty="One supported failure path. Validate with reproduction." if decision else
                 "Multiple independent origins" if eligible else "No unique supported propagation path",
                 alternatives=options[:5], edges=edges[:250], revision=revision,
