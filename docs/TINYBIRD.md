@@ -1,5 +1,8 @@
 # Tinybird backend · Hong Kong
 
+Optional TINYBIRD_STATE_DIR enables a private SQLite journal. Create an owned directory with mode 0700 on encrypted persistent storage shared by workers on one host. Normalized telemetry may contain sensitive fields. Drain before changing credentials or destination. The queue retains failed flushes for up to 24 hours with 32 MiB total, 16 MiB per workspace and 2,048 entries. Exporters must retry 503s. Unknown acknowledgements can duplicate rows. Shared daily reservations cover attempts including retries on this volume. Ephemeral hosting loses local state on replacement. With the directory unset quotas are per process. See [request consumption](LOCAL_VALIDATION.md).
+
+
 The new path uses authenticated direct OTLP ingestion on the existing API. The API owns two separate server-side tokens. Neither is an OTLP key or a browser credential. The Tinybird workspace is selected by those tokens. Each TraceForge workspace is independently selected by server authorization. Do not hand out the backing read token to workspace users.
 
 ## Operator commands after explicit release approval
