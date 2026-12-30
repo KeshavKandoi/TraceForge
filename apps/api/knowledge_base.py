@@ -542,9 +542,9 @@ CATALOG: list[dict[str, Any]] = [
     ),
     _entry(
         "runtime.service_crash",
-        "Unhandled fatal exception or process crash",
+        "Unhandled runtime exception with a recorded stack",
         "runtime",
-        "An uncaught runtime error or worker termination aborted request execution abruptly.",
+        "A failed request recorded an exception with stack evidence. Check worker exit records before diagnosing a process crash.",
         [
             {"framework": "Python", "versions": "3.10+", "languages": "python"},
             {"framework": "Node.js", "versions": "22.x", "languages": "node"},
@@ -553,7 +553,7 @@ CATALOG: list[dict[str, Any]] = [
             "https://docs.python.org/3/library/exceptions.html#ZeroDivisionError",
             "https://nodejs.org/api/process.html#event-uncaughtexception",
         ],
-        {"requires_failed": True, "any_exception_in": ["ZeroDivisionError", "TypeError", "AttributeError", "KeyError", "ReferenceError", "SegmentationFault"]},
+        {"has_stacktrace": True, "requires_failed": True, "any_exception_in": ["ZeroDivisionError", "TypeError", "AttributeError", "KeyError", "ReferenceError", "SegmentationFault"]},
         {"requires_healthy_forbidden": True},
         [{"step": "Inspect the exception type and sanitized file:line stack frames on the origin span.",
           "alternative": "Verify whether upstream callers sent malformed input that bypassed schema validation.",
