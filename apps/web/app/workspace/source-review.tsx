@@ -6,6 +6,58 @@ type Review = {
   candidate: { pattern?: string; evidence_rule?: string; diff: string; hypothesis: string; risk: string; verification: string; rollback: string } | null;
 };
 
+type Comparison = {
+  status: string;
+  files: { filename: string; additions: number; deletions: number; patch: string }[];
+};
+
+function CompareRelease({ head, token }: { head: string; token: string }) {
+  const [result, setResult] = useState<Comparison>();
+  const [notice, setNotice] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function compare(base: string) {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setResult(undefined);
+    setNotice("Loading reviewed files…");
+    try {
+      const query = new URLSearchParams({ base, head });
+      const response = await apiRequest("source/diff?" + query, {
+        signal: controller.signal, cache: "no-store",
+        headers: token ? { authorization: "Bearer " + token } : undefined
+      });
+      if (!response.ok) throw Error();
+      const comparison: Comparison = await response.json();
+      if (!controller.signal.aborted) {
+        setResult(comparison);
+        setNotice(comparison.status + " · " + comparison.files.length + " files shown (up to 50)");
+      }
+    } catch {
+      if (!controller.signal.aborted) setNotice("Comparison unavailable. Check access and both revisions.");
+    }
+  }
+
+  return <details>
+    <summary>Compare with the last working release</summary>
+    <form onSubmit={event => {
+      event.preventDefault();
+      void compare(String(new FormData(event.currentTarget).get("base")));
+    }}>
+      <label>Previous commit SHA <input name="base" required pattern="[a-f0-9]{40}" maxLength={40}
+        onChange={() => { active.current?.abort(); setResult(undefined); setNotice(""); }} /></label>
+      <button>Compare commits</button>
+    </form>
+    <p role="status">{notice}</p>
+    {result?.files.map(file => <details key={file.filename}>
+      <summary>{file.filename} · +{file.additions} −{file.deletions}</summary>
+      <pre style={{overflowX: "auto"}}>{file.patch || "Patch unavailable"}</pre>
+    </details>)}
+  </details>;
+}
+
 export default function SourceReview({ token, frames }: { token: string; frames: string[] }) {
   const [review, setReview] = useState<Review>();
   const [message, setMessage] = useState("");
@@ -46,7 +98,7 @@ export default function SourceReview({ token, frames }: { token: string; frames:
       if (current.signal.aborted) return;
       if (!response.ok) {
         setMessage(response.status === 404 ? "No repository configured for this workspace." :
-          "Review unavailable. Check the installation, commit, Python file and line.");
+          "Review unavailable. Check the installation, commit, source path and line.");
         return;
       }
       const data: Review = await response.json();
@@ -84,11 +136,21 @@ export default function SourceReview({ token, frames }: { token: string; frames:
     {review && <>
       <p>{review.repository} · {review.path} · {review.commit}</p>
       <pre style={{overflowX:"auto"}}>{review.excerpt.map((line, i) => (review.first+i) + "  " + line).join("\n")}</pre>
+      <CompareRelease key={review.commit} head={review.commit} token={token} />
       {review.candidate && <>
         <h4>{review.candidate.hypothesis}</h4>
         {(review.candidate.pattern || review.candidate.evidence_rule) && (
           <p><small>Pattern: {review.candidate.pattern || "custom"}{review.candidate.evidence_rule ? ` · Rule: ${review.candidate.evidence_rule}` : ""}</small></p>
         )}
+        <button type="button" onClick={() => {
+          const report = JSON.stringify({ revision: review.commit, candidate: review.candidate }, null, 2);
+          const url = URL.createObjectURL(new Blob([report], { type: "application/json" }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "review-" + review.commit.slice(0, 12) + ".json";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}>Download reviewed candidate for isolated replay</button>
         <pre style={{overflowX:"auto"}}>{review.candidate.diff}</pre>
         <p>{review.candidate.risk}</p><p>{review.candidate.verification}</p><p>{review.candidate.rollback}</p>
       </>}
