@@ -1,0 +1,18 @@
+SCHEMA >
+    `Workspace` String `json:$.Workspace`,
+    `EventTime` DateTime `json:$.EventTime`,
+    `Recorded` String `json:$.Recorded`,
+    `Service` String `json:$.Service`,
+    `Revision` String `json:$.Revision`,
+    `Trace` String `json:$.Trace`,
+    `Span` String `json:$.Span`,
+    `Signal` String `json:$.Signal`,
+    `Label` String `json:$.Label`,
+    `Severity` UInt8 `json:$.Severity`,
+    `Reading` Float64 `json:$.Reading`,
+    `Fingerprint` String `json:$.Fingerprint`
+
+ENGINE "MergeTree"
+ENGINE_PARTITION_KEY "toYYYYMM(EventTime)"
+ENGINE_SORTING_KEY "Workspace, EventTime, Service, Trace"
+ENGINE_TTL "EventTime + toIntervalDay(7)"

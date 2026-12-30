@@ -1,0 +1,27 @@
+SCHEMA >
+    `Workspace` String `json:$.Workspace`,
+    `EventTime` DateTime `json:$.EventTime`,
+    `Timestamp` String `json:$.Timestamp`,
+    `TraceId` String `json:$.TraceId`,
+    `SpanId` String `json:$.SpanId`,
+    `ParentSpanId` String `json:$.ParentSpanId`,
+    `SpanName` String `json:$.SpanName`,
+    `SpanKind` String `json:$.SpanKind`,
+    `ServiceName` String `json:$.ServiceName`,
+    `ScopeName` String `json:$.ScopeName`,
+    `ScopeVersion` String `json:$.ScopeVersion`,
+    `Duration` UInt64 `json:$.Duration`,
+    `StatusCode` String `json:$.StatusCode`,
+    `ResourceAttributesJson` String `json:$.ResourceAttributesJson`,
+    `SpanAttributesJson` String `json:$.SpanAttributesJson`,
+    `EventsTimestampJson` String `json:$.EventsTimestampJson`,
+    `EventsNameJson` String `json:$.EventsNameJson`,
+    `EventsAttributesJson` String `json:$.EventsAttributesJson`,
+    `LinksTraceIdJson` String `json:$.LinksTraceIdJson`,
+    `LinksSpanIdJson` String `json:$.LinksSpanIdJson`,
+    `LinksAttributesJson` String `json:$.LinksAttributesJson`
+
+ENGINE "MergeTree"
+ENGINE_PARTITION_KEY "toYYYYMM(EventTime)"
+ENGINE_SORTING_KEY "Workspace, EventTime, TraceId, SpanId"
+ENGINE_TTL "EventTime + toIntervalDay(7)"
