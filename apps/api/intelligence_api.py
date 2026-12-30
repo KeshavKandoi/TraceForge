@@ -15,9 +15,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+import psycopg
 from psycopg.types.json import Jsonb
 
 import accounts
+import investigation
 from learning import build_fingerprint, rerank_solutions
 from intelligence import (
     ANALYSIS_RUN, FEATURES, MIN_SAMPLES, SCHEMA_VERSION, analyze_graph, baseline, evaluate_window, fit,
@@ -85,6 +87,7 @@ ORDER BY start_ms DESC, trace_id DESC
 """
 GRAPH_SPANS = f"""
 SELECT SpanId AS span_id, ParentSpanId AS parent_id, ServiceName AS service,
+       ResourceAttributes['service.version'] AS observed_release,
        SpanName, SpanKind, SpanAttributes, StatusCode, Timestamp, toString({STAMP}) AS start_ns, toString({TRACE_END}) AS end_ns, {ERROR} AS failed,
        toString(SpanKind) AS kind, has(Events.Name, 'exception') AS exception_observed,
        Links.TraceId AS link_traces, Links.SpanId AS link_spans,
@@ -98,7 +101,7 @@ ORDER BY Timestamp, SpanId LIMIT {MAX_SPANS + 1}
 """
 GRAPH_SPAN_QUERY = f"""
 WITH {OPERATION_LABELS}
-SELECT span_id, parent_id, service, start_ns, end_ns, failed, kind, exception_observed, link_traces, link_spans,
+SELECT span_id, parent_id, service, observed_release, start_ns, end_ns, failed, kind, exception_observed, link_traces, link_spans,
        http_status_class, database_span, http_client, tuple(tf_operation, {IDENTITY}, tf_recorded_name, tf_status, tf_preflight, {ERROR}) AS operation_context
 FROM (SELECT *, {OPERATION_FIELDS} FROM ({GRAPH_SPANS}))
 ORDER BY Timestamp, span_id
@@ -219,6 +222,7 @@ class Investigation(BaseModel):
 
 
 class Overview(BaseModel):
+    reliability: list[dict[str, Any]] = Field(default_factory=list)
     model: dict[str, Any]
     generated_at: str
     cache_state: str
@@ -264,7 +268,11 @@ async def persist(workspace, clusters, database=None):
             events.update({row["trace_id"]: {key: row[key] for key in ("trace_id", "start_ms", "duration_ms", "errors")}
                            for row in rows})
             timeline = sorted(events.values(), key=lambda event: event["start_ms"])[-64:]
+            previous = [incident for incident in incidents.values()
+                        if incident["signature"] == signature and incident["id"] != identifier
+                        and incident["last_ms"] < first and incident["state"] == "resolved"]
             payload = {"timeline": timeline, **operation_fields(rows[0]),
+                       "recurrence_of": max(previous,key=lambda item:item["last_ms"])["id"] if previous else None,
                        "severity": "high" if any(operational_failure(r) for r in rows) else "warning",
                        "pattern": "Failed traces" if any(operational_failure(r) for r in rows) else "Latency or feature anomalies",
                        "traces": all_traces, "retained_trace_count": len(all_traces)}
@@ -577,9 +585,10 @@ def create_router(authorize, query):
                     flagged.setdefault(item["trace_id"], item)
             groups = await measured("clustering", cpu, lambda: list(incident_groups(flagged.values())))
             incidents = await measured("incidents", persist, workspace, groups, storage)
+            reliability = await cpu(investigation.monitor, history, current, operational_failure, now, minutes)
             priority = len(flagged)
             normal = len(current) - priority
-            return {"generated_at": utc_now(), "model": {**status, "operation_baselines": sum(b["samples"] >= MIN_SAMPLES for b in profiles.values())},
+            return {"reliability": reliability, "generated_at": utc_now(), "model": {**status, "operation_baselines": sum(b["samples"] >= MIN_SAMPLES for b in profiles.values())},
                     "summary": {**summarize(current), "window_minutes": minutes, "capped": len(current) == WINDOW_LIMIT,
                                 "workspace_baseline": baseline([row["duration_ms"] for row in history])},
                     "anomalies": [{**{key: value for key, value in item.items() if key != "operation_identity"},
@@ -811,6 +820,52 @@ def create_router(authorize, query):
                  "Isolation Forest did not flag this feature pattern." if score is not None else "No comparable model score is available."},
                 {"title": "Limitations", "text": " ".join(graph["limitations"]) or "Recorded timings and parent links do not establish blocking or application-level causality."},
             ]
+            related = []
+            if os.getenv("TRACEFORGE_CORRELATE_SIGNALS") == "1" and asyncio.get_running_loop().time() < deadline:
+                import signals
+                try:
+                    async with asyncio.timeout(min(1.5, max(.01,deadline-asyncio.get_running_loop().time()))):
+                        related = await signals.explore(request, query, trace_id, 17)
+                except (HTTPException, TimeoutError):
+                    partial.append("Optional signals unavailable.")
+            revision = str(root.get("observed_release") or "")
+            if not re.fullmatch("[0-9a-f]{40}",revision):
+                revision = None
+            overlay = investigation.causal(rows[:MAX_SPANS], graph, related, revision)
+            if len(rows) > MAX_SPANS or not significant_issue:
+                overlay.update(decision="abstain", primary=None, uncertainty="Trace truncated or no significant issue")
+            if revision and os.getenv("TRACEFORGE_GITHUB_INSTALLATIONS"):
+                import repository
+                try:
+                    repo, _ = repository.binding(workspace)
+                    async with asyncio.timeout(.4), storage() as conn:
+                        cursor = await conn.execute(
+                            "SELECT environment, observed FROM traceforge_deployments "
+                            "WHERE workspace=%s AND repository=%s AND revision=%s AND observed<=to_timestamp(%s) "
+                            "ORDER BY observed DESC LIMIT 1", (workspace, repo, revision, span_start/1000))
+                        match = await cursor.fetchone()
+                        if match:
+                            overlay["deployment"] = {"environment":match[0], "revision":revision,
+                                                     "elapsed_ms":span_start-int(match[1].timestamp()*1000)}
+                            report.append({"title":"Deployment context", "text":f"Matching revision deployed to {match[0]} before the trace. Timing alone is insufficient."})
+                except (HTTPException, TimeoutError, psycopg.Error):
+                    partial.append("Deployment match unavailable.")
+            for hypothesis in overlay["alternatives"]:
+                report.append({"title":hypothesis["service"]+" · "+hypothesis["span_id"],
+                               "text":" · ".join(hypothesis["support"]+hypothesis["contradictions"])})
+            if overlay["decision"] == "abstain":
+                for section in report:
+                    if section["title"].startswith("Primary suspected"):
+                        section["text"] = "No unique supported origin. Review ranked observations and contradictions."
+            if overlay["primary"]:
+                report.append({"title":"Supported failure path",
+                               "text":" → ".join(overlay["primary"]["path"])})
+            graph["causal"] = overlay
+            report.append({"title":"Evidence decision", "text":overlay["uncertainty"]})
+            if revision:
+                report.append({"title":"Recorded revision", "text":revision + " · Check deployment history and compare changes."})
+            report.extend({"title": link["caller"] + " → " + link["callee"], "text": str(link["calls"]) + " recorded calls"}
+                          for link in overlay["dependencies"][:8])
             result = {"trace_id": trace_id, "graph": graph, "baseline": historical, "model": status,
                       "anomaly_score": score, "significant_issue": significant_issue, "related_incidents": incidents,
                       "partial_reasons": sorted(partial), "historical_incomplete": historical_incomplete, "report": report}
@@ -1054,4 +1109,44 @@ def create_router(authorize, query):
             )
         return {"solution_id": solution_id, "accepted_count": accepted, "rejected_count": rejected, "status": status}
 
+    # A single application-owned scheduler reuses the normal workspace cache, SQL
+    # filters, model slots and PostgreSQL reconciliation. No request credentials retained.
+    notified = set()
+
+    async def watch(app):
+        from types import SimpleNamespace
+        try:
+            interval = max(300, min(86400,int(os.getenv("TRACEFORGE_MONITOR_SECONDS","1800"))))
+        except ValueError:
+            interval = 1800
+        workspaces = list(dict.fromkeys(os.getenv("TRACEFORGE_MONITOR_WORKSPACES","").split(",")))
+        for tenant in workspaces[:3]:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", tenant):
+                continue
+            request = SimpleNamespace(app=app, state=SimpleNamespace(workspace=tenant))
+            try:
+                info = await overview_result(request,60,7)
+                # Notify once per active episode in this process. Missing services
+                # are unknown, never inferred to have recovered.
+                for row in info["reliability"]:
+                    identity=(tenant, row["service"])
+                    if row["burn_alert"] and identity not in notified:
+                        if len(notified) >= 150:
+                            continue
+                        notified.add(identity)
+                        LOG.warning("retained_burn_open monitor=%d service_ref=%s",
+                                    workspaces.index(tenant)+1, hashlib.sha256(repr(identity).encode()).hexdigest()[:16])
+                    elif identity in notified and row["recovered_in_sample"]:
+                        notified.discard(identity)
+                        LOG.info("retained_burn_recovered monitor=%d service_ref=%s",
+                                 workspaces.index(tenant)+1, hashlib.sha256(repr(identity).encode()).hexdigest()[:16])
+            except Exception:
+                LOG.warning("scheduled_intelligence_unavailable")
+        await asyncio.sleep(interval)
+
+    async def monitor_workspaces(app):
+        while True:
+            await watch(app)
+
+    router.monitor_workspaces = monitor_workspaces
     return router
