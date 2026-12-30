@@ -688,6 +688,54 @@ CATALOG: list[dict[str, Any]] = [
     ),
 ]
 
+# A positive exception is an observed symptom. Cause and recovery still need a reproduction.
+def _runtime_check(name, title, module, exception, inspect, remedy, control, confounder):
+    return _entry(name, title, "runtime", inspect,
+        [{"framework":"Python standard library","versions":"3.11+","languages":"python"}],
+        ["https://docs.python.org/3/library/"+module+".html"],
+        {"requires_failed":True, "any_exception_in":[exception]},
+        {"requires_healthy_forbidden":True},
+        [{"step":inspect,"alternative":confounder,"verify":control}],
+        [remedy], [confounder],
+        {"failed":True,"exception_types":[exception]},
+        {"failed":True,"exception_types":["ConnectionResetError"]},
+        repair_pattern="python.process_timeout" if exception=="TimeoutExpired" else None,
+        keywords=(module,exception))
+
+
+CATALOG.extend([
+    _runtime_check("runtime.process_timeout","Child process exceeded its deadline","subprocess","TimeoutExpired",
+        "Compare child elapsed time, timeout and exit status.", "Bound the job and supervise cancellation.",
+        "Exercise a blocked worker and a fast worker, then check no child remains.", "Scheduling delay can exhaust the same deadline."),
+    _runtime_check("archive.invalid_zip","Unreadable ZIP central directory","zipfile","BadZipFile",
+        "Check the archive header and trailer before extracting.", "Reacquire a complete archive and verify the checksum.",
+        "Open a known archive and list its entries.", "An HTML download error may have replaced the archive."),
+    _runtime_check("archive.invalid_gzip","Invalid compressed stream header","gzip","BadGzipFile",
+        "Compare transport encoding with the actual stream header.", "Decode the gzip layer once at the boundary.",
+        "Round trip the original bytes through gzip.", "An intermediary may already have decompressed the response."),
+    _runtime_check("text.invalid_decode","Input cannot be decoded with the declared codec","codecs","UnicodeDecodeError",
+        "Inspect charset metadata and chunk boundaries.", "Use an incremental decoder with the producer encoding.",
+        "Replay multibyte characters split across chunks.", "Binary content may be mislabeled as text."),
+    _runtime_check("text.invalid_encode","Destination encoding rejects application text","codecs","UnicodeEncodeError",
+        "Inspect the destination encoding on the failing sink.", "Select a Unicode-capable sink and explicitly encode output.",
+        "Send non-ASCII labels and read them back unchanged.", "A restrictive downstream protocol may require escaping."),
+    _runtime_check("config.absent_section","Required configuration section unavailable","configparser","NoSectionError",
+        "Compare required section names with loaded configuration paths.", "Validate mandatory sections at startup.",
+        "Load an isolated sample containing the expected section.", "The process may have read an empty file."),
+    _runtime_check("config.absent_option","Required setting absent in selected section","configparser","NoOptionError",
+        "Check option presence in the effective profile without printing values.", "Validate required option names before start.",
+        "Exercise profile overrides and missing settings.", "An environment overlay may select the wrong profile."),
+    _runtime_check("network.address_format","Invalid IP address literal","ipaddress","AddressValueError",
+        "Inspect the configured address family and separator format.", "Parse and validate the address before creating clients.",
+        "Try loopback and an invalid octet offline.", "A hostname might have been passed to an IP-only parser."),
+    _runtime_check("numeric.invalid_operation","Invalid decimal arithmetic","decimal","InvalidOperation",
+        "Check precision, input type and context traps.", "Reject malformed numeric input and define rounding explicitly.",
+        "Evaluate a known decimal and a nonnumeric sentinel.", "A precision constraint can also trigger this condition."),
+    _runtime_check("storage.directory_as_file","A directory was supplied to a file reader","exceptions","IsADirectoryError",
+        "Check the resolved file type and volume mount.", "Mount an individual file or select the correct leaf path.",
+        "Compare reads of an ordinary file and its directory.", "A missing volume can leave an empty mount directory.")
+])
+
 
 def _tokenize(text: str) -> list[str]:
     return TOKEN_RE.findall(text.lower())
