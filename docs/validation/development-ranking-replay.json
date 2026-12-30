@@ -1,0 +1,1702 @@
+{
+  "graph": {
+    "recall_at_1": 0.5833333333333334,
+    "recall_at_3": 0.625,
+    "all_causes_coverage_at_3": 0.6666666666666666,
+    "mrr": 0.6041666666666666,
+    "controls": 6,
+    "positive": 24,
+    "precision": 0.7777777777777778,
+    "recall": 0.5833333333333334,
+    "f1": 0.6666666666666666,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 0.5,
+    "false_positives": 0,
+    "abstentions": 12,
+    "decision_coverage": 0.6,
+    "latency_ms": {
+      "500": 0.028417,
+      "950": 0.074917,
+      "990": 0.416833,
+      "995": 0.416833
+    },
+    "families": {
+      "single_failure": {
+        "failures": 3,
+        "correct": 0
+      },
+      "multi_simultaneous": {
+        "failures": 3,
+        "correct": 3
+      },
+      "cascading_failure": {
+        "failures": 3,
+        "correct": 3
+      },
+      "failed_fallback": {
+        "failures": 3,
+        "correct": 2
+      },
+      "healthy_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "recovered_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "misleading_correlation": {
+        "failures": 3,
+        "correct": 3
+      },
+      "missing_telemetry": {
+        "failures": 3,
+        "correct": 0
+      },
+      "clock_skew": {
+        "failures": 3,
+        "correct": 0
+      },
+      "deployment_regression": {
+        "failures": 3,
+        "correct": 3
+      }
+    },
+    "rows": [
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-0",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-0",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-0",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-0",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "primary-db",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-0",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-0",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-0",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-0",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-1",
+        "expected": [
+          "shipping-client"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-1",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-1",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-1",
+        "expected": [
+          "auth-policy"
+        ],
+        "ranked": [
+          "auth-policy",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-1",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-1",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-1",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-1",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-2",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-2",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-2",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-2",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "fallback-mirror",
+          "primary-db"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-2",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-2",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-2",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-2",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      }
+    ]
+  },
+  "local": {
+    "recall_at_1": 0.5833333333333334,
+    "recall_at_3": 0.625,
+    "all_causes_coverage_at_3": 0.6666666666666666,
+    "mrr": 0.6041666666666666,
+    "controls": 6,
+    "positive": 24,
+    "precision": 0.7777777777777778,
+    "recall": 0.5833333333333334,
+    "f1": 0.6666666666666666,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 0.5,
+    "false_positives": 0,
+    "abstentions": 12,
+    "decision_coverage": 0.6,
+    "latency_ms": {
+      "500": 0.025458,
+      "950": 0.041416,
+      "990": 0.043125,
+      "995": 0.043125
+    },
+    "families": {
+      "single_failure": {
+        "failures": 3,
+        "correct": 0
+      },
+      "multi_simultaneous": {
+        "failures": 3,
+        "correct": 3
+      },
+      "cascading_failure": {
+        "failures": 3,
+        "correct": 3
+      },
+      "failed_fallback": {
+        "failures": 3,
+        "correct": 2
+      },
+      "healthy_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "recovered_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "misleading_correlation": {
+        "failures": 3,
+        "correct": 3
+      },
+      "missing_telemetry": {
+        "failures": 3,
+        "correct": 0
+      },
+      "clock_skew": {
+        "failures": 3,
+        "correct": 0
+      },
+      "deployment_regression": {
+        "failures": 3,
+        "correct": 3
+      }
+    },
+    "rows": [
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-0",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-0",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-0",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-0",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "primary-db",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-0",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-0",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-0",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-0",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-1",
+        "expected": [
+          "shipping-client"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-1",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-1",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-1",
+        "expected": [
+          "auth-policy"
+        ],
+        "ranked": [
+          "auth-policy",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-1",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-1",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-1",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-1",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-2",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-2",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-2",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-2",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "fallback-mirror",
+          "primary-db"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-2",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-2",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-2",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-2",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      }
+    ]
+  },
+  "enhanced": {
+    "recall_at_1": 0.5833333333333334,
+    "recall_at_3": 0.625,
+    "all_causes_coverage_at_3": 0.6666666666666666,
+    "mrr": 0.6041666666666666,
+    "controls": 6,
+    "positive": 24,
+    "precision": 0.7777777777777778,
+    "recall": 0.5833333333333334,
+    "f1": 0.6666666666666666,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 0.5,
+    "false_positives": 0,
+    "abstentions": 12,
+    "decision_coverage": 0.6,
+    "latency_ms": {
+      "500": 0.024917,
+      "950": 0.041,
+      "990": 0.071625,
+      "995": 0.071625
+    },
+    "families": {
+      "single_failure": {
+        "failures": 3,
+        "correct": 0
+      },
+      "multi_simultaneous": {
+        "failures": 3,
+        "correct": 3
+      },
+      "cascading_failure": {
+        "failures": 3,
+        "correct": 3
+      },
+      "failed_fallback": {
+        "failures": 3,
+        "correct": 2
+      },
+      "healthy_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "recovered_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "misleading_correlation": {
+        "failures": 3,
+        "correct": 3
+      },
+      "missing_telemetry": {
+        "failures": 3,
+        "correct": 0
+      },
+      "clock_skew": {
+        "failures": 3,
+        "correct": 0
+      },
+      "deployment_regression": {
+        "failures": 3,
+        "correct": 3
+      }
+    },
+    "rows": [
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-0",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-0",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-0",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-0",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "primary-db",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-0",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-0",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-0",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-0",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-1",
+        "expected": [
+          "shipping-client"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-1",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-1",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-1",
+        "expected": [
+          "auth-policy"
+        ],
+        "ranked": [
+          "auth-policy",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-1",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-1",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-1",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-1",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-2",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-2",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-2",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-2",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "fallback-mirror",
+          "primary-db"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-2",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-2",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-2",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-2",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      }
+    ]
+  },
+  "temporal": {
+    "recall_at_1": 0.5833333333333334,
+    "recall_at_3": 0.625,
+    "all_causes_coverage_at_3": 0.6666666666666666,
+    "mrr": 0.6041666666666666,
+    "controls": 6,
+    "positive": 24,
+    "precision": 0.7777777777777778,
+    "recall": 0.5833333333333334,
+    "f1": 0.6666666666666666,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 0.5,
+    "false_positives": 0,
+    "abstentions": 12,
+    "decision_coverage": 0.6,
+    "latency_ms": {
+      "500": 0.024375,
+      "950": 0.039708,
+      "990": 0.040583,
+      "995": 0.040583
+    },
+    "families": {
+      "single_failure": {
+        "failures": 3,
+        "correct": 0
+      },
+      "multi_simultaneous": {
+        "failures": 3,
+        "correct": 3
+      },
+      "cascading_failure": {
+        "failures": 3,
+        "correct": 3
+      },
+      "failed_fallback": {
+        "failures": 3,
+        "correct": 2
+      },
+      "healthy_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "recovered_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "misleading_correlation": {
+        "failures": 3,
+        "correct": 3
+      },
+      "missing_telemetry": {
+        "failures": 3,
+        "correct": 0
+      },
+      "clock_skew": {
+        "failures": 3,
+        "correct": 0
+      },
+      "deployment_regression": {
+        "failures": 3,
+        "correct": 3
+      }
+    },
+    "rows": [
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-0",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-0",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-0",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-0",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "primary-db",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-0",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-0",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-0",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-0",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-1",
+        "expected": [
+          "shipping-client"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-1",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-1",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-1",
+        "expected": [
+          "auth-policy"
+        ],
+        "ranked": [
+          "auth-policy",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-1",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-1",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-1",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-1",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-2",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-2",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-2",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-2",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "fallback-mirror",
+          "primary-db"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-2",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-2",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-2",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-2",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      }
+    ]
+  },
+  "primary": {
+    "recall_at_1": 0.5833333333333334,
+    "recall_at_3": 0.625,
+    "all_causes_coverage_at_3": 0.6666666666666666,
+    "mrr": 0.6041666666666666,
+    "controls": 6,
+    "positive": 24,
+    "precision": 0.7777777777777778,
+    "recall": 0.5833333333333334,
+    "f1": 0.6666666666666666,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 0.5,
+    "false_positives": 0,
+    "abstentions": 12,
+    "decision_coverage": 0.6,
+    "latency_ms": {
+      "500": 0.023625,
+      "950": 0.03825,
+      "990": 0.042375,
+      "995": 0.042375
+    },
+    "families": {
+      "single_failure": {
+        "failures": 3,
+        "correct": 0
+      },
+      "multi_simultaneous": {
+        "failures": 3,
+        "correct": 3
+      },
+      "cascading_failure": {
+        "failures": 3,
+        "correct": 3
+      },
+      "failed_fallback": {
+        "failures": 3,
+        "correct": 2
+      },
+      "healthy_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "recovered_control": {
+        "controls": 3,
+        "false_positives": 0
+      },
+      "misleading_correlation": {
+        "failures": 3,
+        "correct": 3
+      },
+      "missing_telemetry": {
+        "failures": 3,
+        "correct": 0
+      },
+      "clock_skew": {
+        "failures": 3,
+        "correct": 0
+      },
+      "deployment_regression": {
+        "failures": 3,
+        "correct": 3
+      }
+    },
+    "rows": [
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-0",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-0",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-0",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-0",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "primary-db",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-0",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-0",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-0",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-0",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-0",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-1",
+        "expected": [
+          "shipping-client"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-1",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-1",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-1",
+        "expected": [
+          "auth-policy"
+        ],
+        "ranked": [
+          "auth-policy",
+          "fallback-mirror"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-1",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-1",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-1",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-1",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-1",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      },
+      {
+        "family": "single_failure",
+        "trial": "held_out-single_failure-2",
+        "expected": [
+          "orders-db"
+        ],
+        "ranked": [
+          "api-gateway"
+        ]
+      },
+      {
+        "family": "multi_simultaneous",
+        "trial": "held_out-multi_simultaneous-2",
+        "expected": [
+          "fraud-http",
+          "inventory-db"
+        ],
+        "ranked": [
+          "inventory-db",
+          "fraud-http"
+        ]
+      },
+      {
+        "family": "cascading_failure",
+        "trial": "held_out-cascading_failure-2",
+        "expected": [
+          "ledger-db"
+        ],
+        "ranked": [
+          "ledger-db"
+        ]
+      },
+      {
+        "family": "failed_fallback",
+        "trial": "held_out-failed_fallback-2",
+        "expected": [
+          "primary-db"
+        ],
+        "ranked": [
+          "fallback-mirror",
+          "primary-db"
+        ]
+      },
+      {
+        "family": "healthy_control",
+        "trial": "held_out-healthy_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "recovered_control",
+        "trial": "held_out-recovered_control-2",
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "misleading_correlation",
+        "trial": "held_out-misleading_correlation-2",
+        "expected": [
+          "billing-validator"
+        ],
+        "ranked": [
+          "billing-validator"
+        ]
+      },
+      {
+        "family": "missing_telemetry",
+        "trial": "held_out-missing_telemetry-2",
+        "expected": [
+          "catalog-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "clock_skew",
+        "trial": "held_out-clock_skew-2",
+        "expected": [
+          "payments-db"
+        ],
+        "ranked": []
+      },
+      {
+        "family": "deployment_regression",
+        "trial": "held_out-deployment_regression-2",
+        "expected": [
+          "new-release-worker"
+        ],
+        "ranked": [
+          "new-release-worker"
+        ]
+      }
+    ]
+  }
+}
