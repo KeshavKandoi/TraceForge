@@ -101,6 +101,14 @@ def test_disposable_stack(monkeypatch):
                 assert client.get("/api/v1/signals").json()["items"]
                 assert client.get("/api/v1/overview").status_code==200
                 assert client.get("/api/v1/services/graph").status_code==200
+                if mode=="lite" and os.getenv("TF_MIX_SECONDS"):
+                    import json
+                    from scripts.load_mix import traffic
+                    seconds=int(os.environ["TF_MIX_SECONDS"])
+                    assert 15<=seconds<=180
+                    result=traffic(client,headers,"Disposable Docker ClickHouse Lite, local ASGI, measured API RSS excludes DB",seconds)
+                    (ROOT/"docs/validation/clickhouse-sustained.json").write_text(json.dumps(result,indent=2)+"\n")
+                    assert all(label.endswith("_200") for label in result["statuses"])
     finally:
         for handle in reversed(handles):
             subprocess.run(["docker","rm","-f",handle],capture_output=True,timeout=10)
