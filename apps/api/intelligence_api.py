@@ -107,6 +107,10 @@ FROM (SELECT *, {OPERATION_FIELDS} FROM ({GRAPH_SPANS}))
 ORDER BY Timestamp, span_id
 """
 INCIDENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS traceforge_monitor_state (
+    workspace_id text NOT NULL, monitor_id text NOT NULL, firing boolean NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(workspace_id,monitor_id)
+);
 CREATE TABLE IF NOT EXISTS traceforge_intelligence_incidents (
     workspace_id text NOT NULL, incident_id text NOT NULL, signature text NOT NULL,
     first_ms bigint NOT NULL, last_ms bigint NOT NULL, state text NOT NULL DEFAULT 'open',
@@ -233,6 +237,23 @@ class Overview(BaseModel):
     sampling: dict[str, Any]
     anomaly_trend: list[dict[str, int]]
     investigations: list[dict[str, str]]
+
+
+async def burn_transition(conn, workspace, service, opened):
+    """Exactly one database transition per episode even when monitors overlap."""
+    monitor_id=hashlib.sha256(service.encode()).hexdigest()
+    if opened:
+        cursor=await conn.execute(
+            "INSERT INTO traceforge_monitor_state(workspace_id,monitor_id,firing) VALUES (%s,%s,true) "
+            "ON CONFLICT (workspace_id,monitor_id) DO UPDATE SET firing=true,changed_at=now() "
+            "WHERE NOT traceforge_monitor_state.firing RETURNING monitor_id",
+            (workspace,monitor_id))
+    else:
+        cursor=await conn.execute(
+            "UPDATE traceforge_monitor_state SET firing=false,changed_at=now() "
+            "WHERE workspace_id=%s AND monitor_id=%s AND firing RETURNING monitor_id",
+            (workspace,monitor_id))
+    return bool(await cursor.fetchone())
 
 
 async def initialize_storage(database):
@@ -1125,24 +1146,58 @@ def create_router(authorize, query):
                 continue
             request = SimpleNamespace(app=app, state=SimpleNamespace(workspace=tenant))
             try:
+                backend = getattr(app.state, "tinybird", None)
+                journal = getattr(backend,"journal",None)
+                if journal:
+                    # Reserve before calling storage, including a failed or cancelled cycle.
+                    budget = backend.report()
+                    remaining = budget["remaining"]
+                    if remaining < 3:
+                        continue
+                    spacing = interval if not notified else max(300,interval//2)
+                    if remaining < budget["budget"]*.2:
+                        spacing = min(86400,max(3600,interval*2))
+                    if not await asyncio.to_thread(journal.schedule,tenant,spacing):
+                        continue
+
+
                 info = await overview_result(request,60,7)
-                # Notify once per active episode in this process. Missing services
+                # The SQL transition survives worker restarts. Missing services
                 # are unknown, never inferred to have recovered.
                 for row in info["reliability"]:
                     identity=(tenant, row["service"])
-                    if row["burn_alert"] and identity not in notified:
-                        if len(notified) >= 150:
-                            continue
+                    if row["burn_alert"]:
+                        active = True
+                    elif row["recovered_in_sample"]:
+                        active = False
+                    else:
+                        continue
+                    # The overview has completed account storage initialization.
+                    # Only a transition may emit a log. The API never stores a session key.
+                    async with storage() as db:
+                        changed = await burn_transition(db,tenant,row["service"],active)
+                    if active:
                         notified.add(identity)
-                        LOG.warning("retained_burn_open monitor=%d service_ref=%s",
-                                    workspaces.index(tenant)+1, hashlib.sha256(repr(identity).encode()).hexdigest()[:16])
-                    elif identity in notified and row["recovered_in_sample"]:
+                    else:
                         notified.discard(identity)
-                        LOG.info("retained_burn_recovered monitor=%d service_ref=%s",
-                                 workspaces.index(tenant)+1, hashlib.sha256(repr(identity).encode()).hexdigest()[:16])
+                    if not changed:
+                        continue
+                    LOG.log(logging.WARNING if active else logging.INFO,
+                            "sample_burn state=%s monitor=%d service_ref=%s",
+                            "opened" if active else "recovered", workspaces.index(tenant)+1,
+                            hashlib.sha256(repr(identity).encode()).hexdigest()[:16])
             except Exception:
                 LOG.warning("scheduled_intelligence_unavailable")
-        await asyncio.sleep(interval)
+        store = getattr(app.state, "tinybird", None)
+        if store:
+            daily = store.report()
+            remaining = max(0,daily["remaining"])
+            # Never accelerate once below the reserved 20% headroom.
+            if remaining < daily["budget"]*.2:
+                interval = max(3600,interval*2)
+            elif notified:
+                interval = max(300,interval//2)
+        await asyncio.sleep(min(interval,86400))
 
     async def monitor_workspaces(app):
         while True:
