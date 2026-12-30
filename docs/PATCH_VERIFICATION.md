@@ -1,5 +1,8 @@
 # Local verification
 
+Use --project-checks for strict local candidate checks. Resolution signing requires them. Provision the pinned offline image with mypy, Bandit and pytest for Python or TypeScript, Semgrep and /opt/policy/javascript.yml for JavaScript. Include trusted project contracts in tests/test_contracts.py or tests/contracts.cjs. Missing checks block signing. The SQLite lock replay validates fixture behavior only. Full project-image verification remains pending.
+
+
 Only use a sanitized, trusted fixture repository. Audit the tracked tree and candidate JSON first. The fixture must contain tests/test_reproduction.py and a separate regression suite for Python, or the Node fixtures listed below for JavaScript. Prepare an offline local image containing tar, Python, pytest and fixture dependencies. Review the Docker daemon and image independently. No API call executes this script.
 
 ```sh
