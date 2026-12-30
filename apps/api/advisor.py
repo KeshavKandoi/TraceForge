@@ -187,7 +187,7 @@ async def _call_provider(client, workspace: str, config: dict[str, Any], choices
     if len(recent) > 256:
         recent.popitem(last=False)
 
-    url, headers, payload = _build_provider_request(config, choices, safe_refs, summary_hint)
+    url, headers, payload = _build_provider_request(config, choices, safe_refs, None)
     async with slots:
         try:
             async with asyncio.timeout(TOTAL_TIMEOUT_SECONDS):
@@ -221,7 +221,7 @@ async def prioritize(client, workspace, rules, consent):
     if not isinstance(decision, dict):
         return fallback
     order = decision.get("order")
-    if not isinstance(order, list) or sorted(str(x) for x in order) != sorted(choices) or len(order) != len(choices):
+    if not isinstance(order, list) or not all(isinstance(x,str) for x in order) or sorted(x for x in order if isinstance(x, str)) != sorted(choices) or len(order) != len(choices):
         return fallback
     return dict(order=order, assisted=True)
 
@@ -256,30 +256,31 @@ async def investigate(
     if slots.locked():
         return {**fallback, "fallback_reason": "concurrency_limit"}
 
-    redacted_hint = None
     redacted = False
     if raw_summary:
         if detect_prompt_injection(raw_summary):
             return {**fallback, "fallback_reason": "prompt_injection_blocked", "redacted": True}
         cleaned = redact_sensitive(raw_summary)
         redacted = cleaned != raw_summary
-        redacted_hint = cleaned
 
-    decision, err = await _call_provider(client, workspace, config, choices, safe_refs, redacted_hint)
+    # No end-user free text, code or stored recovery instructions cross the provider boundary.
+    decision, err = await _call_provider(client, workspace, config, choices, safe_refs, None)
     if not isinstance(decision, dict):
         return {**fallback, "fallback_reason": err or "provider_unavailable", "redacted": redacted}
 
     order = decision.get("order")
-    if not isinstance(order, list) or sorted(str(x) for x in order) != sorted(choices) or len(order) != len(choices):
+    if not isinstance(order, list) or not all(isinstance(x,str) for x in order) or sorted(x for x in order if isinstance(x, str)) != sorted(choices) or len(order) != len(choices):
         return {**fallback, "fallback_reason": "invalid_order_schema", "redacted": redacted}
 
+    if set(decision) - {"order","evidence_refs","next_check"}:
+        return {**fallback, "fallback_reason":"unknown_decision_fields", "redacted":redacted}
     refs = decision.get("evidence_refs", safe_refs[:8])
     allowed_set = set(safe_refs)
     if not isinstance(refs, list) or any(not isinstance(r, str) or r not in allowed_set for r in refs):
         return {**fallback, "fallback_reason": "invalid_evidence_reference", "redacted": redacted}
 
     next_check = decision.get("next_check", order[0] if order else None)
-    if next_check is not None and next_check not in choices:
+    if next_check is not None and (not isinstance(next_check,str) or next_check not in choices):
         return {**fallback, "fallback_reason": "invalid_next_check", "redacted": redacted}
 
     return {
@@ -291,3 +292,26 @@ async def investigate(
         "fallback_reason": None,
         "redacted": redacted,
     }
+
+def local_checks(detail, decision):
+    """Run read-only diagnostic joins locally. Model output can only select known IDs."""
+    by_rule = {}
+    for span in detail.get("evidence", [])[:20]:
+        ref = span.get("span_id")
+        if not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{16}", ref):
+            continue
+        for check in span.get("checks", [])[:10]:
+            rule = check["rule"]
+            if rule not in ACTIONS:
+                continue
+            result = by_rule.setdefault(rule, {"rule": rule, "check": ACTIONS[rule], "span_ids": [],
+                                               "support": [], "contradictions": [], "missing": []})
+            if ref not in result["span_ids"]:
+                result["span_ids"].append(ref)
+            for field in ("support", "contradictions", "missing"):
+                result[field] = list(dict.fromkeys(result[field]+span.get(field,[])))[:5]
+    ordered = [by_rule[key] for key in decision["order"] if key in by_rule]
+    selected = decision.get("next_check")
+    if selected in by_rule:
+        ordered.sort(key=lambda item:item["rule"] != selected)
+    return ordered[:8]
