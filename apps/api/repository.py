@@ -6,6 +6,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import hmac
 import json
+import impact
 import os
 from pathlib import Path
 import re
@@ -150,14 +151,24 @@ async def review(client, workspace, commit, path, line, seconds):
                     raise HTTPException(422, "Line outside file")
                 candidate = await asyncio.to_thread(propose_for_path, source, path, line, seconds) if source.endswith("\n") else None
                 first = max(1, line - 3)
-                return dict(repository=repo, commit=commit, path=path, first=first,
+                flow = None
+                if path.endswith(".py"):
+                    flow = await asyncio.to_thread(impact.describe, source, line)
+                elif shutil.which("node") and PROPOSE_JS.is_file():
+                    result = await asyncio.to_thread(subprocess.run,
+                        ["node", "--max-old-space-size=96", str(PROPOSE_JS), "--flow", path, str(line)],
+                        input=source, text=True, capture_output=True, timeout=4,
+                        env={"LANG":"C.UTF-8", "PATH":"/usr/bin:/bin"})
+                    if result.returncode == 0:
+                        flow = json.loads(result.stdout)
+                return dict(repository=repo, commit=commit, path=path, first=first, flow=flow,
                             excerpt=lines[first-1:line+3], candidate=candidate)
         except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, SyntaxError,
                 RecursionError, OverflowError, binascii.Error, AttributeError, subprocess.SubprocessError):
             raise HTTPException(422, "Source unavailable or unsupported") from None
 
 
-async def compare_commits(client, workspace, base, head):
+async def compare_commits(client, workspace, base, head, *, frame=None, line=None):
     repo, token = binding(workspace, require_contents_read=True)
     if not SHA.fullmatch(base) or not SHA.fullmatch(head):
         raise HTTPException(422, "Supply full 40-character base and head commit SHAs")
@@ -179,6 +190,9 @@ async def compare_commits(client, workspace, base, head):
                         "deletions": int(entry.get("deletions") or 0),
                         "patch": str(entry.get("patch") or "")[:4096],
                     })
+                for item in files:
+                    item.update(impact.changes(item["filename"], item["patch"], frame, line))
+                files.sort(key=lambda item:-item["review_priority"])
                 return {
                     "repository": repo,
                     "base": base,
