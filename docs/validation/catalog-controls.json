@@ -37,6 +37,44 @@
     },
     "scope": "local library failure and successful counterexample"
   },
+  "archive.tar_header": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: ReadError"
+    ],
+    "observed": {
+      "exception_types": [
+        "ReadError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
+  },
+  "archive.xz_decode": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: LZMAError"
+    ],
+    "observed": {
+      "exception_types": [
+        "LZMAError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
+  },
   "async.cleanup_failure": {
     "control": {
       "db_system": "",
@@ -60,6 +98,25 @@
       "has_stacktrace": true
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "async.producer_backlog": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: QueueFull"
+    ],
+    "observed": {
+      "exception_types": [
+        "QueueFull"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
   },
   "auth.expired_token": {
     "control": {
@@ -173,6 +230,25 @@
     },
     "scope": "local library failure and successful counterexample"
   },
+  "config.duplicate_section": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: DuplicateSectionError"
+    ],
+    "observed": {
+      "exception_types": [
+        "DuplicateSectionError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
+  },
   "config.error": {
     "control": {
       "db_system": "",
@@ -271,6 +347,25 @@
       "failed": true
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "db.duplicate_write": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: IntegrityError"
+    ],
+    "observed": {
+      "exception_types": [
+        "IntegrityError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
   },
   "db.n_plus_one": {
     "control": {
@@ -501,6 +596,25 @@
     },
     "scope": "local library failure and successful counterexample"
   },
+  "network.prefix_format": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: NetmaskValueError"
+    ],
+    "observed": {
+      "exception_types": [
+        "NetmaskValueError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
+  },
   "node.blocking_event_loop": {
     "control": {
       "db_system": "",
@@ -591,6 +705,25 @@
     },
     "scope": "local controlled mechanism or simulation"
   },
+  "runtime.aborted_barrier": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: BrokenBarrierError"
+    ],
+    "observed": {
+      "exception_types": [
+        "BrokenBarrierError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
+  },
   "runtime.cpu_saturation": {
     "control": {
       "db_system": "",
@@ -613,6 +746,25 @@
       ]
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "runtime.double_completion": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: InvalidStateError"
+    ],
+    "observed": {
+      "exception_types": [
+        "InvalidStateError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
   },
   "runtime.memory_exhaustion": {
     "control": {
@@ -654,6 +806,25 @@
       "failed": true
     },
     "scope": "local library failure and successful counterexample"
+  },
+  "runtime.producer_backlog": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: Full"
+    ],
+    "observed": {
+      "exception_types": [
+        "Full"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
   },
   "runtime.resource_leak": {
     "control": {
@@ -784,5 +955,24 @@
       "http_client": true
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "xml.element_mismatch": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: ParseError"
+    ],
+    "observed": {
+      "exception_types": [
+        "ParseError"
+      ],
+      "failed": true
+    },
+    "scope": "local fault and successful corrective control"
   }
 }
