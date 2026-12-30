@@ -1,0 +1,19 @@
+# Build from the repository root. Keep node_modules, keys and local files out of the context.
+FROM node:22-bookworm-slim AS parser
+WORKDIR /parser
+COPY apps/web/package-lock.json ./
+# Extract only the pinned compiler and its integrity from the reviewed web lock.
+RUN node -e "const fs=require('node:fs'); const dep=require('./package-lock.json').packages['node_modules/typescript']; fs.writeFileSync('package.json',JSON.stringify({private:true,dependencies:{typescript:dep.version}})); fs.writeFileSync('package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'':{dependencies:{typescript:dep.version}},'node_modules/typescript':{...dep,dev:false}}}))"
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+FROM python:3.12.11-slim
+WORKDIR /app
+COPY apps/api/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY apps/api/*.py ./
+COPY --from=parser /usr/local/bin/node /usr/local/bin/node
+COPY --from=parser /parser/node_modules/typescript /apps/web/node_modules/typescript
+COPY scripts/propose_fetch.cjs /scripts/propose_fetch.cjs
+RUN node -e "require('/scripts/propose_fetch.cjs')"
+USER 65534
+CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
