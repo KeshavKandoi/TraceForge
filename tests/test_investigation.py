@@ -1,0 +1,40 @@
+from intelligence import analyze_graph
+from investigation import causal, changes, monitor
+
+
+def node(sid, parent="", failed=True, start=0, end=30):
+    return dict(span_id=sid, parent_id=parent, start_ns=str(start*1000000),
+                end_ns=str(end*1000000), service=sid, operation="read", failed=failed)
+
+
+def test_temporal_paths_and_conflicting_telemetry():
+    rows = [node("api"), node("db","api",True,1,29), node("worker","api",False)]
+    graph = analyze_graph(rows)
+    samples = [dict(Service="db", Signal="log", Severity=17, Span="db"),
+               dict(Service="db", Signal="gauge", minute="1970-01-01 00:00:00"),
+               dict(Service="worker", Signal="log", Span="db", Severity=20)]
+    result = causal(rows, graph, samples)
+    assert result["primary"]["path"] == ["db","api"]
+    assert len(result["primary"]["support"]) == 4
+    assert len(result["dependencies"]) == 2
+    for case in ([node("api",failed=False),node("db","api")],
+                 [node("api"),node("db","api",True,10,50)],
+                 [node("api"),node("db","api"),node("other","api")], [node("api",failed=False)]):
+        assert causal(case,analyze_graph(case))["primary"] is None
+
+
+def test_sustained_change_and_budget():
+    assert changes([20]*10,[20,200,20,20])["state"] == "stable"
+    assert changes([20]*10,[80]*10)["state"] == "shift"
+    assert changes([],[])["state"] == "insufficient_history"
+    rows=[dict(trace_id=str(i),service="api",start_ms=i*60000,duration_ms=60,errors=i<2) for i in range(21)]
+    assert monitor([],rows,lambda r:r["errors"],1200000,60)[0]["recovered_in_sample"]
+    rows[-1]["errors"]=True
+    assert monitor([],rows,lambda r:r["errors"],1200000,60)[0]["burn_alert"]
+
+
+def test_temporal_overlay_is_tenant_agnostic_after_filtering():
+    chain=[node("api"), node("db","api")]
+    decision=causal(chain,analyze_graph(chain))
+    assert decision["primary"]["path"]==["db","api"]
+    assert decision["dependencies"][0]["calls"]==1
