@@ -1,6 +1,7 @@
 """Static AST/control-flow transformations only. Untrusted input is never imported or executed."""
 import ast
 import difflib
+import re
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "request"}
 MAX_TIMEOUT_SECONDS = 300
@@ -405,12 +406,52 @@ def bounded_subprocess(tree, source, path, line, seconds):
         verification="Use a slow child and a fast child. Confirm completion and clean process exit.")
 
 
+def bounded_runtime(tree, source, path, line, seconds):
+    """Only direct, unaliased imports and literal finite configuration changes."""
+    if type(seconds) is not int or not 1 <= seconds <= MAX_TIMEOUT_SECONDS or "\r" in source:
+        return None
+    targets = [n for n in ast.walk(tree) if isinstance(n,ast.Call) and n.lineno==line]
+    if len(targets)!=1 or targets[0].end_lineno!=line:
+        return None
+    call=targets[0]
+    if not isinstance(call.func,ast.Attribute) or not isinstance(call.func.value,ast.Name):
+        return None
+    module=call.func.value.id
+    if not _has_imported_module(tree,module) or _is_name_shadowed(tree,module,allow_import=True):
+        return None
+    if len(call.args)!=1 or call.keywords or not isinstance(call.args[0],ast.Constant):
+        return None
+    value=call.args[0].value
+    if module=="sqlite3" and call.func.attr=="connect" and isinstance(value,str):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}\.(?:db|sqlite)",value) or seconds>=5:
+            return None
+        pattern="python.sqlite_busy_timeout"
+        evidence="db.connection_exhaustion"
+        hypothesis="Explicit lock wait bounds can protect the worker during write contention."
+        risk="Writes can fail earlier. Verify rollback, idempotency and retry deadlines."
+        suffix=f", timeout={seconds}"
+    else:
+        return None
+    lines=source.splitlines(True)
+    text=lines[line-1].encode()
+    index=call.end_col_offset-1
+    if text[call.args[0].end_col_offset:index].strip():
+        return None
+    updated=lines.copy()
+    updated[line-1]=(text[:index]+suffix.encode()+text[index:]).decode()
+    if not _syntax_ok(updated,path):
+        return None
+    return _result(lines,updated,path,line,1,pattern=pattern,evidence_rule=evidence,
+                   hypothesis=hypothesis,risk=risk,verification="Hold a write transaction, verify a bounded wait, release and check durable recovery.")
+
+
 def propose(source: str, path: str, line: int, seconds: int) -> dict | None:
     tree = ast.parse(source)
     for transform in (
         lambda: cleanup(tree, source, path, line),
         lambda: db_connection_release(tree, source, path, line),
         lambda: async_cleanup(tree, source, path, line),
+        lambda: bounded_runtime(tree, source, path, line, seconds),
         lambda: bounded_subprocess(tree, source, path, line, seconds),
         lambda: network_timeout(tree, source, path, line, seconds),
         lambda: retry_config_fix(tree, source, path, line),
