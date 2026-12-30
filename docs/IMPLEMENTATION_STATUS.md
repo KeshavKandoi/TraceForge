@@ -1,5 +1,8 @@
 # TraceForge 2.0 implementation status
 
+Latest local checkpoint supersedes earlier counts. [RCA and traffic measurements](LOCAL_VALIDATION.md). Graph remains default pending field validation. Catalog covers 45 controlled patterns including ten new runtime pairs. The eleventh repair adds a bounded SQLite busy timeout with a disposable lock replay. Strict signing still requires a provisioned project image. PostgreSQL persists burn transitions and suppresses repeated notices. Configure TRACEFORGE_MONITOR_WORKSPACES with up to three comma-separated IDs and TRACEFORGE_MONITOR_SECONDS (default 1800). Active incidents shorten polling and low quota slows it. Logging is local. External delivery, distributed quotas, live Tinybird, production isolation review and extended soak testing remain open.
+
+
 ## Autonomous investigation · current local scope
 
 - [x] Add bounded temporal failure paths, cross-service calls, conflicting evidence, multiple-origin abstention, release metadata and opt-in signal joins. Preserve the graph default. Record the new local evidence and fresh fault controls.
