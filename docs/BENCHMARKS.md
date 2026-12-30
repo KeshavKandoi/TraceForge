@@ -1,5 +1,8 @@
 # Reproduction and measurements
 
+See [mixed HTTP load and frozen RCA comparison](LOCAL_VALIDATION.md) for the latest local measurements.
+
+
 ## Investigation and hosting acceptance
 
 [Recorded SDK replay](validation/temporal-overlay.json) used the previously inspected 30-case split with 24 positives and six controls. Run `python scripts/evaluate_evidence.py` from repository root. A correct top prediction is a service in the expected set. An abstention is a miss on faults. Any result on a healthy control is a false positive. Latency measures ranking in one Python process.
