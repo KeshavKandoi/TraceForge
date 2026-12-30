@@ -373,12 +373,45 @@ def bare_except_fix(tree: ast.AST, source: str, path: str, line: int) -> dict | 
     )
 
 
+def bounded_subprocess(tree, source, path, line, seconds):
+    """Restrict blocking subprocess.run to literal argv and no shell or expansion."""
+    if not 1 <= seconds <= MAX_TIMEOUT_SECONDS or "\r" in source:
+        return None
+    if not _has_imported_module(tree,"subprocess") or _is_name_shadowed(tree,"subprocess", allow_import=True):
+        return None
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and node.lineno == line]
+    if len(calls) != 1:
+        return None
+    call = calls[0]
+    if any(isinstance(item, (ast.Lambda, ast.comprehension)) for item in ast.walk(tree)):
+        return None
+    if (ast.unparse(call.func) != "subprocess.run" or call.end_lineno != line or len(call.args)!=1
+            or not isinstance(call.args[0], (ast.List, ast.Tuple)) or not call.args[0].elts
+            or not all(isinstance(arg,ast.Constant) and isinstance(arg.value,str) for arg in call.args[0].elts)
+            or any(keyword.arg not in {"check","text","capture_output"} for keyword in call.keywords)):
+        return None
+    lines = source.splitlines(True)
+    raw = lines[line-1].encode()
+    stop = call.end_col_offset-1
+    if raw[(call.keywords or call.args)[-1].end_col_offset:stop].strip():
+        return None
+    updated = lines.copy()
+    updated[line-1]=(raw[:stop]+f", timeout={seconds}".encode()+raw[stop:]).decode()
+    if not _syntax_ok(updated,path):
+        return None
+    return _result(lines,updated,path,line,1,pattern="python.process_timeout",
+        evidence_rule="runtime.process_timeout",hypothesis="A blocking child process can hold a request worker indefinitely.",
+        risk="The command may be interrupted. Inspect subprocess.TimeoutExpired and descendant cleanup.",
+        verification="Use a slow child and a fast child. Confirm completion and clean process exit.")
+
+
 def propose(source: str, path: str, line: int, seconds: int) -> dict | None:
     tree = ast.parse(source)
     for transform in (
         lambda: cleanup(tree, source, path, line),
         lambda: db_connection_release(tree, source, path, line),
         lambda: async_cleanup(tree, source, path, line),
+        lambda: bounded_subprocess(tree, source, path, line, seconds),
         lambda: network_timeout(tree, source, path, line, seconds),
         lambda: retry_config_fix(tree, source, path, line),
         lambda: bare_except_fix(tree, source, path, line),
