@@ -1,5 +1,7 @@
 # Operator resolution history
 
+The reranker applies workspace, trust, compatibility, staleness and precondition gates before computing lexical ranks. BM25 is computed on the eligible shortlist using service, operation, failure pattern and operator annotations. Reciprocal ranks from both matchers contribute to the structured result without overriding a strong fingerprint match. Positive feedback cannot verify an unverified patch or override a rejected result. This is retrieval-time adaptation. There is no unattended model retraining from arbitrary user text.
+
 The incident update and solution write share a transaction. A rejected or stale solution stays retired even if an operator resubmits the original, still-valid verifier receipt. A previously verified patch requires fresh matching evidence for another update. The API returns HTTP 409 on conflicts. Review the current incident and submit a distinct, reviewed solution instead of replaying the old report.
 
 In a multi-user development workspace with PostgreSQL, select Intelligence → incident → record recovery evidence. POST /api/v1/intelligence/incidents/{id}/state accepts the existing state field plus an optional resolution object containing cause, action and recovery from the server enums. The schema initializer adds a nullable JSONB column to the existing incident table. Older rows remain readable.

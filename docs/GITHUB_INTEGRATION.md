@@ -1,5 +1,7 @@
 # Repository access
 
+In TraceForge open the retained frame at the exact 40-hex release SHA. The source adapter returns the enclosing Python or JS/TS routine, branch nesting, exit count and call names as static evidence. Enter the earlier SHA in Compare release. Priority favors an overlap with the supplied line (including hunk context), then the file and then a dependency manifest. GitHub can truncate patch hunks. The API reviews at most 50 files. Confirm exact source lines and deployment identity before requesting a replay. No automated pushes or PRs are enabled.
+
 For the Render API image use the root context and apps/api/Dockerfile.tinybird. The pinned TypeScript parser reads source from stdin in a memory-limited subprocess with a restricted environment. No private repository code is imported. Trace source review supports release comparisons and download of the reviewed JSON for manual isolated replay. GitHub patches can contain private source. Keep them local.
 
 Disabled by default. Bind only repositories whose complete Python contents every workspace member may inspect. The access boundary is the workspace. A reviewer can request a path beyond those present in a stack. A filename and line do not prove source correspondence.

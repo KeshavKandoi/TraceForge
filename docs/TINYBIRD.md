@@ -116,3 +116,17 @@ Build the web service with `NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND=tinybird` and 
 2. After approval, release the reviewed API first. Check /health/ready, send synthetic OTLP with workspace A's ingestion key, then check /health/ingestion and the dashboard in A. Use a separate signed-in workspace B to search for A's exact trace ID and verify zero results. Check B can still see its own trace. Confirm logs, metrics and request budget before redirecting exporters. Pause on 401/403, 429, quarantine, missing data or any tenant leak.
 3. On failure pause exporters and disable the affected access path. Restore the previous Render release **and** saved environment and web settings together. Use clickhouse only after restoring valid reader and writer credentials and readiness. With expired credentials keep exporters paused and restore a known-good Tinybird-compatible API release when available. Preserve both sources and PostgreSQL. No automatic history migration occurs. Revoke compromised tokens immediately. Retire unused tokens once the restored service no longer needs them.
 4. For schema issues review the previous complete datafiles against the current cloud plan. Require approval before applying a rollback. Avoid dropping sources or shortening TTL. Already expired data cannot be recovered by reverting configuration.
+
+## Investigation options for the constrained API
+
+All settings below are optional. Start with scheduled analysis and additional signal lookups disabled. The reader and writer token permissions above are sufficient for both features.
+
+```dotenv
+TRACEFORGE_MONITOR_WORKSPACES=
+TRACEFORGE_MONITOR_SECONDS=1800
+TRACEFORGE_CORRELATE_SIGNALS=0
+```
+
+List up to three existing workspace IDs separated by commas, without spaces, only on a multi-user API with PostgreSQL. Use a single worker. Polling at 1,800 seconds schedules 48 cycles per day per workspace while awake. A cycle can read history and current traces, so count both against the daily allowance. Optional signal correlation adds up to one scoped query per uncached trace investigation. A constrained host may suspend the process between requests. Monitoring can miss incidents during sleep. Signed-in overview refresh also triggers evaluation. Use the log event for two-window burn to configure your own log notifications.
+
+Set `NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND=tinybird` on the web build. A new browser begins paused. Resuming live schedules thirty-minute refreshes. Explicit stored preferences take precedence. A five-query page at this interval can consume 240 scheduled calls per day before extra exploration and retries. Route liveness to /health/live. Keep authenticated SQL off high-frequency readiness checks.

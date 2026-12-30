@@ -1,5 +1,7 @@
 # Local validation procedure
 
+Use the current [validation report](VALIDATION_REPORT.md) for local regression, container, browser and fault injection results. To reproduce the additional unit subset from the root, activate the API environment and run `python -m pytest -q tests/test_investigation.py tests/test_runtime_impact.py tests/test_incident_additions.py`. The two replay scripts in [benchmarks](BENCHMARKS.md) use saved scenarios and controlled local calls. The k6 script targets loopback only. The authenticated smoke tool is offline by default.
+
 For the latest regression counts and exclusions see [local acceptance](VALIDATION_REPORT.md). Earlier runs below have different scopes.
 
 Use disposable storage. Commands assume the repository root and an isolated Python 3.12 environment. CI declares the API requirements and pytest pins. The existing 3.14 release environment lacks the pinned psycopg binary wheel.

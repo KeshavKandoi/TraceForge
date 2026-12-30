@@ -17,3 +17,8 @@ Keep the current [operations guide](operations.md) for the original deployment. 
 5. For rollback, disable new exporters and external bindings, revert the application release through the normal approval process and retain additive storage for investigation. Avoid resetting volumes or dropping incident data.
 
 Seven-day retention bounds age. It does not limit tenant bytes. Check actual ingestion rate, database limits and available memory before enabling high-volume metrics. Static and type checks only establish local framework compatibility. Render and Vercel capacity and billing have not been tested.
+
+
+### Local image acceptance
+
+The root-context Tinybird build and disposable restart passed [local k6 acceptance](validation/docker-k6.json) using a catalog route. Keep monitoring disabled during initial setup. Add a workspace only after inspecting the quota. Review [environment, tokens, rollback and isolation checks](TINYBIRD.md) before any manual cloud change. Local tests do not validate the Render region, free plan, private database or live Tinybird.

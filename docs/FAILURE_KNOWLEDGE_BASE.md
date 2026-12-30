@@ -1,5 +1,9 @@
 # Diagnostic checklist inventory
 
+## Current inventory
+
+35 catalog entries passed local fixture checks, ranking and healthy comparisons. Added subprocess expiry, ZIP and gzip failures, two text codec errors, missing configuration sections and options, invalid IP literals, decimal invalid operations and a directory supplied to a file reader. Each uses a failing library operation and a successful comparison. A safe failure input does not demonstrate a general verified patch. Run `python scripts/audit_catalog.py` locally to collect evidence before accepting additions. Do not count untested variants or descriptions toward the 200 goal.
+
 ## Scope of validation
 
 The catalog includes 25 entries. See [retrieval results](validation/catalog-ranking.json) for the full-catalog ranking of the recorded evidence and matched healthy examples. A runtime exception without a stack no longer qualifies as a stack-supported failure. Even a recorded stack is insufficient proof of a terminated worker. New entries require an independently recorded trigger, a healthy comparison and an observed recovery before they can be counted as independently repaired. No hosted incident success rate is available.

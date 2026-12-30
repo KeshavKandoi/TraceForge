@@ -1,5 +1,7 @@
 # Optional checklist ordering
 
+Provider responses are constrained to a permutation of supported diagnostic rules, allowed evidence identifiers and one approved next check. The API looks up matching recorded spans, contradicting observations and open questions locally and shows these as a diagnostic plan. The model cannot request arbitrary URLs, SQL, filesystem access, GitHub writes, command execution or verifier signatures. Application source and historical patches remain under manual review. The adapter omits raw summaries even after screening. Consent is per request. API traffic for provider-bound deployments must be reviewed separately.
+
 The signed-in dashboard supports a workspace default or a one-request provider, model and key. The browser sends the transient key through the web proxy to the trusted API with explicit consent. The input clears after submission. Exclude request headers from logging and monitoring. Invalid overrides are rejected. Local ordering remains available when integrations are disabled.
 
 Disabled by default. A workspace operator can explicitly opt in by placing TRACEFORGE_ADVISORS in the API secret manager. The value is a JSON mapping of workspace ID to an object with enabled (true), provider (gemini, groq or openrouter), model (the exact approved model identifier) and key (operator-provided account secret). Do not expose it to browser builds. Do not enable a paid model for a zero-budget deployment. Disable with an empty mapping.

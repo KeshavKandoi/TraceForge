@@ -1,5 +1,21 @@
 # TraceForge 2.0 implementation status
 
+## Autonomous investigation · current local scope
+
+- [x] Add bounded temporal failure paths, cross-service calls, conflicting evidence, multiple-origin abstention, release metadata and opt-in signal joins. Preserve the graph default. Record the new local evidence and fresh fault controls.
+- [x] Reuse overview data for service RED, sample budget burn, recovery observations, bounded sampling advice, CUSUM and adaptive smoothing. Add an opt-in workspace scheduler with one cycle at a time, recurrence links and log notifications.
+- [x] Add scoped Python and JS/TS syntax-tree inspection, frame-file and hunk ranking, dependency changes and timeline comparison against the observed revision and most recent matching signed deployment.
+- [x] Add a bounded process deadline proposal. Nine prior offline positive checks, a new timeout fixture, a negative control and reviewed-diff tests are recorded. Human sign-off remains mandatory.
+- [x] Combine trusted structured retrieval with BM25 and reciprocal rank fusion. Exercise ten new controlled failures with corrected inputs. The current count is 35. The original 25 include controlled simulations.
+- [x] Constrain the optional model to a closed set of rule IDs and validated refs. Diagnostic joins and recommendations run locally. The default path needs no provider or provider key.
+- [x] Build the Tinybird image, start it with disposable secrets, validate restart and run local k6. Exercise both local browser suites. No external accounts or production database writes used.
+- [ ] Review live storage and cloud provider contracts manually. A production ground truth set, telemetry cost ledger spanning replicas, restart-proof notification deduplication, time-to-recovery history, exact SLO denominators and externally approved GitHub replay remain outside local evidence. No autonomous code application or pull requests.
+- [ ] Further catalog expansion depends on independent failure and recovery examples. The new change detector and temporal overlay are observational. They cannot establish causation on their own.
+
+[Evaluation](BENCHMARKS.md) · [Testing](VALIDATION_REPORT.md) · [Operator settings](TINYBIRD.md)
+
+## Earlier development checkpoints
+
 ## Local completion pass
 
 - [x] Exercise the two-workspace six-row probe with HTTP simulation and embedded SQL. Test the reader form, schema columns, metric/log and trace reads, cancellation, replay handling, OTLP pressure and throttling. Validate both ClickHouse access paths separately on Docker.

@@ -1,5 +1,7 @@
 # Local candidate review
 
+The tenth pattern adds an explicit deadline to a restricted Python subprocess.run with literal arguments. It rejects shell settings, existing timeouts, dynamic argument expansion and shadowed module bindings. A timeout can interrupt useful work. Verify side effects, child cleanup and cancellation before accepting it. [Local replay](validation/process-timeout.json) measures the controlled signature and test harness. No branch, automatic edit or pull request is created by a review.
+
 Run inside a trusted checkout. Use a full lowercase commit SHA. Commands emit private code and diffs on standard output. Keep the output outside the source tree and under user-only permissions.
 
 ```sh

@@ -1,5 +1,11 @@
 # Security review scope
 
+### Investigation boundaries
+
+Source flow analysis treats Python and TypeScript text as input data. It never checks out a repository, imports a private module or follows a user URL. The server reads only the configured installation at exact SHAs. A runtime revision is a correlation hint. Signed deployment status independently records the observed environment. GitHub patch previews remain sensitive. Keep installation and provider credentials in server-only storage. The AST view is partial and heuristic. No patch is executed by the API. Only a separately approved isolated verifier can issue a receipt. Retire stale solutions before ranking. Optional AI consumes fixed checks and references. Local tools resolve references after provider validation without handing the provider credentials for storage or source review.
+
+Monitoring is disabled until workspace IDs are explicitly configured by the API operator. Keep that list server-side. Scheduled queries always carry the bound tenant. Log handlers should expose only monitored counts and opaque references. Event timestamps and service names have no authority to select a tenant. For production use private database connections, stable authentication secrets and separate append and read credentials. A live provider or hosted security audit is still required.
+
 |Boundary|Controls exercised or inspected|Open risk|
 |---|---|---|
 |Identity|Bearer or existing server sessions for reads, ingestion credentials for writes, origin checks for proxied writes. Spoofed OTLP workspace attributes discarded.|Shared workspace members can inspect configured source. Session roles need explicit review before broader access.|

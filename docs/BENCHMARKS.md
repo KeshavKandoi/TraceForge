@@ -1,5 +1,31 @@
 # Reproduction and measurements
 
+## Investigation and hosting acceptance
+
+[Recorded SDK replay](validation/temporal-overlay.json) used the previously inspected 30-case split with 24 positives and six controls. Run `python scripts/evaluate_evidence.py` from repository root. A correct top prediction is a service in the expected set. An abstention is a miss on faults. Any result on a healthy control is a false positive. Latency measures ranking in one Python process.
+
+|Engine|R@1|R@3|MRR|Precision|Recall|F1|FPR|P50 ms|P95 ms|P99 ms|P99.5 ms|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|graph|0.833|1.000|0.917|0.667|0.833|0.741|1.000|0.0246|0.1434|0.1645|0.1645|
+|local|0.750|1.000|0.875|0.750|0.750|0.750|0.000|0.0075|0.0198|0.4933|0.4933|
+|enhanced|1.000|1.000|1.000|1.000|1.000|1.000|0.000|0.1055|0.2379|0.3141|0.3141|
+|temporal|0.375|0.375|0.375|0.750|0.375|0.500|0.000|0.0307|0.0818|0.5138|0.5138|
+
+Keep the original graph as the default. A strict time overlay trades coverage for abstention. The enhanced ranker has seen these failure families during development. Keep both supplemental. At concurrency four, the in-memory overlay scored 27139.3 traces/s in a 300-task burst with 0.01101 CPU seconds and 25.16 MiB peak process RSS. This microbenchmark excludes HTTP, storage and deployment enrichment.
+
+[Independent controlled replay](validation/local-fault-controls.json) uses real local SQLite lock contention, gzip format failures and asyncio deadlines, plus a recovered speculative cache failure. Each family has ten shuffled variants. Run `python scripts/independent_replay.py`. The effective variety is four families, irrespective of shuffle count.
+
+|Engine|R@1|R@3|MRR|Precision|Recall|F1|FPR|P50 ms|P95 ms|P99 ms|P99.5 ms|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|graph|1.000|1.000|1.000|0.750|1.000|0.857|1.000|0.0346|0.0535|0.1090|0.1090|
+|local|1.000|1.000|1.000|1.000|1.000|1.000|0.000|0.0123|0.0174|0.3287|0.3287|
+|enhanced|1.000|1.000|1.000|1.000|1.000|1.000|0.000|0.2240|0.2492|0.3368|0.3368|
+|temporal|1.000|1.000|1.000|1.000|1.000|1.000|0.000|0.0409|0.0473|0.0761|0.0761|
+
+[Shift detection](validation/temporal-overlay.json) ran 50 seeded trials per family. The detector used an initial robust median, median absolute deviation, a positive cumulative sum with clipped increments and an adaptive mean. No triggers on steady or isolated-spike controls. Steps and drift triggered in all 50 trials each. Median lag was two and five samples respectively. These are samples after injection, not wall-clock latency. CUSUM and adaptive smoothing were evaluated together.
+
+[Local k6 container run](validation/docker-k6.json) used the Tinybird image, synthetic authorization, no ClickHouse configuration, 512 MiB and 0.1 CPU. Eight users sent 160 knowledge requests and all checks passed. Throughput 51.94/s, P50 111.18 ms, P95 308.71 ms, P99 401.71 ms and P99.5 421.83 ms. Startup took 16.57 s and cgroup peak memory was 57.55 MiB. Post-load CPU is a point sample. The container restarted successfully and rejected an unauthenticated trace request. Use `python scripts/check_container.py` on the local Docker host. This workload cannot determine remote query cost, sustained ingestion throughput or Render availability.
+
 ## Bounded queue and cache measurement
 
 The [updated mock exercise](validation/tinybird-bounded.json) sent 32 unique log markers and 32 identical reads across four waves of eight concurrent operations. It checked that each log arrived exactly once. The transport observed four writes and one read, with 28 merged writes, seven concurrent read joins and 24 cache hits. CPU time was 0.0143 s and throughput 95.13 operations/s. P50, P95 and P99 were 11.89, 164.57 and 165.09 ms. The simulated provider waits 10 ms per call. Replay suppression and throttling have separate contract tests. These results supersede earlier repeated-payload runs for capacity planning.
