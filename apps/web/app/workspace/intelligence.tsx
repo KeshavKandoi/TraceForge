@@ -197,7 +197,7 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
     return () => controller.abort();
   }, [selection, minutes, refresh, revision, incidentId, request]);
 
-  async function updateState(state: string, resolution?: Record<string, string>) {
+  async function updateState(state: string, resolution?: Record<string, unknown>) {
     if (demo || !incident) return;
     setBusy(true);
     setError("");
@@ -268,6 +268,23 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
             </select>
           </label>)}
           <button disabled={busy}>Resolve with operator evidence</button>
+        </form>
+        <form onSubmit={event => {
+          event.preventDefault();
+          try {
+            const submission = JSON.parse(String(new FormData(event.currentTarget).get("signed")));
+            if (submission?.verification_level !== "behaviorally_verified" || !submission.receipt?.signature ||
+                !submission.patch_diff?.trim()) throw Error();
+            void updateState("resolved", submission);
+          } catch {
+            setError("Paste the reviewed resolution JSON with the signed runner receipt and patch diff.");
+          }
+        }}>
+          <label>Reviewed resolution with verifier receipt
+            <textarea name="signed" rows={5} maxLength={64000} spellCheck={false} autoComplete="off" required />
+          </label>
+          <p>The API checks the signature for this workspace and incident before recording the recovery.</p>
+          <button disabled={busy}>Validate receipt and resolve</button>
         </form>
       </details>}
       {incident.representative_graph && <>
