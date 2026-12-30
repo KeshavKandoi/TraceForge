@@ -114,22 +114,49 @@ def run(image, payload, command):
 
 
 def classify(before, after):
+    if set(before)!=set(after) or not {"syntax","reproduction","regression"} <= set(before):
+        return "incomplete check set", "insufficient_evidence"
     if any(entry["exit"] is None or entry["exit"] >= 125 for entry in [*before.values(), *after.values()]):
         return "insufficient evidence", "insufficient_evidence"
     if any(entry["exit"] for entry in after.values()):
         return "verification failed", "verification_failed"
-    if before["reproduction"]["exit"] == 1 and before["regression"]["exit"] == 0 and before["syntax"]["exit"] == 0 and before.get("static_check", {"exit": 0})["exit"] == 0:
+    if before["reproduction"]["exit"] == 1 and all(
+            record["exit"]==0 for key,record in before.items() if key!="reproduction"):
         return "failure reproduced and resolved in fixture", "behaviorally_verified"
     return "tests passed without conclusive reproduction", "unconfirmed_reproduction"
 
 
-def verify_in_docker(revision, candidate, image, *, repo_dir="."):
-    return evaluate_snapshots(revision, candidate, image,
-                              snapshot(revision, candidate, repo_dir=repo_dir))
+def project_checks(path):
+    """A fixed policy. No candidate, repository or workflow field supplies a host command."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,239}",path) or ".." in path.split("/"):
+        raise ValueError("Invalid application module")
+    if path.endswith(".py"):
+        return {
+            "type_check": "python -I -m mypy --no-incremental --strict --config-file=/dev/null "+path,
+            "security": "python -I -m bandit -q -f json --ignore-nosec "+path,
+            "contracts": "python -I -m pytest -q --disable-warnings -p no:cacheprovider tests/test_contracts.py",
+        }
+    return {
+        "type_check": "tsc --noEmit --allowJs --checkJs --strict --target ES2022 --module nodenext --skipLibCheck false "+path,
+        "security": "semgrep scan --config=/opt/policy/javascript.yml --disable-version-check --metrics=off --error --no-git-ignore --disable-nosem "+path,
+        "contracts": "node --test tests/contracts.cjs",
+    }
 
 
-def evaluate_snapshots(revision, candidate, image, versions):
-    """Only this developer-side runner launches the offline containers."""
+def fixture_digest(files):
+    h=hashlib.sha256()
+    for name in sorted(files):
+        h.update(name.encode()+b"\x00"+hashlib.sha256(files[name]).digest())
+    return h.hexdigest()
+
+
+def verify_in_docker(revision, candidate, image, *, repo_dir=".", strict=False):
+    versions=snapshot(revision, candidate, repo_dir=repo_dir)
+    return evaluate_snapshots(revision,candidate,image,versions,strict=strict)
+
+
+def evaluate_snapshots(revision, candidate, image, versions, *, strict=False):
+    """Only the developer-side runner launches isolated, offline verification."""
     if not re.fullmatch("sha256:[0-9a-f]{64}", image):
         raise ValueError("Expected pinned local image ID")
     if not candidate["path"].endswith(".py"):
@@ -148,6 +175,13 @@ def evaluate_snapshots(revision, candidate, image, versions):
             "reproduction": "python -m pytest -q tests/test_reproduction.py",
             "regression": "python -m pytest -q tests --ignore=tests/test_reproduction.py",
         }
+    if strict:
+        checks.update(project_checks(candidate["path"]))
+        if not versions[0].get("tests/test_contracts.py" if candidate["path"].endswith(".py") else "tests/contracts.cjs"):
+            raise ValueError("Strict profile requires a separate behavior contract suite")
+        if any(versions[0].get(name)!=versions[1].get(name) for name in set(versions[0])|set(versions[1])
+               if name!=candidate["path"]):
+            raise ValueError("Out-of-scope fixture modification")
     outcomes = []
     for files in versions:
         payload = pack(files)
@@ -155,6 +189,8 @@ def evaluate_snapshots(revision, candidate, image, versions):
     status, level = classify(*outcomes)
     return {
         "revision": revision,
+        "profile": "project" if strict else "fixture",
+        "snapshot_hashes": [fixture_digest(files) for files in versions],
         "diff_sha256": hashlib.sha256(candidate.get("diff", "").encode()).hexdigest(),
         "pattern": candidate.get("pattern"),
         "evidence_rule": candidate.get("evidence_rule"),
@@ -173,6 +209,11 @@ def issue_receipt(result, workspace, incident, resolution):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps/api"))
     import attestations
 
+    required={"type_check","security","contracts","regression","syntax","static_check","reproduction"}
+    if (result.get("profile")!="project" or set(result.get("candidate",{}))!=required
+            or set(result.get("baseline",{}))!=required or len(result.get("snapshot_hashes",[]))!=2
+            or classify(result["baseline"],result["candidate"])[1]!=result["verification_level"]):
+        raise ValueError("A complete project verification profile is required to sign")
     patch = resolution.get("patch_diff") or ""
     if (result["verification_level"] != "behaviorally_verified"
             or resolution.get("verification_level") != "behaviorally_verified"
@@ -197,13 +238,18 @@ if __name__ == "__main__":
     parser.add_argument("--resolution", help="Reviewed complete resolution JSON including schema defaults")
     parser.add_argument("--workspace")
     parser.add_argument("--incident")
+    parser.add_argument("--project-checks", action="store_true",
+                        help="Require pinned project tools, type checker, security scanner and contractual tests.")
     args = parser.parse_args()
     if not re.fullmatch("sha256:[a-f0-9]{64}", args.image) or os.stat(args.candidate).st_size > 512000:
         parser.error("Supply pinned local image and candidate under 512 KB")
     with open(args.candidate) as handle:
         report = json.load(handle)
-    result = verify_in_docker(report["revision"], report["candidate"], args.image, repo_dir=args.repo)
+    result = verify_in_docker(report["revision"], report["candidate"], args.image, repo_dir=args.repo, strict=bool(args.project_checks or args.resolution))
     if args.resolution:
+        if result["profile"]!="project" or any(result["candidate"][stage]["exit"]!=0
+                for stage in ("type_check","security","contracts")):
+            parser.error("Project checks are required for signing")
         if not args.workspace or not args.incident:
             parser.error("Signing requires workspace, incident and a reviewed diff")
         with open(args.resolution) as handle:
