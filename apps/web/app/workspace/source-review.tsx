@@ -2,16 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api-request";
 
 type Review = {
+  line: number;
+  flow?: {function:string; start:number; end:number; exits:number; branches:string[]; calls:string[]};
   commit: string; repository: string; path: string; first: number; excerpt: string[];
   candidate: { pattern?: string; evidence_rule?: string; diff: string; hypothesis: string; risk: string; verification: string; rollback: string } | null;
 };
 
 type Comparison = {
   status: string;
-  files: { filename: string; additions: number; deletions: number; patch: string }[];
+  files: { review_priority: number; reasons:string[]; filename: string; additions: number; deletions: number; patch: string }[];
 };
 
-function CompareRelease({ head, token }: { head: string; token: string }) {
+function CompareRelease({ head, token, path, line }: { head: string; token: string; path:string; line:number }) {
   const [result, setResult] = useState<Comparison>();
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -24,7 +26,7 @@ function CompareRelease({ head, token }: { head: string; token: string }) {
     setResult(undefined);
     setNotice("Loading reviewed files…");
     try {
-      const query = new URLSearchParams({ base, head });
+      const query = new URLSearchParams({ base, head, frame:path, line:String(line) });
       const response = await apiRequest("source/diff?" + query, {
         signal: controller.signal, cache: "no-store",
         headers: token ? { authorization: "Bearer " + token } : undefined
@@ -53,6 +55,7 @@ function CompareRelease({ head, token }: { head: string; token: string }) {
     <p role="status">{notice}</p>
     {result?.files.map(file => <details key={file.filename}>
       <summary>{file.filename} · +{file.additions} −{file.deletions}</summary>
+      <p>{file.reasons.join(" · ") || "No direct frame or dependency evidence"}</p>
       <pre style={{overflowX: "auto"}}>{file.patch || "Patch unavailable"}</pre>
     </details>)}
   </details>;
@@ -103,7 +106,7 @@ export default function SourceReview({ token, frames }: { token: string; frames:
       }
       const data: Review = await response.json();
       if (!current.signal.aborted) {
-        setReview(data);
+        setReview({...data, line: Number(values.get("line"))});
         setMessage(data.candidate ? "Proposed edit · behavioral verification pending" :
           "No supported edit here. Inspect resource lifetime and caller deadlines.");
       }
@@ -136,7 +139,10 @@ export default function SourceReview({ token, frames }: { token: string; frames:
     {review && <>
       <p>{review.repository} · {review.path} · {review.commit}</p>
       <pre style={{overflowX:"auto"}}>{review.excerpt.map((line, i) => (review.first+i) + "  " + line).join("\n")}</pre>
-      <CompareRelease key={review.commit} head={review.commit} token={token} />
+      {review.flow && <p>Enclosing function {review.flow.function} · lines {review.flow.start}–{review.flow.end}
+        {" · "}{review.flow.exits} possible exits · branches {review.flow.branches.join(" → ") || "none"}
+        {" · "}calls here {review.flow.calls.join(", ") || "none"}</p>}
+      <CompareRelease key={review.commit+review.path+review.line} path={review.path} line={review.line} head={review.commit} token={token} />
       {review.candidate && <>
         <h4>{review.candidate.hypothesis}</h4>
         {(review.candidate.pattern || review.candidate.evidence_rule) && (
