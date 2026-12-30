@@ -946,7 +946,7 @@ def create_router(authorize, query):
                     raise HTTPException(422, "Service or operation contradicts the incident")
                 preconditions.setdefault("service", service)
                 preconditions.setdefault("operation", operation)
-                await conn.execute(
+                saved = await conn.execute(
                     "INSERT INTO traceforge_incident_solutions "
                     "(workspace_id, solution_id, incident_id, fingerprint, signature, service, operation, pattern, "
                     "cause, action, recovery, patch_diff, verification_level, framework_version, preconditions, "
@@ -955,7 +955,10 @@ def create_router(authorize, query):
                     "ON CONFLICT (workspace_id, solution_id) DO UPDATE SET "
                     "recovery=excluded.recovery, verification_level=excluded.verification_level, "
                     "framework_version=excluded.framework_version, preconditions=excluded.preconditions, "
-                    "status=excluded.status, updated_ms=excluded.updated_ms",
+                    "status=excluded.status, updated_ms=excluded.updated_ms "
+                    "WHERE traceforge_incident_solutions.status NOT IN ('stale','rejected') "
+                    "AND (traceforge_incident_solutions.status <> 'verified' OR excluded.status = 'verified') "
+                    "RETURNING status",
                     (
                         request.state.workspace, solution_id, incident_id, fingerprint, signature,
                         service, operation, pattern, value.resolution.cause, value.resolution.action,
@@ -963,6 +966,9 @@ def create_router(authorize, query):
                         value.resolution.framework_version, Jsonb(preconditions), solution_status, now_ms, now_ms,
                     ),
                 )
+                if await saved.fetchone() is None:
+                    # The surrounding transaction must roll back the incident change too.
+                    raise HTTPException(409, "This solution was retired or requires fresh verifier evidence")
         workspace = request.state.workspace
         for key in tuple(overviews):
             if key[0] == workspace:
