@@ -85,6 +85,7 @@ def fixtures():
             "result" if invoke else "null") + ",closed:" + ("closed" if "closed" in controls else "false") + (
             ",policy" if "policy" in source else "") + "});};\n"
         candidate["line"] += 1
+        candidate["diff"] = candidate["diff"].replace("@@ -2,", "@@ -3,").replace(" +2,", " +3,")
         test = ('const assert=require("node:assert/strict");const test=require("node:test");'
                 'test("fixture",async()=>{const {probe}=require("../subject.js");'
                 'const {result,closed,policy}=(await probe())();')

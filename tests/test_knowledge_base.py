@@ -122,3 +122,15 @@ def test_real_executed_fault_scenarios_match_knowledge_base():
 
     # 8. Healthy trace returns zero knowledge matches
     assert kb.retrieve({"failed": False, "exception_types": [], "duration_ms": 12}) == []
+
+
+def test_catalog_ranks_observed_controls_without_hints():
+    from pathlib import Path
+    from scripts.audit_catalog import evaluate_ranking
+
+    controls = json.loads((Path(__file__).parents[1] / "docs/validation/catalog-controls.json").read_text())
+    assert set(controls) == {entry["id"] for entry in kb.CATALOG}
+    rows = evaluate_ranking(controls)
+    assert all(row["rank"] == 1 and not row["neutral_matches"] for row in rows.values())
+    for item in ("deploy.regression", "resilience.retry_storm", "resilience.cascading_failure"):
+        assert "runtime.service_crash" not in rows[item]["candidates"]

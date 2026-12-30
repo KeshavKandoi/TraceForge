@@ -135,7 +135,13 @@ def test_coalescing(config):
             assert b==await read("a")==[dict(n=1)]
             await read("b")
             body=signals.normalize(packet("logs"),"logs","a")
-            await asyncio.gather(*(store.write(client,tb.SIGNALS,body,"a") for _ in range(2)))
+            second = body.replace(b"TimeoutError", b"RuntimeError")
+            assert second != body
+            await asyncio.gather(store.write(client,tb.SIGNALS,body,"a"),
+                                 store.write(client,tb.SIGNALS,second,"a"))
+            await store.write(client,tb.SIGNALS,body,"a")
+            assert store.report()["replays"] == 1
+            assert store.buffered_bytes == store.batches == 0
             assert len(calls)==3
     asyncio.run(run())
 
@@ -156,3 +162,86 @@ def test_quarantine_and_budget(config):
                 await store.query(client,"SELECT 1 FROM otel_traces",{},"a")
             assert exc.value.status_code==429 and store.report()["remaining"]==0
     asyncio.run(run())
+
+
+def test_pressure_cancellation_and_retry_after(config):
+    store = tb.Tinybird()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def answer(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("sql"):
+            return httpx.Response(429, headers={"Retry-After": "60"})
+        started.set()
+        await release.wait()
+        return httpx.Response(200, json={"successful_rows": 1})
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            body = signals.normalize(packet("logs"), "logs", "a")
+            task = asyncio.create_task(store.write(client, tb.SIGNALS, body, "a"))
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            store.buffered_bytes += 16_000_000
+            with pytest.raises(HTTPException) as exc:
+                await store.write(client, tb.SIGNALS, body, "b")
+            assert exc.value.status_code == 429
+            store.buffered_bytes -= 16_000_000
+            release.set()
+            await store.write(client, tb.SIGNALS, body, "a")
+            assert not store.in_progress and store.buffered_bytes == 0
+            for tenant in ("a", "b"):
+                with pytest.raises(HTTPException) as limited:
+                    await store.query(client, "SELECT 1 FROM otel_traces", {}, tenant)
+                assert limited.value.status_code == 429
+            assert len(calls) == 2
+
+    asyncio.run(exercise())
+
+
+def test_otlp_signal_quota_error(config, monkeypatch):
+    with TestClient(main.app) as client:
+        store = main.app.state.tinybird
+        store.limit = 0
+        key = __import__("os").environ["TRACEFORGE_INGESTION_KEY"]
+        response = client.post("/v1/metrics", content=packet("metrics"), headers={
+            "Authorization": "Bearer " + key, "Content-Type": "application/x-protobuf"})
+        assert response.status_code == 429
+        assert response.headers["Retry-After"]
+        assert "protobuf" in response.headers["content-type"]
+
+
+def test_probe_against_embedded_sql(config, monkeypatch):
+    """Exercise the probe's actual HTTP form, OTLP, cross-tenant predicates and JSON results offline."""
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs
+    from scripts import smoke_tinybird
+
+    chdb = pytest.importorskip("chdb")
+    fields = {tb.TRACES: SPAN_FIELDS, tb.SIGNALS: SIGNAL_FIELDS}
+    with chdb.session.Session() as db:
+        for table, mapping in fields.items():
+            columns = ", ".join(name+" "+kind for name, kind in mapping.items())
+            db.query(f"CREATE TABLE {table} (Workspace String, EventTime DateTime, {columns}) ENGINE=Memory")
+
+        async def answer(request):
+            if request.url.path.endswith("events"):
+                assert request.headers["authorization"] == "Bearer " + __import__("os").environ["TINYBIRD_WRITE_TOKEN"]
+                name = request.url.params["name"]
+                lines = request.content.splitlines()
+                for raw in lines:
+                    row = json.loads(raw)
+                    values = (row["Workspace"], row["EventTime"], *(row[key] for key in fields[name]))
+                    db.query(f"INSERT INTO {name} VALUES " + repr(values))
+                return httpx.Response(200, json={"successful_rows": len(lines)})
+            assert request.headers["authorization"] == "Bearer " + __import__("os").environ["TINYBIRD_READ_TOKEN"]
+            sql = parse_qs(request.content.decode())["q"][0]
+            return httpx.Response(200, json=json.loads(str(db.query(sql))))
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **args: client(transport=httpx.MockTransport(answer), **args))
+        asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=False, approved_write=True)))

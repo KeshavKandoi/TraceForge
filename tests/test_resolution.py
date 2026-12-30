@@ -212,6 +212,10 @@ def test_continuous_learning_lifecycle_and_retrieval_accuracy(monkeypatch):
         ).json()
         assert after_reject["items"] == []
         assert after_reject["excluded"]["stale"] == 1
+        # Replaying a still-valid receipt must not erase an intervening rejection.
+        replay = client.post(inc_path, json=submitted)
+        assert replay.status_code == 409
+
 
 
 

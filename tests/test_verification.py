@@ -25,3 +25,33 @@ def test_snapshot(monkeypatch):
     assert before != after and b"a=2" in pack(after)
     with pytest.raises(ValueError):
         snapshot("a" * 40, dict(patch, original="a=0\n"))
+
+
+def test_receipt_matches_reviewed_patch(monkeypatch):
+    import hashlib
+    import attestations
+    from scripts.verify_candidate import issue_receipt
+
+    monkeypatch.setenv("TRACEFORGE_VERIFIER_SECRET", "a" * 48)
+    claims = dict(patch_diff="reviewed", verification_level="behaviorally_verified")
+    result = dict(revision="a" * 40, image="sha256:" + "b" * 64,
+                  diff_sha256=hashlib.sha256(b"reviewed").hexdigest(),
+                  verification_level="behaviorally_verified")
+    receipt = issue_receipt(result, "tenant", "incident", claims)
+    assert attestations.check("tenant", "incident", dict(claims, receipt=receipt))
+    assert not attestations.check("other", "incident", dict(claims, receipt=receipt))
+    with pytest.raises(ValueError):
+        issue_receipt(result, "tenant", "incident", dict(claims, patch_diff="changed"))
+    with pytest.raises(ValueError):
+        issue_receipt(dict(result, verification_level="verification_failed"), "tenant", "incident", claims)
+
+
+def test_reviewed_javascript_diff_is_bound_to_bytes():
+    from scripts.verify_candidate import apply_change
+
+    files = {"a.js": b"let x = 1;\n"}
+    candidate = dict(path="a.js", line=1, original="let x = 1;", proposed="let x = 2;",
+                     diff="--- a/a.js\n+++ b/a.js\n@@ -1,1 +1,1 @@\n-let x = 1;\n+let x = 2;\n")
+    assert apply_change(files, candidate)[1]["a.js"] == b"let x = 2;\n"
+    with pytest.raises(ValueError):
+        apply_change(files, dict(candidate, proposed="let x = 3;"))

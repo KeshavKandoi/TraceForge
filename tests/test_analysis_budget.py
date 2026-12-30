@@ -495,7 +495,9 @@ def test_overview_single_flight_cache_refresh_and_workspace_isolation(monkeypatc
     @asynccontextmanager
     async def database():
         async def execute(*_args):
-            return SimpleNamespace(rowcount=1)
+            async def fetchone():
+                return ("fixture-signature", {})
+            return SimpleNamespace(rowcount=1, fetchone=fetchone)
         yield SimpleNamespace(execute=execute)
 
     monkeypatch.setattr(intelligence.accounts, "database", database)
