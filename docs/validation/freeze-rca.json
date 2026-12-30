@@ -1,0 +1,8 @@
+{
+  "digests": {
+    "intelligence": "0f8a48c647afe31cab22043b89f5eb4b4e21b32e730d6f16ea01137b43f5612a",
+    "evidence": "f68879480b2593c8bc20941f858ec82a0fb20942f276e35180518f21236ad08a",
+    "investigation": "8438212a648feb7a0978718f741a45c6346aa26127668a335e3fd3623eeb042a"
+  },
+  "policy": "Treat entry-affected failure leaves as hypotheses. Score temporal ranked list, report unique decision separately. Keep graph as incumbent unless a challenger improves recall and controls without any fault-family regression."
+}

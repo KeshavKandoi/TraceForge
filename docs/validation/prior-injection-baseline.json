@@ -1,0 +1,1964 @@
+{
+  "graph": {
+    "recall_at_1": 1.0,
+    "recall_at_3": 1.0,
+    "all_causes_coverage_at_3": 1.0,
+    "mrr": 1.0,
+    "controls": 56,
+    "positive": 56,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 1.0,
+    "false_positives": 0,
+    "abstentions": 56,
+    "decision_coverage": 0.5,
+    "latency_ms": {
+      "500": 0.055208,
+      "950": 0.112542,
+      "990": 0.207875,
+      "995": 0.933375
+    },
+    "families": {
+      "cascade": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "concurrency": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "memory": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "transaction": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "pool": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "release": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "parallel": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      }
+    },
+    "rows": [
+      {
+        "family": "cascade",
+        "trial": 0,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 1,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 2,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 3,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 4,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 5,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 6,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 7,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 0,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 1,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 2,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 3,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 4,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 5,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 6,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 7,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 0,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 1,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 2,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 3,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 4,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 5,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 6,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 7,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 0,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 1,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 2,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 3,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 4,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 5,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 6,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 7,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 0,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 1,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 2,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 3,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 4,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 5,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 6,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 7,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 0,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 1,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 2,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 3,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 4,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 5,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 6,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 7,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 0,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 1,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 2,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 3,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 4,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 5,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 6,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 7,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      }
+    ]
+  },
+  "temporal_verdict": {
+    "recall_at_1": 1.0,
+    "recall_at_3": 1.0,
+    "all_causes_coverage_at_3": 1.0,
+    "mrr": 1.0,
+    "controls": 56,
+    "positive": 56,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "fpr": 0.0,
+    "correct_abstention": 1.0,
+    "abstention_precision": 1.0,
+    "false_positives": 0,
+    "abstentions": 56,
+    "decision_coverage": 0.5,
+    "latency_ms": {
+      "500": 0.054375,
+      "950": 0.090667,
+      "990": 0.114916,
+      "995": 0.155333
+    },
+    "families": {
+      "cascade": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "concurrency": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "memory": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "transaction": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "pool": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "release": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      },
+      "parallel": {
+        "failures": 8,
+        "correct": 8,
+        "controls": 8,
+        "false_positives": 0
+      }
+    },
+    "rows": [
+      {
+        "family": "cascade",
+        "trial": 0,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 1,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 2,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 3,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 4,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 5,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 6,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "cascade",
+        "trial": 7,
+        "expected": [
+          "archive"
+        ],
+        "ranked": [
+          "archive"
+        ]
+      },
+      {
+        "family": "cascade",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 0,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 1,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 2,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 3,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 4,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 5,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 6,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "concurrency",
+        "trial": 7,
+        "expected": [
+          "counter"
+        ],
+        "ranked": [
+          "counter"
+        ]
+      },
+      {
+        "family": "concurrency",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 0,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 1,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 2,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 3,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 4,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 5,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 6,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "memory",
+        "trial": 7,
+        "expected": [
+          "indexer"
+        ],
+        "ranked": [
+          "indexer"
+        ]
+      },
+      {
+        "family": "memory",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 0,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 1,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 2,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 3,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 4,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 5,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 6,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "transaction",
+        "trial": 7,
+        "expected": [
+          "inventory"
+        ],
+        "ranked": [
+          "inventory"
+        ]
+      },
+      {
+        "family": "transaction",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 0,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 1,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 2,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 3,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 4,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 5,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 6,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "pool",
+        "trial": 7,
+        "expected": [
+          "sessions"
+        ],
+        "ranked": [
+          "sessions"
+        ]
+      },
+      {
+        "family": "pool",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 0,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 1,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 2,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 3,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 4,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 5,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 6,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "release",
+        "trial": 7,
+        "expected": [
+          "pricing"
+        ],
+        "ranked": [
+          "pricing"
+        ]
+      },
+      {
+        "family": "release",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 0,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 0,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 1,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 1,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 2,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 2,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 3,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 3,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 4,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 4,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 5,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 5,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 6,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "price",
+          "decoder"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 6,
+        "expected": [],
+        "ranked": []
+      },
+      {
+        "family": "parallel",
+        "trial": 7,
+        "expected": [
+          "decoder",
+          "price"
+        ],
+        "ranked": [
+          "decoder",
+          "price"
+        ]
+      },
+      {
+        "family": "parallel",
+        "trial": 7,
+        "expected": [],
+        "ranked": []
+      }
+    ]
+  }
+}
