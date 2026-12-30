@@ -16,6 +16,11 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
   }
   if (endpoint.startsWith("advisor/") && request.headers.get("x-traceforge-consent") === "diagnostic-rule-ids") {
     headers.set("x-traceforge-consent", "diagnostic-rule-ids");
+    for (const field of ["provider", "model", "provider-key"]) {
+      const name = "x-traceforge-" + field;
+      const value = request.headers.get(name);
+      if (value) headers.set(name, value);
+    }
   }
   if (body !== undefined) headers.set("Content-Type", "application/json");
   const timeout = AbortSignal.timeout(endpoint.startsWith("auth/") && request.method === "POST" ? 25_000 : 12_000);
