@@ -255,7 +255,8 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
   const requestConfig = useRef<{path: string; revision: number; token: string}>(null);
   useEffect(() => {
     if (!demo && !history.state?.traceforgeWorkspace?.list) {
-      setPaused(localStorage.getItem("traceforge-live-paused") === "1");
+      const preference = localStorage.getItem("traceforge-live-paused");
+      setPaused(preference === null ? process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird" : preference === "1");
     }
   }, [demo]);
   useEffect(() => {
@@ -284,7 +285,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     setRefreshError("");
     let checkStorage = initial;
     return liveRefresh(demo || paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 :
-      process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird" ? 300000 : refreshIntervals[page], async signal => {
+      process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird" ? 1800000 : refreshIntervals[page], async signal => {
       try {
         const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
         const response = await request(path, options);
@@ -872,14 +873,14 @@ function TraceInvestigation({ detail, token, selected, onSelect, onBack, enabled
       <button className="accent" disabled={busy} onClick={() => void run()}>{busy ? (demo ? "Loading investigation…" : "Analyzing…") : demo ? "View trace investigation" : error || result?.partial_reasons?.length || result?.model?.state === "training_failed" ? "Retry analysis" : "Analyze trace"}</button>
       {error && <p role="alert">{error}</p>}
     </section>}
-    {!demo && <Signals key={token} token={token} trace={detail.trace_id} onTrace={(_, span) => {
+    {!demo && <Signals key={detail.trace_id + token} token={token} detail={detail} trace={detail.trace_id} onTrace={(_, span) => {
       const recorded = timing.byId.get(span);
       if (recorded) onSelect(recorded);
       else setError("The referenced span is absent from the retained trace.");
     }}/>}
     {!demo && enabled && <Advisor trace={detail.trace_id} ids={Array.from(new Set(detail.evidence?.flatMap(row => row.checks?.map(check => check.rule) ?? [])))}/>}
     {!demo && <SourceReview key={token} token={token}
-      frames={Array.from(new Set(detail.evidence?.flatMap(item => Object.values(item.errors).flatMap(error => error.frames)))).filter(frame => frame.includes(".py:")).slice(0, 8)}/>}
+      frames={Array.from(new Set(detail.evidence?.flatMap(item => Object.values(item.errors).flatMap(error => error.frames)))).filter(frame => /\.(?:py|[mc]?js|ts):/.test(frame)).slice(0, 8)}/>}
     {detail.evidence && <section className="panel">
       <h3>Failure hypotheses</h3>
       {!detail.evidence.length && <p>No failed spans in this sample. An exception may have been handled.</p>}
