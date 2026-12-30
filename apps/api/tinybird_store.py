@@ -9,6 +9,7 @@ import math
 import os
 import re
 import time
+import sqlite3
 
 import httpx
 from fastapi import HTTPException
@@ -122,6 +123,13 @@ class Tinybird:
         self.pending = {}
         self.flights = {}
         self.reset()
+        self.journal = None
+        directory = os.getenv("TINYBIRD_STATE_DIR")
+        if directory:
+            from local_state import Journal
+            pin = hashlib.sha256((self.url+"|"+self.writer+"|"+TRACES+"|"+SIGNALS).encode()).hexdigest()
+            self.journal = Journal(directory, pin)
+            self.usage["attempts"] = self.journal.reserve("",self.limit,self.tenant_limit,False)[1]
 
     def reset(self):
         self.day = datetime.now(timezone.utc).date()
@@ -133,6 +141,23 @@ class Tinybird:
             self.reset()
         return dict(backend="tinybird", day=str(self.day), budget=self.limit,
                     remaining=self.limit-self.usage["attempts"], **self.usage)
+
+    async def reserve(self, tenant, kind):
+        if not self.journal:
+            self.charge(tenant,kind)
+            return
+        self.report()
+        try:
+            granted, used, spent = await asyncio.to_thread(
+                self.journal.reserve, tenant, self.limit, self.tenant_limit)
+        except (OSError, sqlite3.Error):
+            raise HTTPException(503, "Telemetry budget storage unavailable") from None
+        self.usage["attempts"] = max(used,self.usage["attempts"])
+        self.tenants[tenant] = max(spent,self.tenants[tenant])
+        if not granted:
+            self.usage["refused"] += 1
+            raise HTTPException(429,"Shared telemetry allowance unavailable")
+        self.usage[kind] += 1
 
     def charge(self, tenant, kind):
         if self.report()["remaining"] <= 0 or self.tenants[tenant] >= self.tenant_limit:
@@ -153,7 +178,7 @@ class Tinybird:
         for attempt in range(3):
             if time.monotonic() < getattr(self, "resume_after", 0):
                 raise HTTPException(429, "Tinybird requested a pause")
-            self.charge(tenant, "writes" if writing else "reads")
+            await self.reserve(tenant, "writes" if writing else "reads")
             try:
                 async with client.stream("POST", self.url+endpoint, headers=headers, **options,
                                          timeout=6, follow_redirects=False) as response:
@@ -181,6 +206,8 @@ class Tinybird:
                         delay = response.headers.get("Retry-After", "")
                         if delay.isdecimal() and 0 < len(delay) <= 8 and int(delay):
                             self.resume_after = time.monotonic() + min(int(delay), 86400)
+                            if self.journal:
+                                await asyncio.to_thread(self.journal.throttle,min(int(delay),86400))
                             raise HTTPException(429, "Tinybird requested a pause")
                     elif writing or response.status_code not in (502, 503, 504):
                         break
@@ -228,6 +255,47 @@ class Tinybird:
         self.in_progress[digest] = pending[2]
         return await asyncio.shield(pending[2])
 
+    async def deliver(self, client, job):
+        _, tenant, source, data, _, _ = job
+        accepted = False
+        try:
+            if source not in {TRACES,SIGNALS}:
+                raise HTTPException(503,"Unknown durable telemetry source")
+            accepted = await self.send(client, tenant, source, data)
+            return accepted
+        finally:
+            await asyncio.to_thread(self.journal.finish, job, accepted)
+
+    async def recover(self, client):
+        """A single background consumer per process. No network while idle or paused."""
+        while True:
+            try:
+                if self.report()["remaining"] and time.monotonic() >= getattr(self,"resume_after",0):
+                    job = await asyncio.to_thread(self.journal.claim)
+                    if job:
+                        async with self.writes:
+                            await self.deliver(client, job)
+                        self.usage["restored"] += 1
+            except (HTTPException, OSError, sqlite3.Error, TimeoutError):
+                self.usage["deferred"] += 1
+            await asyncio.sleep(5)
+
+    async def dispatch(self, client, tenant, source, data):
+        if not self.journal:
+            return await self.send(client, tenant, source, data)
+        try:
+            key, accepted = await asyncio.to_thread(self.journal.enqueue,tenant,source,data,self.days)
+            if accepted:
+                return True
+            job = await asyncio.to_thread(self.journal.claim,key)
+            if not job:
+                raise HTTPException(503, "Telemetry delivery pending")
+            return await self.deliver(client,job)
+        except BufferError:
+            raise HTTPException(429,"Durable telemetry capacity reached") from None
+        except (sqlite3.Error, OSError):
+            raise HTTPException(503,"Local delivery storage unavailable") from None
+
     async def flush(self, client, key, pending):
         tenant, source = key
         accepted = False
@@ -237,7 +305,7 @@ class Tinybird:
                 if self.pending.get(key) is pending:
                     del self.pending[key]
                 async with self.writes:
-                    accepted = await self.send(client, tenant, source, b"\n".join(pending[1]))
+                    accepted = await self.dispatch(client, tenant, source, b"\n".join(pending[1]))
             return accepted
         except TimeoutError:
             raise HTTPException(503, "Telemetry write deadline exceeded") from None
