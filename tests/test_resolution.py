@@ -236,3 +236,24 @@ def test_receipt_is_bound_to_report_workspace_and_incident(monkeypatch):
     assert not attestations.check("first","item",claim.copy())
     monkeypatch.setattr(time, "time", lambda: fields["issued"] + 90000)
     assert not attestations.check("first","item",report.copy())
+
+
+@pytest.mark.skipif(not os.getenv("TF_DISPOSABLE_PG"), reason="Only run against disposable PostgreSQL")
+def test_one_burn_notice_per_workspace_across_connections(monkeypatch):
+    import accounts
+    from intelligence_api import initialize_storage,burn_transition
+    async def simulate():
+        await initialize_storage(accounts.database)
+        async def change(team, active):
+            async with accounts.database() as db:
+                return await burn_transition(db,team,"cart",active)
+        assert not await change("new-owner",False)
+        results=await asyncio.gather(*(change("new-owner",True) for _ in range(4)))
+        assert sum(results)==1
+        assert await change("other-owner",True)
+        assert not await change("new-owner",True)
+        assert await change("new-owner",False)
+        assert not await change("new-owner",False)
+        assert await change("new-owner",True)
+    monkeypatch.setenv("DATABASE_URL",os.environ["TF_DISPOSABLE_PG"])
+    asyncio.run(simulate())
