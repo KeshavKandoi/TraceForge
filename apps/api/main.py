@@ -637,12 +637,16 @@ async def advise(trace_id: str, request: Request, response: Response):
     user_override = None
     user_key = request.headers.get("x-traceforge-provider-key")
     user_provider = request.headers.get("x-traceforge-provider")
-    if user_key and user_provider:
+    if user_key or user_provider or request.headers.get("x-traceforge-model"):
+        if not (user_key and user_provider and request.headers.get("x-traceforge-model")):
+            raise HTTPException(422, "Incomplete provider settings")
         user_override = {
             "provider": user_provider,
             "model": request.headers.get("x-traceforge-model") or "gpt-4o-mini",
             "key": user_key,
         }
+        if not advisor.validate_user_config(user_override):
+            raise HTTPException(422, "Invalid provider settings")
     return await advisor.investigate(
         request.app.state.client,
         request.state.workspace,
@@ -682,6 +686,7 @@ async def knowledge_catalog(q: Annotated[str, Query(max_length=128)] = "", verif
     return {
         "total_entries": summary["total_entries"],
         "verified_count": summary["verified_count"],
+        "verification_scope": "Rule examples and control fixtures. No automated proof of incident recovery.",
         "documented_only_count": summary["documented_only_count"],
         "target_catalog_size": summary["target_catalog_size"],
         "items": entries,
