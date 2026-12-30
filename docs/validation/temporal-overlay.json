@@ -1,0 +1,101 @@
+{
+  "graph": {
+    "positive": 24,
+    "controls": 6,
+    "recall_at_1": 0.8333333333333334,
+    "recall_at_3": 1.0,
+    "mrr": 0.9166666666666666,
+    "fp_controls": 6,
+    "fpr": 1.0,
+    "precision": 0.6666666666666666,
+    "recall": 0.8333333333333334,
+    "f1": 0.7407407407407407,
+    "latency_ms": {
+      "500": 0.024583,
+      "950": 0.143375,
+      "990": 0.164458,
+      "995": 0.164458
+    }
+  },
+  "local": {
+    "positive": 24,
+    "controls": 6,
+    "recall_at_1": 0.75,
+    "recall_at_3": 1.0,
+    "mrr": 0.875,
+    "fp_controls": 0,
+    "fpr": 0.0,
+    "precision": 0.75,
+    "recall": 0.75,
+    "f1": 0.75,
+    "latency_ms": {
+      "500": 0.007541,
+      "950": 0.019792,
+      "990": 0.49325,
+      "995": 0.49325
+    }
+  },
+  "enhanced": {
+    "positive": 24,
+    "controls": 6,
+    "recall_at_1": 1.0,
+    "recall_at_3": 1.0,
+    "mrr": 1.0,
+    "fp_controls": 0,
+    "fpr": 0.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "latency_ms": {
+      "500": 0.105458,
+      "950": 0.237875,
+      "990": 0.314083,
+      "995": 0.314083
+    }
+  },
+  "temporal": {
+    "positive": 24,
+    "controls": 6,
+    "recall_at_1": 0.375,
+    "recall_at_3": 0.375,
+    "mrr": 0.375,
+    "fp_controls": 0,
+    "fpr": 0.0,
+    "precision": 0.75,
+    "recall": 0.375,
+    "f1": 0.5,
+    "latency_ms": {
+      "500": 0.030708,
+      "950": 0.081833,
+      "990": 0.513833,
+      "995": 0.513833
+    }
+  },
+  "scope": "Local SDK replay. Known split reused. Percentile keys in tenths of a percent.",
+  "concurrency": 4,
+  "throughput": 27139.29093433992,
+  "cpu_seconds": 0.011012000000000008,
+  "peak_rss_bytes": 26378240,
+  "drift": {
+    "steady": {
+      "detected": 0,
+      "trials": 50,
+      "median_samples_after_start": null
+    },
+    "transient": {
+      "detected": 0,
+      "trials": 50,
+      "median_samples_after_start": null
+    },
+    "step": {
+      "detected": 50,
+      "trials": 50,
+      "median_samples_after_start": 2.0
+    },
+    "drift": {
+      "detected": 50,
+      "trials": 50,
+      "median_samples_after_start": 5.0
+    }
+  }
+}

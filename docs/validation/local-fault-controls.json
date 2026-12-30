@@ -1,0 +1,4259 @@
+{
+  "scope": "Independent local injections, three faults and one recovered control, ten permutations each. No production traffic.",
+  "scores": {
+    "graph": {
+      "positive": 30,
+      "controls": 10,
+      "recall_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "fp_controls": 10,
+      "fpr": 1.0,
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1": 0.8571428571428571,
+      "latency_ms": {
+        "500": 0.034625,
+        "950": 0.053542,
+        "990": 0.109,
+        "995": 0.109
+      }
+    },
+    "local": {
+      "positive": 30,
+      "controls": 10,
+      "recall_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "fp_controls": 0,
+      "fpr": 0.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "latency_ms": {
+        "500": 0.012292,
+        "950": 0.017375,
+        "990": 0.328667,
+        "995": 0.328667
+      }
+    },
+    "enhanced": {
+      "positive": 30,
+      "controls": 10,
+      "recall_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "fp_controls": 0,
+      "fpr": 0.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "latency_ms": {
+        "500": 0.223958,
+        "950": 0.24925,
+        "990": 0.336792,
+        "995": 0.336792
+      }
+    },
+    "temporal": {
+      "positive": 30,
+      "controls": 10,
+      "recall_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "mrr": 1.0,
+      "fp_controls": 0,
+      "fpr": 0.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "latency_ms": {
+        "500": 0.040916,
+        "950": 0.047333,
+        "990": 0.076084,
+        "995": 0.076084
+      }
+    }
+  },
+  "records": [
+    {
+      "spans": [
+        {
+          "span_id": "d6a74dbe3e572e0f",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759391363000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759396465000",
+          "duration_ms": 5.102
+        },
+        {
+          "span_id": "fe5d4775d23b9e69",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759391373000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759396464000",
+          "duration_ms": 5.091
+        },
+        {
+          "span_id": "8d62d7778090c4bd",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759391366000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759391372000",
+          "duration_ms": 0.006
+        },
+        {
+          "span_id": "3eff111c2974bcb6",
+          "parent_id": "8d62d7778090c4bd",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759391368000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759391369000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "d525350f3b3cff92",
+          "parent_id": "fe5d4775d23b9e69",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759391374000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759396461000",
+          "duration_ms": 5.087
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "d6a74dbe3e572e0f",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759396487000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759396503000",
+          "duration_ms": 0.016
+        },
+        {
+          "span_id": "fe5d4775d23b9e69",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759396493000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759396503000",
+          "duration_ms": 0.01
+        },
+        {
+          "span_id": "8d62d7778090c4bd",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759396489000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759396492000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "3eff111c2974bcb6",
+          "parent_id": "8d62d7778090c4bd",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759396491000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759396492000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "d525350f3b3cff92",
+          "parent_id": "fe5d4775d23b9e69",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759396494000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759396501000",
+          "duration_ms": 0.007
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "d6a74dbe3e572e0f",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759396516000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759400716000",
+          "duration_ms": 4.2
+        },
+        {
+          "span_id": "fe5d4775d23b9e69",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759396519000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759400713000",
+          "duration_ms": 4.194
+        },
+        {
+          "span_id": "8d62d7778090c4bd",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759396517000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759396519000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "3eff111c2974bcb6",
+          "parent_id": "8d62d7778090c4bd",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759396518000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759396518000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "d525350f3b3cff92",
+          "parent_id": "fe5d4775d23b9e69",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759396520000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759400711000",
+          "duration_ms": 4.191
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "d6a74dbe3e572e0f",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759400731000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401038000",
+          "duration_ms": 0.307
+        },
+        {
+          "span_id": "fe5d4775d23b9e69",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759400736000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401038000",
+          "duration_ms": 0.302
+        },
+        {
+          "span_id": "8d62d7778090c4bd",
+          "parent_id": "d6a74dbe3e572e0f",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759400733000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759400735000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "3eff111c2974bcb6",
+          "parent_id": "8d62d7778090c4bd",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759400734000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759400734000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "d525350f3b3cff92",
+          "parent_id": "fe5d4775d23b9e69",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759400737000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401037000",
+          "duration_ms": 0.3
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "b4fbdaaeca276a14",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759401052000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759401185000",
+          "duration_ms": 0.133
+        },
+        {
+          "span_id": "12006cb03dcdec1a",
+          "parent_id": "00f65319ea32ab2d",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759401056000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759401182000",
+          "duration_ms": 0.126
+        },
+        {
+          "span_id": "e2971eb6d7a5daed",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759401053000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401054000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "00f65319ea32ab2d",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759401055000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759401183000",
+          "duration_ms": 0.128
+        },
+        {
+          "span_id": "43fcc28e38acb886",
+          "parent_id": "e2971eb6d7a5daed",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759401053000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401054000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "b4fbdaaeca276a14",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759401198000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759401207000",
+          "duration_ms": 0.009
+        },
+        {
+          "span_id": "12006cb03dcdec1a",
+          "parent_id": "00f65319ea32ab2d",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759401202000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759401205000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "e2971eb6d7a5daed",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759401199000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401201000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "00f65319ea32ab2d",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759401201000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759401206000",
+          "duration_ms": 0.005
+        },
+        {
+          "span_id": "43fcc28e38acb886",
+          "parent_id": "e2971eb6d7a5daed",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759401200000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401200000",
+          "duration_ms": 0.0
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "b4fbdaaeca276a14",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759401221000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759405268000",
+          "duration_ms": 4.047
+        },
+        {
+          "span_id": "12006cb03dcdec1a",
+          "parent_id": "00f65319ea32ab2d",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759401224000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759405266000",
+          "duration_ms": 4.042
+        },
+        {
+          "span_id": "e2971eb6d7a5daed",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759401222000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401223000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "00f65319ea32ab2d",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759401224000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759405267000",
+          "duration_ms": 4.043
+        },
+        {
+          "span_id": "43fcc28e38acb886",
+          "parent_id": "e2971eb6d7a5daed",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759401223000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759401223000",
+          "duration_ms": 0.0
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "b4fbdaaeca276a14",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759405281000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405307000",
+          "duration_ms": 0.026
+        },
+        {
+          "span_id": "12006cb03dcdec1a",
+          "parent_id": "00f65319ea32ab2d",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759405285000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405306000",
+          "duration_ms": 0.021
+        },
+        {
+          "span_id": "e2971eb6d7a5daed",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759405282000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405284000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "00f65319ea32ab2d",
+          "parent_id": "b4fbdaaeca276a14",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759405284000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405306000",
+          "duration_ms": 0.022
+        },
+        {
+          "span_id": "43fcc28e38acb886",
+          "parent_id": "e2971eb6d7a5daed",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759405282000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405283000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "12fcd459a89a1e03",
+          "parent_id": "b8ab068fea335b9c",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759405325000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759405429000",
+          "duration_ms": 0.104
+        },
+        {
+          "span_id": "b8ab068fea335b9c",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759405325000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759405430000",
+          "duration_ms": 0.105
+        },
+        {
+          "span_id": "da6baa288cfe33bc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759405318000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759405431000",
+          "duration_ms": 0.113
+        },
+        {
+          "span_id": "f957eb571f1dc17e",
+          "parent_id": "906c1892202b577f",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759405320000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405320000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "906c1892202b577f",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759405319000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405321000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "12fcd459a89a1e03",
+          "parent_id": "b8ab068fea335b9c",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759405452000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759405454000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "b8ab068fea335b9c",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759405451000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759405455000",
+          "duration_ms": 0.004
+        },
+        {
+          "span_id": "da6baa288cfe33bc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759405443000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759405456000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "f957eb571f1dc17e",
+          "parent_id": "906c1892202b577f",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759405450000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405450000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "906c1892202b577f",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759405444000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405451000",
+          "duration_ms": 0.007
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "12fcd459a89a1e03",
+          "parent_id": "b8ab068fea335b9c",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759405469000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759409504000",
+          "duration_ms": 4.035
+        },
+        {
+          "span_id": "b8ab068fea335b9c",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759405469000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759409505000",
+          "duration_ms": 4.036
+        },
+        {
+          "span_id": "da6baa288cfe33bc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759405466000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759409506000",
+          "duration_ms": 4.04
+        },
+        {
+          "span_id": "f957eb571f1dc17e",
+          "parent_id": "906c1892202b577f",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759405467000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405468000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "906c1892202b577f",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759405467000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759405468000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "12fcd459a89a1e03",
+          "parent_id": "b8ab068fea335b9c",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759409524000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409539000",
+          "duration_ms": 0.015
+        },
+        {
+          "span_id": "b8ab068fea335b9c",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759409523000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409540000",
+          "duration_ms": 0.017
+        },
+        {
+          "span_id": "da6baa288cfe33bc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759409520000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409540000",
+          "duration_ms": 0.02
+        },
+        {
+          "span_id": "f957eb571f1dc17e",
+          "parent_id": "906c1892202b577f",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759409522000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409522000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "906c1892202b577f",
+          "parent_id": "da6baa288cfe33bc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759409521000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409523000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "f7a0e30bd04b41eb",
+          "parent_id": "f89d27c313095fef",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759409554000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409554000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "f89d27c313095fef",
+          "parent_id": "abb6351797b9be1b",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759409553000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409555000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "bc40023162f275aa",
+          "parent_id": "abb6351797b9be1b",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759409555000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759409659000",
+          "duration_ms": 0.104
+        },
+        {
+          "span_id": "2ef607e8f2cb8f2d",
+          "parent_id": "bc40023162f275aa",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759409556000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759409658000",
+          "duration_ms": 0.102
+        },
+        {
+          "span_id": "abb6351797b9be1b",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759409552000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759409660000",
+          "duration_ms": 0.108
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "f7a0e30bd04b41eb",
+          "parent_id": "f89d27c313095fef",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759409675000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409676000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "f89d27c313095fef",
+          "parent_id": "abb6351797b9be1b",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759409674000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409676000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "bc40023162f275aa",
+          "parent_id": "abb6351797b9be1b",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759409677000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759409680000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "2ef607e8f2cb8f2d",
+          "parent_id": "bc40023162f275aa",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759409677000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759409680000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "abb6351797b9be1b",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759409674000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759409681000",
+          "duration_ms": 0.007
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "f7a0e30bd04b41eb",
+          "parent_id": "f89d27c313095fef",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759409693000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409693000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "f89d27c313095fef",
+          "parent_id": "abb6351797b9be1b",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759409692000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759409694000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "bc40023162f275aa",
+          "parent_id": "abb6351797b9be1b",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759409694000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759413122000",
+          "duration_ms": 3.428
+        },
+        {
+          "span_id": "2ef607e8f2cb8f2d",
+          "parent_id": "bc40023162f275aa",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759409695000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759413121000",
+          "duration_ms": 3.426
+        },
+        {
+          "span_id": "abb6351797b9be1b",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759409692000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759413123000",
+          "duration_ms": 3.431
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "f7a0e30bd04b41eb",
+          "parent_id": "f89d27c313095fef",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759413136000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413137000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "f89d27c313095fef",
+          "parent_id": "abb6351797b9be1b",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759413135000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413137000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "bc40023162f275aa",
+          "parent_id": "abb6351797b9be1b",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759413138000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413151000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "2ef607e8f2cb8f2d",
+          "parent_id": "bc40023162f275aa",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759413138000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413151000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "abb6351797b9be1b",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759413135000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413152000",
+          "duration_ms": 0.017
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "4df61c9fa26acfe8",
+          "parent_id": "0f2e294ee1ddc7a1",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759413167000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759413271000",
+          "duration_ms": 0.104
+        },
+        {
+          "span_id": "0f2e294ee1ddc7a1",
+          "parent_id": "0880c017b50ce69c",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759413166000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759413273000",
+          "duration_ms": 0.107
+        },
+        {
+          "span_id": "0880c017b50ce69c",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759413163000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759413273000",
+          "duration_ms": 0.11
+        },
+        {
+          "span_id": "6edec3e094d4915d",
+          "parent_id": "1fb40d3d579bb78b",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759413165000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413165000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "1fb40d3d579bb78b",
+          "parent_id": "0880c017b50ce69c",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759413164000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413166000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "4df61c9fa26acfe8",
+          "parent_id": "0f2e294ee1ddc7a1",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759413294000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759413296000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "0f2e294ee1ddc7a1",
+          "parent_id": "0880c017b50ce69c",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759413293000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759413297000",
+          "duration_ms": 0.004
+        },
+        {
+          "span_id": "0880c017b50ce69c",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759413286000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759413298000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "6edec3e094d4915d",
+          "parent_id": "1fb40d3d579bb78b",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759413292000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413292000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "1fb40d3d579bb78b",
+          "parent_id": "0880c017b50ce69c",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759413287000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413293000",
+          "duration_ms": 0.006
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "4df61c9fa26acfe8",
+          "parent_id": "0f2e294ee1ddc7a1",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759413312000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759417264000",
+          "duration_ms": 3.952
+        },
+        {
+          "span_id": "0f2e294ee1ddc7a1",
+          "parent_id": "0880c017b50ce69c",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759413311000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759417265000",
+          "duration_ms": 3.954
+        },
+        {
+          "span_id": "0880c017b50ce69c",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759413309000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759417266000",
+          "duration_ms": 3.957
+        },
+        {
+          "span_id": "6edec3e094d4915d",
+          "parent_id": "1fb40d3d579bb78b",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759413310000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413311000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "1fb40d3d579bb78b",
+          "parent_id": "0880c017b50ce69c",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759413310000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759413311000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "4df61c9fa26acfe8",
+          "parent_id": "0f2e294ee1ddc7a1",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759417281000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417292000",
+          "duration_ms": 0.011
+        },
+        {
+          "span_id": "0f2e294ee1ddc7a1",
+          "parent_id": "0880c017b50ce69c",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759417281000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417293000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "0880c017b50ce69c",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759417277000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417293000",
+          "duration_ms": 0.016
+        },
+        {
+          "span_id": "6edec3e094d4915d",
+          "parent_id": "1fb40d3d579bb78b",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759417279000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417280000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "1fb40d3d579bb78b",
+          "parent_id": "0880c017b50ce69c",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759417278000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417280000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "618dacdc19013f2e",
+          "parent_id": "11da973740c426f1",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759417310000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759417406000",
+          "duration_ms": 0.096
+        },
+        {
+          "span_id": "09cf1c44122c6d85",
+          "parent_id": "11da973740c426f1",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759417307000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417308000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "862e7b3fe3036d4e",
+          "parent_id": "618dacdc19013f2e",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759417311000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759417402000",
+          "duration_ms": 0.091
+        },
+        {
+          "span_id": "7f0245c9eabc8f06",
+          "parent_id": "09cf1c44122c6d85",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759417307000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417308000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "11da973740c426f1",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759417304000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759417406000",
+          "duration_ms": 0.102
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "618dacdc19013f2e",
+          "parent_id": "11da973740c426f1",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759417421000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759417425000",
+          "duration_ms": 0.004
+        },
+        {
+          "span_id": "09cf1c44122c6d85",
+          "parent_id": "11da973740c426f1",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759417419000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417421000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "862e7b3fe3036d4e",
+          "parent_id": "618dacdc19013f2e",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759417422000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759417424000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "7f0245c9eabc8f06",
+          "parent_id": "09cf1c44122c6d85",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759417420000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417420000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "11da973740c426f1",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759417419000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759417426000",
+          "duration_ms": 0.007
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "618dacdc19013f2e",
+          "parent_id": "11da973740c426f1",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759417445000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759421381000",
+          "duration_ms": 3.936
+        },
+        {
+          "span_id": "09cf1c44122c6d85",
+          "parent_id": "11da973740c426f1",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759417443000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417444000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "862e7b3fe3036d4e",
+          "parent_id": "618dacdc19013f2e",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759417445000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759421380000",
+          "duration_ms": 3.935
+        },
+        {
+          "span_id": "7f0245c9eabc8f06",
+          "parent_id": "09cf1c44122c6d85",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759417444000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759417444000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "11da973740c426f1",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759417442000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759421382000",
+          "duration_ms": 3.94
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "618dacdc19013f2e",
+          "parent_id": "11da973740c426f1",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759421397000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421410000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "09cf1c44122c6d85",
+          "parent_id": "11da973740c426f1",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759421395000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421397000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "862e7b3fe3036d4e",
+          "parent_id": "618dacdc19013f2e",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759421398000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421410000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "7f0245c9eabc8f06",
+          "parent_id": "09cf1c44122c6d85",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759421396000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421396000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "11da973740c426f1",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759421394000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421411000",
+          "duration_ms": 0.017
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "a09c7d17f560e1ef",
+          "parent_id": "abbb090f24111e6e",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759421424000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759421521000",
+          "duration_ms": 0.097
+        },
+        {
+          "span_id": "ba07b3fa9115b264",
+          "parent_id": "abbb090f24111e6e",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759421422000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421424000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "abbb090f24111e6e",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759421422000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759421522000",
+          "duration_ms": 0.1
+        },
+        {
+          "span_id": "d84129d5d0595026",
+          "parent_id": "a09c7d17f560e1ef",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759421425000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759421520000",
+          "duration_ms": 0.095
+        },
+        {
+          "span_id": "cd7750064dc237e0",
+          "parent_id": "ba07b3fa9115b264",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759421423000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421423000",
+          "duration_ms": 0.0
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "a09c7d17f560e1ef",
+          "parent_id": "abbb090f24111e6e",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759421539000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759421547000",
+          "duration_ms": 0.008
+        },
+        {
+          "span_id": "ba07b3fa9115b264",
+          "parent_id": "abbb090f24111e6e",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759421535000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421539000",
+          "duration_ms": 0.004
+        },
+        {
+          "span_id": "abbb090f24111e6e",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759421534000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759421547000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "d84129d5d0595026",
+          "parent_id": "a09c7d17f560e1ef",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759421543000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759421546000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "cd7750064dc237e0",
+          "parent_id": "ba07b3fa9115b264",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759421538000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421538000",
+          "duration_ms": 0.0
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "a09c7d17f560e1ef",
+          "parent_id": "abbb090f24111e6e",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759421561000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759425488000",
+          "duration_ms": 3.927
+        },
+        {
+          "span_id": "ba07b3fa9115b264",
+          "parent_id": "abbb090f24111e6e",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759421559000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421560000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "abbb090f24111e6e",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759421558000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759425489000",
+          "duration_ms": 3.931
+        },
+        {
+          "span_id": "d84129d5d0595026",
+          "parent_id": "a09c7d17f560e1ef",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759421561000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759425487000",
+          "duration_ms": 3.926
+        },
+        {
+          "span_id": "cd7750064dc237e0",
+          "parent_id": "ba07b3fa9115b264",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759421559000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759421560000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "a09c7d17f560e1ef",
+          "parent_id": "abbb090f24111e6e",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759425505000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425519000",
+          "duration_ms": 0.014
+        },
+        {
+          "span_id": "ba07b3fa9115b264",
+          "parent_id": "abbb090f24111e6e",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759425503000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425505000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "abbb090f24111e6e",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759425502000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425519000",
+          "duration_ms": 0.017
+        },
+        {
+          "span_id": "d84129d5d0595026",
+          "parent_id": "a09c7d17f560e1ef",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759425506000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425518000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "cd7750064dc237e0",
+          "parent_id": "ba07b3fa9115b264",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759425504000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425504000",
+          "duration_ms": 0.0
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "88c96e053f3a2987",
+          "parent_id": "d29b8652db47179a",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759425532000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425533000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "9a9e7f65abc703cc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759425531000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759425626000",
+          "duration_ms": 0.095
+        },
+        {
+          "span_id": "69248f67154b041e",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759425534000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759425625000",
+          "duration_ms": 0.091
+        },
+        {
+          "span_id": "6984b1c36f2ae9cc",
+          "parent_id": "69248f67154b041e",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759425534000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759425624000",
+          "duration_ms": 0.09
+        },
+        {
+          "span_id": "d29b8652db47179a",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759425532000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425533000",
+          "duration_ms": 0.001
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "88c96e053f3a2987",
+          "parent_id": "d29b8652db47179a",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759425640000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425640000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "9a9e7f65abc703cc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759425638000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759425646000",
+          "duration_ms": 0.008
+        },
+        {
+          "span_id": "69248f67154b041e",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759425641000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759425645000",
+          "duration_ms": 0.004
+        },
+        {
+          "span_id": "6984b1c36f2ae9cc",
+          "parent_id": "69248f67154b041e",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759425642000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759425644000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "d29b8652db47179a",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759425639000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425641000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "88c96e053f3a2987",
+          "parent_id": "d29b8652db47179a",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759425658000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425658000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "9a9e7f65abc703cc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759425656000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759429610000",
+          "duration_ms": 3.954
+        },
+        {
+          "span_id": "69248f67154b041e",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759425659000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759429609000",
+          "duration_ms": 3.95
+        },
+        {
+          "span_id": "6984b1c36f2ae9cc",
+          "parent_id": "69248f67154b041e",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759425660000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759429608000",
+          "duration_ms": 3.948
+        },
+        {
+          "span_id": "d29b8652db47179a",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759425657000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759425659000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "88c96e053f3a2987",
+          "parent_id": "d29b8652db47179a",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759429625000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429625000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "9a9e7f65abc703cc",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759429623000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429641000",
+          "duration_ms": 0.018
+        },
+        {
+          "span_id": "69248f67154b041e",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759429626000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429641000",
+          "duration_ms": 0.015
+        },
+        {
+          "span_id": "6984b1c36f2ae9cc",
+          "parent_id": "69248f67154b041e",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759429627000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429640000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "d29b8652db47179a",
+          "parent_id": "9a9e7f65abc703cc",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759429624000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429626000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "82af80974400e980",
+          "parent_id": "d51c7ec1756e52fe",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759429654000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429659000",
+          "duration_ms": 0.005
+        },
+        {
+          "span_id": "d51c7ec1756e52fe",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759429653000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429660000",
+          "duration_ms": 0.007
+        },
+        {
+          "span_id": "0b8f161e58157783",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759429662000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759429759000",
+          "duration_ms": 0.097
+        },
+        {
+          "span_id": "25ee29fae24fa16d",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759429653000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759429760000",
+          "duration_ms": 0.107
+        },
+        {
+          "span_id": "8604c13bfebba2b0",
+          "parent_id": "0b8f161e58157783",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759429663000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759429758000",
+          "duration_ms": 0.095
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "82af80974400e980",
+          "parent_id": "d51c7ec1756e52fe",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759429779000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429779000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "d51c7ec1756e52fe",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759429774000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429780000",
+          "duration_ms": 0.006
+        },
+        {
+          "span_id": "0b8f161e58157783",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759429781000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759429784000",
+          "duration_ms": 0.003
+        },
+        {
+          "span_id": "25ee29fae24fa16d",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759429773000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759429785000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "8604c13bfebba2b0",
+          "parent_id": "0b8f161e58157783",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759429781000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759429783000",
+          "duration_ms": 0.002
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "82af80974400e980",
+          "parent_id": "d51c7ec1756e52fe",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759429803000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429803000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "d51c7ec1756e52fe",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759429802000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759429804000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "0b8f161e58157783",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759429804000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759433749000",
+          "duration_ms": 3.945
+        },
+        {
+          "span_id": "25ee29fae24fa16d",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759429801000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759433749000",
+          "duration_ms": 3.948
+        },
+        {
+          "span_id": "8604c13bfebba2b0",
+          "parent_id": "0b8f161e58157783",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759429805000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759433747000",
+          "duration_ms": 3.942
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "82af80974400e980",
+          "parent_id": "d51c7ec1756e52fe",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759433764000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433765000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "d51c7ec1756e52fe",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759433764000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433766000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "0b8f161e58157783",
+          "parent_id": "25ee29fae24fa16d",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759433766000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433781000",
+          "duration_ms": 0.015
+        },
+        {
+          "span_id": "25ee29fae24fa16d",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759433763000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433782000",
+          "duration_ms": 0.019
+        },
+        {
+          "span_id": "8604c13bfebba2b0",
+          "parent_id": "0b8f161e58157783",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759433767000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433781000",
+          "duration_ms": 0.014
+        }
+      ],
+      "expected": []
+    },
+    {
+      "spans": [
+        {
+          "span_id": "26ebb7517bf4c217",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759433795000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433796000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "059313da2c642438",
+          "parent_id": "26ebb7517bf4c217",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759433795000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433796000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "9a3687ed7f495ffd",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759433794000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759433890000",
+          "duration_ms": 0.096
+        },
+        {
+          "span_id": "bc8c3935409bc38b",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759433797000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759433889000",
+          "duration_ms": 0.092
+        },
+        {
+          "span_id": "0ff300241107586e",
+          "parent_id": "bc8c3935409bc38b",
+          "service": "stock",
+          "operation": "writer",
+          "failed": true,
+          "start_ns": "1798637759433797000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": true,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "OperationalError"
+            }
+          ],
+          "end_ns": "1798637759433888000",
+          "duration_ms": 0.091
+        }
+      ],
+      "expected": [
+        "stock"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "26ebb7517bf4c217",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759433904000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433905000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "059313da2c642438",
+          "parent_id": "26ebb7517bf4c217",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759433904000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433905000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "9a3687ed7f495ffd",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759433903000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759433915000",
+          "duration_ms": 0.012
+        },
+        {
+          "span_id": "bc8c3935409bc38b",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759433906000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759433914000",
+          "duration_ms": 0.008
+        },
+        {
+          "span_id": "0ff300241107586e",
+          "parent_id": "bc8c3935409bc38b",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": true,
+          "start_ns": "1798637759433906000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "BadGzipFile"
+            }
+          ],
+          "end_ns": "1798637759433913000",
+          "duration_ms": 0.007
+        }
+      ],
+      "expected": [
+        "storage"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "26ebb7517bf4c217",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759433933000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433934000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "059313da2c642438",
+          "parent_id": "26ebb7517bf4c217",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759433933000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759433934000",
+          "duration_ms": 0.001
+        },
+        {
+          "span_id": "9a3687ed7f495ffd",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": true,
+          "start_ns": "1798637759433932000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759437874000",
+          "duration_ms": 3.942
+        },
+        {
+          "span_id": "bc8c3935409bc38b",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "billing",
+          "operation": "charge",
+          "failed": true,
+          "start_ns": "1798637759433935000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759437873000",
+          "duration_ms": 3.938
+        },
+        {
+          "span_id": "0ff300241107586e",
+          "parent_id": "bc8c3935409bc38b",
+          "service": "inventory",
+          "operation": "wait",
+          "failed": true,
+          "start_ns": "1798637759433935000",
+          "kind": "Server",
+          "exception_observed": true,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 5,
+          "event_names": [
+            "exception"
+          ],
+          "event_attributes": [
+            {
+              "exception.type": "TimeoutError"
+            }
+          ],
+          "end_ns": "1798637759437872000",
+          "duration_ms": 3.937
+        }
+      ],
+      "expected": [
+        "inventory"
+      ]
+    },
+    {
+      "spans": [
+        {
+          "span_id": "26ebb7517bf4c217",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "catalog",
+          "operation": "lookup",
+          "failed": false,
+          "start_ns": "1798637759437888000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759437890000",
+          "duration_ms": 0.002
+        },
+        {
+          "span_id": "059313da2c642438",
+          "parent_id": "26ebb7517bf4c217",
+          "service": "fallback-cache",
+          "operation": "decode",
+          "failed": false,
+          "start_ns": "1798637759437889000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759437889000",
+          "duration_ms": 0.0
+        },
+        {
+          "span_id": "9a3687ed7f495ffd",
+          "parent_id": "",
+          "service": "checkout",
+          "operation": "order",
+          "failed": false,
+          "start_ns": "1798637759437887000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759437903000",
+          "duration_ms": 0.016
+        },
+        {
+          "span_id": "bc8c3935409bc38b",
+          "parent_id": "9a3687ed7f495ffd",
+          "service": "billing",
+          "operation": "charge",
+          "failed": false,
+          "start_ns": "1798637759437890000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759437903000",
+          "duration_ms": 0.013
+        },
+        {
+          "span_id": "0ff300241107586e",
+          "parent_id": "bc8c3935409bc38b",
+          "service": "storage",
+          "operation": "deserialize",
+          "failed": false,
+          "start_ns": "1798637759437891000",
+          "kind": "Server",
+          "exception_observed": false,
+          "database_span": false,
+          "link_spans": [],
+          "link_traces": [],
+          "http_status_class": 2,
+          "end_ns": "1798637759437902000",
+          "duration_ms": 0.011
+        }
+      ],
+      "expected": []
+    }
+  ]
+}

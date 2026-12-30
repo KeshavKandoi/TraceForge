@@ -1,4 +1,42 @@
 {
+  "archive.invalid_gzip": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: BadGzipFile"
+    ],
+    "observed": {
+      "exception_types": [
+        "BadGzipFile"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
+  "archive.invalid_zip": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: BadZipFile"
+    ],
+    "observed": {
+      "exception_types": [
+        "BadZipFile"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
   "async.cleanup_failure": {
     "control": {
       "db_system": "",
@@ -96,6 +134,44 @@
       "has_stacktrace": true
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "config.absent_option": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: NoOptionError"
+    ],
+    "observed": {
+      "exception_types": [
+        "NoOptionError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
+  "config.absent_section": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: NoSectionError"
+    ],
+    "observed": {
+      "exception_types": [
+        "NoSectionError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
   },
   "config.error": {
     "control": {
@@ -406,6 +482,25 @@
     },
     "scope": "local controlled mechanism or simulation"
   },
+  "network.address_format": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: AddressValueError"
+    ],
+    "observed": {
+      "exception_types": [
+        "AddressValueError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
   "node.blocking_event_loop": {
     "control": {
       "db_system": "",
@@ -428,6 +523,25 @@
       ]
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "numeric.invalid_operation": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: InvalidOperation"
+    ],
+    "observed": {
+      "exception_types": [
+        "InvalidOperation"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
   },
   "resilience.cascading_failure": {
     "control": {
@@ -522,6 +636,25 @@
     },
     "scope": "local controlled mechanism or simulation"
   },
+  "runtime.process_timeout": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: TimeoutExpired"
+    ],
+    "observed": {
+      "exception_types": [
+        "TimeoutExpired"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
   "runtime.resource_leak": {
     "control": {
       "db_system": "",
@@ -559,7 +692,8 @@
     "hit": true,
     "matched": [
       "Observed span/request failure",
-      "Exception: ZeroDivisionError"
+      "Exception: ZeroDivisionError",
+      "Stack trace frames present"
     ],
     "observed": {
       "exception_types": [
@@ -569,6 +703,63 @@
       "has_stacktrace": true
     },
     "scope": "local controlled mechanism or simulation"
+  },
+  "storage.directory_as_file": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: IsADirectoryError"
+    ],
+    "observed": {
+      "exception_types": [
+        "IsADirectoryError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
+  "text.invalid_decode": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: UnicodeDecodeError"
+    ],
+    "observed": {
+      "exception_types": [
+        "UnicodeDecodeError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
+  },
+  "text.invalid_encode": {
+    "control": {
+      "exception_types": [],
+      "failed": false
+    },
+    "healthy_rejected": true,
+    "hit": true,
+    "matched": [
+      "Observed span/request failure",
+      "Exception: UnicodeEncodeError"
+    ],
+    "observed": {
+      "exception_types": [
+        "UnicodeEncodeError"
+      ],
+      "failed": true
+    },
+    "scope": "local library failure and successful counterexample"
   },
   "tls.failure": {
     "control": {

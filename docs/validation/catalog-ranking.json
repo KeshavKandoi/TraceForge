@@ -1,4 +1,18 @@
 {
+  "archive.invalid_gzip": {
+    "candidates": [
+      "archive.invalid_gzip"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "archive.invalid_zip": {
+    "candidates": [
+      "archive.invalid_zip"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
   "async.cleanup_failure": {
     "candidates": [
       "async.cleanup_failure"
@@ -24,6 +38,20 @@
   "code.missing_exception_handling": {
     "candidates": [
       "code.missing_exception_handling"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "config.absent_option": {
+    "candidates": [
+      "config.absent_option"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "config.absent_section": {
+    "candidates": [
+      "config.absent_section"
     ],
     "neutral_matches": [],
     "rank": 1
@@ -119,9 +147,23 @@
     "neutral_matches": [],
     "rank": 1
   },
+  "network.address_format": {
+    "candidates": [
+      "network.address_format"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
   "node.blocking_event_loop": {
     "candidates": [
       "node.blocking_event_loop"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "numeric.invalid_operation": {
+    "candidates": [
+      "numeric.invalid_operation"
     ],
     "neutral_matches": [],
     "rank": 1
@@ -154,6 +196,13 @@
     "neutral_matches": [],
     "rank": 1
   },
+  "runtime.process_timeout": {
+    "candidates": [
+      "runtime.process_timeout"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
   "runtime.resource_leak": {
     "candidates": [
       "runtime.resource_leak"
@@ -164,6 +213,27 @@
   "runtime.service_crash": {
     "candidates": [
       "runtime.service_crash"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "storage.directory_as_file": {
+    "candidates": [
+      "storage.directory_as_file"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "text.invalid_decode": {
+    "candidates": [
+      "text.invalid_decode"
+    ],
+    "neutral_matches": [],
+    "rank": 1
+  },
+  "text.invalid_encode": {
+    "candidates": [
+      "text.invalid_encode"
     ],
     "neutral_matches": [],
     "rank": 1

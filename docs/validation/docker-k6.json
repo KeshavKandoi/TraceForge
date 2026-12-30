@@ -1,0 +1,29 @@
+{
+  "scope": "local Docker knowledge route, mock credentials, 512 MiB and .1 CPU",
+  "metrics": {
+    "http_req_duration": {
+      "p(99)": 401.71338,
+      "p(99.5)": 421.82644999999997,
+      "med": 111.1755,
+      "p(95)": 308.70715
+    },
+    "http_reqs": {
+      "count": 160,
+      "rate": 51.94113770569502
+    },
+    "checks": {
+      "rate": 1,
+      "passes": 160,
+      "fails": 0
+    },
+    "vus_max": {
+      "value": 8,
+      "min": 8,
+      "max": 8
+    }
+  },
+  "startup_s": 16.573689125012606,
+  "restart": true,
+  "peak_bytes": 60346368,
+  "post_load_cpu": "0.50%"
+}

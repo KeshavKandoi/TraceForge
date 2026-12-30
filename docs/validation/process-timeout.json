@@ -1,0 +1,45 @@
+{
+  "revision": "d0ac5b278ffd006113380d391bac4beb873c5bc97a389acd8fccdfaf0c802d3e",
+  "diff_sha256": "c488b81f4fda5117f76d669f6a39797e200dc4ff3f389e6132f439fdc8b68743",
+  "pattern": "python.process_timeout",
+  "evidence_rule": "runtime.process_timeout",
+  "baseline": {
+    "syntax": {
+      "exit": 0,
+      "seconds": 0.9067
+    },
+    "static_check": {
+      "exit": 0,
+      "seconds": 0.3768
+    },
+    "reproduction": {
+      "exit": 1,
+      "seconds": 1.0631
+    },
+    "regression": {
+      "exit": 0,
+      "seconds": 0.8158
+    }
+  },
+  "candidate": {
+    "syntax": {
+      "exit": 0,
+      "seconds": 0.3346
+    },
+    "static_check": {
+      "exit": 0,
+      "seconds": 0.3354
+    },
+    "reproduction": {
+      "exit": 0,
+      "seconds": 0.7991
+    },
+    "regression": {
+      "exit": 0,
+      "seconds": 0.6385
+    }
+  },
+  "image": "sha256:14aab015b5fa7c9d19231882bd1ea4caafc7f3b2783b3992137fbc095392255b",
+  "status": "failure reproduced and resolved in fixture",
+  "verification_level": "behaviorally_verified"
+}
