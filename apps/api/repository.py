@@ -22,7 +22,7 @@ SHA = re.compile("[a-f0-9]{40}")
 PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}\.(?:py|[cm]?[jt]sx?)")
 REPO = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
 DELIVERY_ID = re.compile(r"[A-Za-z0-9_.-]{8,128}")
-PROPOSE_JS = Path(__file__).resolve().parents[2] / "scripts" / "propose_fetch.cjs"
+PROPOSE_JS = Path(__file__).resolve().parent.parent.parent / "scripts" / "propose_fetch.cjs"
 capacity = asyncio.Semaphore(2)
 _REPLAY_CACHE: OrderedDict[str, float] = OrderedDict()
 MAX_REPLAY_ENTRIES = 2048
@@ -114,8 +114,9 @@ def propose_for_path(source, path, line, seconds):
     node = shutil.which("node")
     if node and PROPOSE_JS.is_file():
         res = subprocess.run(
-            [node, str(PROPOSE_JS), "--stdin", path, str(line), str(seconds * 1000)],
+            [node, "--max-old-space-size=96", str(PROPOSE_JS), "--stdin", path, str(line), str(seconds * 1000)],
             input=source, text=True, capture_output=True, timeout=5,
+            env={"LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"},
         )
         if res.returncode == 0 and res.stdout.strip():
             return json.loads(res.stdout)
