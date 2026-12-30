@@ -32,6 +32,9 @@ type Finding = Operation & {
   method: string; actionable?: boolean; reason?: string; http_status?: number; anomaly_score: number | null; errors?: number; baseline?: {samples: number; p95: number | null} | null;
 };
 type Overview = {
+  reliability?: { service: string; samples: number; requests_per_second: number; error_fraction: number;
+    p95_ms: number; burn: number; burn_alert: boolean; shift: { state: string }; recovered_in_sample: boolean;
+    affected_operations: string[]; max_services_per_failed_trace: number }[];
   generated_at: string; cache_state: "hit" | "joined" | "computed";
   model: Model; anomaly_trend: { start_ms: number; count: number }[]; investigations: { trace_id: string; description: string }[]; incidents: Incident[]; anomalies: Finding[];
   regressions: (Operation & {metric: string; historical_reference: number; elevated_buckets: number})[];
@@ -351,6 +354,17 @@ export default function Intelligence({ onTrace }: { onTrace: (traceId: string) =
           ["Sustained regressions", canAssessRegressions ? data.regressions.length : "Unavailable"],
         ].map(([label, value]) => <section className="panel metric" key={label}><span>{label}</span><strong>{value}</strong></section>)}
       </div>
+      {!!data.reliability?.length && <section className="panel">
+        <h3>Service health · retained traces · 99.9% objective</h3>
+        <p>Rate is observed traces per second. Burn is the error fraction divided by the allowed 0.1%. Sampling can bias both.</p>
+        {data.reliability.map(row => <details key={row.service}>
+          <summary>{row.service} · {row.requests_per_second.toFixed(3)}/s · {(100*row.error_fraction).toFixed(2)}% errors · p95 {row.p95_ms.toFixed(1)} ms</summary>
+          {row.burn_alert && <p role="alert">High budget burn in both windows</p>}
+          <p>{row.samples} observations · {row.burn}× burn · {row.shift.state.replaceAll("_"," ")}
+            {row.recovered_in_sample && " · Recent sample recovered"}</p>
+          <p>Largest failed trace · {row.max_services_per_failed_trace} services. {row.affected_operations.join(", ")}</p>
+        </details>)}
+      </section>}
       <div className="intelligence-grid">
       <section className="panel">
         <h2>Model readiness</h2>
