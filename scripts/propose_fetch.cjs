@@ -182,11 +182,50 @@ function propose(source, path, line, milliseconds) {
 module.exports = propose;
 if (require.main === module) {
   const [revision, path, line, ms] = process.argv.slice(2);
-  if (revision === "--stdin") {
+  if (revision === "--stdin" || revision === "--flow") {
     const chunks = [];
     process.stdin.on("data", c => chunks.push(c));
     process.stdin.on("end", () => {
       const input = Buffer.concat(chunks).toString("utf8");
+      if (revision === "--flow") {
+        const tree = ts.createSourceFile(path,input,ts.ScriptTarget.Latest,true);
+        if (tree.parseDiagnostics.length) throw Error("Invalid module");
+        const at = n => tree.getLineAndCharacterOfPosition(n).line + 1;
+        const target = Number(line);
+        let scope = tree;
+        const branches = [];
+        function locate(n) {
+          if (at(n.getStart(tree)) > target || at(n.end) < target) return;
+          if (ts.isFunctionLike(n)) {
+            scope=n;
+            branches.length=0;
+          }
+          if (ts.isIfStatement(n)||ts.isTryStatement(n)||ts.isForStatement(n)||
+              ts.isWhileStatement(n)||ts.isSwitchStatement(n)||ts.isConditionalExpression(n)) {
+            branches.push(ts.SyntaxKind[n.kind]);
+          }
+          ts.forEachChild(n, locate);
+        }
+        locate(tree);
+        let exits=0;
+        const calls=new Set();
+        function visit(n) {
+          if (n!==scope && ts.isFunctionLike(n)) return;
+          if (ts.isReturnStatement(n)||ts.isThrowStatement(n)||ts.isBreakStatement(n)) exits++;
+          if (ts.isCallExpression(n) && at(n.getStart(tree))===target) {
+            const callee=n.expression;
+            if (ts.isIdentifier(callee)) calls.add(callee.text);
+            if (ts.isPropertyAccessExpression(callee)) calls.add(callee.name.text);
+          }
+          ts.forEachChild(n,visit);
+        }
+        visit(scope);
+        const id=scope.name || scope.parent?.name;
+        console.log(JSON.stringify({function:id && ts.isIdentifier(id)?id.text.slice(0,96):"anonymous",
+            start:at(scope.getStart(tree)),end:at(scope.end),branches:branches.slice(-10),
+            calls:[...calls].slice(0,12), exits}));
+        return;
+      }
       const candidate = propose(input, path, Number(line), Number(ms));
       console.log(JSON.stringify(candidate));
     });

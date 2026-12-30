@@ -172,6 +172,42 @@ finally:
     yield "async.cleanup_failure",thrown(lambda:asyncio.run(cancel()),has_stacktrace=True)
 
 
+def local_pairs():
+    """Real failures, a corrected input on the same operation and no remote traffic."""
+    import configparser
+    import decimal
+    import gzip
+    import io
+    import ipaddress
+    import tempfile
+    import zipfile
+
+    parser = configparser.ConfigParser()
+    parser.read_string("[local]\nmode=test")
+    def archive(data):
+        with zipfile.ZipFile(io.BytesIO(data)) as reader:
+            return reader.namelist()
+    valid = io.BytesIO()
+    with zipfile.ZipFile(valid,"w") as output:
+        output.writestr("entry","ok")
+    def child(wait):
+        return subprocess.run([sys.executable,"-I","-c","import time; time.sleep(.08)"],
+                              timeout=wait, check=True, capture_output=True).returncode
+    with tempfile.TemporaryDirectory() as directory:
+        file = Path(directory)/"test.txt"
+        file.write_text("ok")
+        yield "runtime.process_timeout",lambda:child(.005),lambda:child(3)==0
+        yield "archive.invalid_zip",lambda:archive(b"bad"),lambda:archive(valid.getvalue())==["entry"]
+        yield "archive.invalid_gzip",lambda:gzip.decompress(b"bad"),lambda:gzip.decompress(gzip.compress(b"ok"))==b"ok"
+        yield "text.invalid_decode",lambda:bytes([255]).decode(),lambda:bytes([255]).decode("latin1")=="ÿ"
+        yield "text.invalid_encode",lambda:"π".encode("ascii"),lambda:"π".encode("utf8").decode()=="π"
+        yield "config.absent_section",lambda:parser.get("absent","mode"),lambda:parser.get("local","mode")=="test"
+        yield "config.absent_option",lambda:parser.get("local","absent"),lambda:parser.get("local","mode")=="test"
+        yield "network.address_format",lambda:ipaddress.IPv4Address("300.1.1.1"),lambda:ipaddress.IPv4Address("127.0.0.1").is_loopback
+        yield "numeric.invalid_operation",lambda:decimal.Decimal("bad"),lambda:decimal.Decimal("2.0")==2
+        yield "storage.directory_as_file",lambda:Path(directory).read_bytes(),lambda:file.read_text()=="ok"
+
+
 def audit():
     entries={entry["id"]:entry for entry in kb.CATALOG}
     reports={}
@@ -183,6 +219,14 @@ def audit():
         blocked=not kb.match_entry(entry,neutral)[0]
         reports[name]=dict(observed=evidence, control=neutral, hit=ok, healthy_rejected=blocked,
                            matched=matched, scope="local controlled mechanism or simulation")
+    for name, trigger, healthy in local_pairs():
+        observation=thrown(trigger)
+        recovered=bool(healthy())
+        ok,_,evidence,_=kb.match_entry(entries[name],observation)
+        neutral=dict(failed=False,exception_types=[])
+        reports[name]=dict(observed=observation, control=neutral, hit=ok,
+                           healthy_rejected=recovered and not kb.match_entry(entries[name],neutral)[0],
+                           matched=evidence, scope="local standard-library failure and corrected input")
     assert reports.keys()==entries.keys()
     return reports
 

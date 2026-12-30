@@ -12,6 +12,14 @@ from verify_candidate import evaluate_snapshots, apply_change
 
 # These fixtures and their test programs are owned by this script. No supplied repository is run.
 PYTHON = [
+    ("import subprocess\ndef probe():\n    return subprocess.run(['worker'], check=True).returncode\n", 3,
+     "assert state.observed.get('timeout') == 5", "assert result == 0 and state.observed['check']",
+     """import subprocess
+observed={}
+def run(argv, **options):
+    observed.update(options)
+    return subprocess.CompletedProcess(argv, 0)
+""", "subject.subprocess.run = state.run; result = subject.probe()"),
     ("def read():\n    fh = open('data.txt')\n    return fh.read()\n", 2,
      "assert state.file.closed", "assert value == 'abc'",
      "import builtins, io\nfile = io.StringIO('abc')\nopen = lambda path:file\n", "subject.open = state.open; value = subject.read()"),

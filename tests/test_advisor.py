@@ -149,3 +149,15 @@ def test_investigate_evidence_validation_adapters_redaction_and_circuit(monkeypa
 
     asyncio.run(run())
 
+
+
+def test_diagnostic_tool_has_closed_vocabulary_and_per_span_refs():
+    import advisor
+    known = next(iter(advisor.ACTIONS))
+    samples = {"evidence":[dict(span_id="a"*16,checks=[dict(rule=known)],support=["exception observed"],
+                                missing=["timeline"],attributes={"db.statement":"sensitive"}),
+                           dict(span_id="b"*16,checks=[dict(rule="invalid")],support=["secret"])]}
+    plan=advisor.local_checks(samples,dict(order=[known],next_check=known))
+    assert len(plan)==1 and plan[0]["check"]==advisor.ACTIONS[known]
+    assert plan[0]["span_ids"]==["a"*16]
+    assert "sensitive" not in str(plan) and "secret" not in str(plan)
