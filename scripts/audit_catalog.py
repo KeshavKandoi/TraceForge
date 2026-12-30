@@ -15,6 +15,7 @@ from threading import Thread
 from contextlib import closing
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"apps/api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import knowledge_base as kb
 
 
@@ -219,7 +220,9 @@ def audit():
         blocked=not kb.match_entry(entry,neutral)[0]
         reports[name]=dict(observed=evidence, control=neutral, hit=ok, healthy_rejected=blocked,
                            matched=matched, scope="local controlled mechanism or simulation")
-    for name, trigger, healthy in local_pairs():
+    from scripts.catalog_faults import controls
+    from itertools import chain
+    for name, trigger, healthy in chain(local_pairs(),controls()):
         observation=thrown(trigger)
         recovered=bool(healthy())
         ok,_,evidence,_=kb.match_entry(entries[name],observation)
