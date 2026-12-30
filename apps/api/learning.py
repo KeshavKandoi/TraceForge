@@ -222,5 +222,34 @@ def rerank_solutions(
             "trust_reason": trust_reason,
         })
 
+    if query_tokens and len(ranked) > 1:
+        # Rank only the trusted, compatible, workspace-scoped shortlist. A rare term
+        # in an excluded solution must not affect another solution's rank.
+        from collections import Counter
+        from math import log1p
+
+        docs = [Counter(_NON_TOKEN.split(" ".join(str(row.get(field) or "")[:512]
+                for field in ("service","operation","pattern","cause","action","recovery")).lower()))
+                for row in ranked]
+        frequency = Counter(term for doc in docs for term in doc)
+        lengths = [sum(doc.values()) for doc in docs]
+        avg_length = sum(lengths) / len(docs) or 1
+        for index, row in enumerate(ranked):
+            norm = 1.2 * (.25 + .75 * lengths[index] / avg_length)
+            row["structured_score"] = row["score"]
+            row["bm25"] = round(sum(log1p((len(docs)-frequency[word]+.5)/(frequency[word]+.5))
+                          * docs[index][word]*2.2/(docs[index][word]+norm)
+                          for word in sorted(query_tokens.intersection(docs[index]))), 6)
+            row["fusion"] = 0.0
+        for field in ("structured_score","bm25"):
+            values = sorted({row[field] for row in ranked if row[field]>0},reverse=True)
+            ranks = {value:index+1 for index,value in enumerate(values)}
+            for row in ranked:
+                if row[field] > 0:
+                    row["fusion"] += 1/(60+ranks[row[field]])
+        for row in ranked:
+            # Preserve strong exact fingerprint and compatibility distinctions.
+            row["score"] = round(row["score"] + 20 * row["fusion"], 6)
+
     ranked.sort(key=lambda item: (-float(item["score"]), -int(item.get("updated_ms") or 0), str(item.get("solution_id") or "")))
     return ranked, excluded
