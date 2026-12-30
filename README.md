@@ -1,5 +1,12 @@
 # TraceForge
 
+## Local investigation and storage
+
+The existing graph ranks trace candidates. The investigation adds support, contradictions, propagated error paths and abstention. The overview shows retained-sample reliability, drift and affected operations. Review source at a pinned revision, compare changes, reproduce a candidate in isolated fixtures and record the reviewed recovery. The default checks require no AI account. Use Cloud Tinybird or an existing ClickHouse stack with PostgreSQL for accounts and incident history.
+
+[Workspace and storage setup](docs/TINYBIRD.md) · [Investigation architecture](docs/ARCHITECTURE.md) · [Controlled evaluation](docs/BENCHMARKS.md) · [Current status](docs/IMPLEMENTATION_STATUS.md)
+
+
 [Tinybird deployment and retention settings](docs/TINYBIRD.md) support direct ingestion in Hong Kong without ClickHouse or a Collector.
 
 **Open-source distributed tracing and observability for OpenTelemetry applications.**
