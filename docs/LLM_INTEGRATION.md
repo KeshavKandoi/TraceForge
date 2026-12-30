@@ -1,5 +1,7 @@
 # Optional checklist ordering
 
+The signed-in dashboard supports a workspace default or a one-request provider, model and key. The browser sends the transient key through the web proxy to the trusted API with explicit consent. The input clears after submission. Exclude request headers from logging and monitoring. Invalid overrides are rejected. Local ordering remains available when integrations are disabled.
+
 Disabled by default. A workspace operator can explicitly opt in by placing TRACEFORGE_ADVISORS in the API secret manager. The value is a JSON mapping of workspace ID to an object with enabled (true), provider (gemini, groq or openrouter), model (the exact approved model identifier) and key (operator-provided account secret). Do not expose it to browser builds. Do not enable a paid model for a zero-budget deployment. Disable with an empty mapping.
 
 POST /api/v1/advisor/{trace_id} requires workspace authorization and x-traceforge-consent set to diagnostic-rule-ids. In a signed-in trace, the optional ordering control appears when two distinct checklist rules match. The server recomputes the evidence and sends fixed rule IDs and their hard-coded descriptions only. Model output must be an exact permutation of those IDs. The adapter cannot invoke tools or generate trusted evidence. The server retains the original order on error. Provider identity and quotas are set by the operator.

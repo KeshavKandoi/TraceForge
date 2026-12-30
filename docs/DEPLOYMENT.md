@@ -1,5 +1,11 @@
 # Development rollout procedure
 
+## Render build selection
+
+For the full API select Docker, the repository root, and `apps/api/Dockerfile.tinybird`. The context-specific ignore rules exclude local environment files, repositories, dependency trees and test reports. The standard Dockerfile can continue serving ClickHouse or Tinybird if JavaScript review is disabled. Use the [deployment values and smoke checks](TINYBIRD.md) and set the public storage selector at web build time. Keep both Tinybird tokens private to the API. Retain the PostgreSQL account database. No command in this guide is triggered by loading the dashboard.
+
+For Render Singapore use the [Tinybird operator procedure](TINYBIRD.md) with one API process, existing PostgreSQL and the reviewed Hong Kong region. The ClickHouse steps below apply only to ClickHouse installations. Keep the verifier secret separate from ingestion and optional provider keys.
+
 [Tinybird deployment and retention settings](TINYBIRD.md) support direct ingestion in Hong Kong without ClickHouse or a Collector.
 
 Keep the current [operations guide](operations.md) for the original deployment. The following work applies to disposable infrastructure first. No hosted service was changed.

@@ -1,5 +1,29 @@
 # Validation report
 
+## Local completion pass
+
+The final broad Python run used disposable PostgreSQL. It recorded **122 passed, 37 skipped, two deselected and two deprecation warnings**. The exclusions create a repository and local commits. Separate local Docker storage and SDK checks passed 2/2 including standard and Lite ClickHouse. A targeted authenticated simulation executed the complete six-record Tinybird probe against embedded SQL with HTTP intercepted. It passed. The query uses form-encoded SQL. No real provider tokens or cloud sessions were used.
+
+The subsequent PostgreSQL replay and operator checks passed 3/3. The reviewed source test passed and local JS and TS parser checks passed. Production web build and typecheck succeeded. All [nine local behavioral replays](validation/reviewed-replays.jsonl) passed after binding the displayed JS changes. The previous negative control remains separate. The source comparison and signature form have no hosted acceptance result. The new Dockerfile's Node base was unavailable locally for an offline build.
+
+[Full catalog ranking](validation/catalog-ranking.json) evaluates each captured mechanism against all 25 entries without search hints. Before the fix, the crash rule outranked retry, propagation and deployment evidence on three cases (22/25). Requiring stack evidence improved this controlled replay to 25/25 with zero healthy matches. Four knowledge checks passed, including a loopback socket test rerun after the sandbox prevented binding. This is a development-set correction using controlled and simulated observations. Independent production fixes and 200 entries remain unvalidated.
+
+## Earlier records
+
+## Latest local acceptance
+
+The final Python run with temporary PostgreSQL recorded 119 passed, 37 skipped, two deselected and two warnings. Two fixtures initialize and commit a repository and were excluded under the working-tree constraint. Opt-in infrastructure and SDK tests remain distinct runs. Earlier disposable ClickHouse and SDK checks recorded 36 passes and the separate collector and direct-mode round trip passed. Node unit tests passed 14/14. Web typecheck and production build passed. No complete all-gates run or hosted browser acceptance is claimed.
+
+Tinybird checks use mocked HTTP and embedded SQL execution. They cover credential separation, authentication, normalization, tenant filters, batching, cache isolation, quarantine and quotas without a running ClickHouse service. Real ClickHouse container coverage does not certify hosted Tinybird SQL or retention.
+
+[Catalog controls](validation/catalog-controls.json) recorded 25 hits and 25 healthy rejections across local mechanisms and simulations. The catalog remains at 25. These checks assess classification. Independent remediation validation remains open.
+
+[Docker runs](validation/repair-outcomes.jsonl) reproduced and resolved all nine controlled fixtures. Python covers file lifetime, SQLite release, HTTP timeout, async client cleanup, retry limits and exception narrowing. JavaScript covers fetch timeout, bounded retries and async resource cleanup. A [deliberately wrong replacement](validation/negative-replay.json) failed verification. Fixture success does not establish general patch precision.
+
+[Ranking and resource measurements](BENCHMARKS.md) supersede earlier point estimates for this run. Hosted GitHub Actions, external AI, Render and production Tinybird were outside the local test boundary.
+
+## Earlier validation
+
 **Decision: development only.** No production databases, hosted environments, App installations, live provider keys or remote repositories were changed. All new code remains in the current working tree.
 
 |Run|Observed outcome|Scope|

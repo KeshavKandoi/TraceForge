@@ -1,5 +1,32 @@
 # TraceForge 2.0 implementation status
 
+## Local completion pass
+
+- [x] Exercise the two-workspace six-row probe with HTTP simulation and embedded SQL. Test the reader form, schema columns, metric/log and trace reads, cancellation, replay handling, OTLP pressure and throttling. Validate both ClickHouse access paths separately on Docker.
+- [x] Add tenant-scoped retry suppression, write deadlines, serialized query cache accounting and bounded pending writes. Keep read misses short and respect provider Retry-After.
+- [x] Show graph candidates linked to exact-span errors and same-minute service metrics in the trace dashboard without a second trace fetch. Preserve the default trace ranking. Add bounded GitHub comparisons and reviewed-candidate download.
+- [x] Require matching JavaScript diffs before replay and enable local signing. Reject stale receipt replays in the solution database. Run nine offline Docker fixtures after the verifier change.
+- [x] Measure full-catalog ranking against the recorded controls, correct generic exception overmatching, and disclose the evidence scope. Keep the catalog at 25 until new entries have independent evidence.
+- [ ] Validate the new Dockerfile on a host with the pinned build dependencies. Browser acceptance, live Tinybird, hosted Render measurements, provider calls, installed GitHub App and authorized Actions are still pending. No cloud release or database mutation was performed.
+
+[Local results](VALIDATION_REPORT.md) · [Tinybird and Render settings](TINYBIRD.md)
+
+## Previous checkpoint · 30 December 2026
+
+**Local validation complete for the scopes below. Production acceptance remains open.** The cancellation audit below is historical. Its next task, inventory, defaults and test counts describe the earlier checkpoint.
+
+- [x] Select Tinybird for direct trace, log and metric ingestion and investigation reads without a ClickHouse service. Preserve the ClickHouse path and PostgreSQL. Added scoped data sources, TTL, bounded reads, batched writes, retry limits, workspace accounting, cached queries and dashboard usage. [Operator settings](TINYBIRD.md)
+- [x] Restore the original graph default. Compare it with both trace-local alternatives on the same split, including healthy controls. Keep enhanced scoring opt-in. [Results](BENCHMARKS.md)
+- [x] Exercise 25 catalog matches and 25 healthy controls. Hold expansion pending independent application-level recovery evidence. Inspect linked logs, metrics, spans, retries and fallback timing. Automatic joint causal scoring across all signals remains open.
+- [x] Replay all nine controlled repairs offline including SQLite cleanup. Reject an ineffective patch. Require server-checked receipts for behavioral claims. Connect the Python replay runner and incident form. JavaScript replay supports signed reviewed replacement hunks.
+- [x] Exercise incident retrieval, feedback and receipt checks with disposable PostgreSQL. Support scoped GitHub source review and an approval-gated Actions definition. Add per-request provider selection, a transient key and local fallback in the dashboard.
+- [ ] Obtain approval for a disposable Tinybird workspace, apply both schemas there and measure authenticated OTLP round trips, tenant isolation, quotas and SQL compatibility. This is the next acceptance task. Keep the production workspace untouched.
+- [ ] Run reviewed hosted Actions and GitHub App flows, live optional provider tests, end-to-end browser verification and sustained hosted resource tests. Validate additional catalog entries before promotion. Monitor historical recommendation quality over repeated incidents.
+
+[Latest test boundaries](VALIDATION_REPORT.md) · [Receipt procedure](PATCH_VERIFICATION.md)
+
+## Historical record
+
 ## Cancellation audit · 29 December 2026
 
 **Partial implementation. Production acceptance remains open.** This audit supersedes the older checklists and their uncommitted-file descriptions. The working tree was clean on main at the same local revision as origin/main before this document edit. The inventory uses the first trace evidence API change through the inspected HEAD because implementation spans multiple commits. Session ownership of individual commits cannot be established from the diff.

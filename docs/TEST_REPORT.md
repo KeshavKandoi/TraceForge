@@ -1,5 +1,7 @@
 # Local validation procedure
 
+For the latest regression counts and exclusions see [local acceptance](VALIDATION_REPORT.md). Earlier runs below have different scopes.
+
 Use disposable storage. Commands assume the repository root and an isolated Python 3.12 environment. CI declares the API requirements and pytest pins. The existing 3.14 release environment lacks the pinned psycopg binary wheel.
 
 ```sh

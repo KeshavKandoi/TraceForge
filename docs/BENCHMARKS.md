@@ -1,5 +1,25 @@
 # Reproduction and measurements
 
+## Bounded queue and cache measurement
+
+The [updated mock exercise](validation/tinybird-bounded.json) sent 32 unique log markers and 32 identical reads across four waves of eight concurrent operations. It checked that each log arrived exactly once. The transport observed four writes and one read, with 28 merged writes, seven concurrent read joins and 24 cache hits. CPU time was 0.0143 s and throughput 95.13 operations/s. P50, P95 and P99 were 11.89, 164.57 and 165.09 ms. The simulated provider waits 10 ms per call. Replay suppression and throttling have separate contract tests. These results supersede earlier repeated-payload runs for capacity planning.
+
+## Resumed local measurements
+
+[Ranking report](validation/rca-ranking.json) uses 66 controlled scenarios with 20 development, 16 validation and 30 held-out cases. The held-out split has 24 failures and six controls. The positive cases share scenario families. These are in-process ranking times.
+
+|Engine|Top 1|Top 3|MRR|Precision|Recall|F1|False positives|p95 ms|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+|Original graph (default)|83.33%|100%|0.9167|76.92%|83.33%|0.8000|6/6|0.029|
+|Trace-local v1|75%|100%|0.875|100%|75%|0.8571|0/6|0.0144|
+|Enhanced|100%|100%|1|100%|100%|1|0/6|0.1923|
+
+The graph returned a candidate on every healthy control. The concurrent scorer exercise recorded 300 evaluations at eight workers, 8,828 evaluations/s, 0.0342 CPU seconds and 28.7 MiB peak RSS. See the report for per-engine p50 and p99.
+
+[Mock Tinybird transport](validation/tinybird-local.json) used eight concurrent callers and 10 ms simulated responses. Four writes and one read served 64 operations at 95.92 operations/s. P50/P95/P99 measured 11.74/163.67/164.93 ms with 0.0083 CPU seconds. Reproduce with `python scripts/benchmark_tinybird.py`. The burst shares a workspace and cache key. Live consumption and regional latency remain unknown.
+
+[Local constrained container](validation/local-resource-run.json) used 0.1 CPU and 512 MiB. The small knowledge endpoint burst reached 45.74 requests/s and p99 399.273 ms with 0.115 CPU seconds and peak 97,828,864 bytes. This covers startup, rejection and knowledge lookups. Render cold starts, sustained ingestion, account workloads and remote query memory remain unmeasured.
+
 Use Python 3.12 in the repository root. The raw files preserve individual observations including slow samples.
 
 ```sh

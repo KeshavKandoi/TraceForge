@@ -1,5 +1,7 @@
 # Repository access
 
+For the Render API image use the root context and apps/api/Dockerfile.tinybird. The pinned TypeScript parser reads source from stdin in a memory-limited subprocess with a restricted environment. No private repository code is imported. Trace source review supports release comparisons and download of the reviewed JSON for manual isolated replay. GitHub patches can contain private source. Keep them local.
+
 Disabled by default. Bind only repositories whose complete Python contents every workspace member may inspect. The access boundary is the workspace. A reviewer can request a path beyond those present in a stack. A filename and line do not prove source correspondence.
 
 1. Create a GitHub App under your GitHub account/organization with **Repository contents: Read-only** permission, install it on the target private or public repository, and record its numeric `installation_id` and generate a short-lived installation token (`ghs_...`). Set `TRACEFORGE_GITHUB_INSTALLATIONS` in backend secret storage to a JSON object keyed by workspace ID (use `""` for a single-user server):
