@@ -1,6 +1,8 @@
 services:
   api:
-    build: ./apps/api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.tinybird
     environment:
       TELEMETRY_STORAGE_BACKEND: "tinybird"
       TINYBIRD_READ_TOKEN: ${TINYBIRD_READ_TOKEN:?Set a dedicated server-side reader}
@@ -8,6 +10,7 @@ services:
       TINYBIRD_API_URL: "${TINYBIRD_API_URL:-https://api.ap-east-1.aws.tinybird.co}"
       TELEMETRY_RETENTION_DAYS: "${TELEMETRY_RETENTION_DAYS:-7}"
       TINYBIRD_DAILY_REQUEST_LIMIT: "${TINYBIRD_DAILY_REQUEST_LIMIT:-900}"
+      TINYBIRD_WORKSPACE_LIMIT: "${TINYBIRD_WORKSPACE_LIMIT:-450}"
       TINYBIRD_CACHE_SECONDS: "${TINYBIRD_CACHE_SECONDS:-120}"
       TINYBIRD_BATCH_MS: "${TINYBIRD_BATCH_MS:-150}"
       TRACEFORGE_TOKEN: ${TRACEFORGE_TOKEN:?Set a strong dashboard token}
