@@ -133,6 +133,21 @@ def analyze_graph(rows, truncated=False, historical=None, weights=None):
     failed = {sid for sid, row in nodes.items() if row.get("failed")}
     # An error below a successful span is separate evidence, not continuous propagation.
     origins = failed - {parent for child, parent in parents.items() if child in failed and parent in failed}
+    # Timing always has a largest value. Require an actual request-level failure
+    # before treating ANY error as an origin. Completed fallback branches remain
+    # visible in the graph even when they cannot explain a failed entry span.
+    reachable = {root for root in roots if root in failed}
+    queue = list(reachable)
+    while queue:
+        parent = queue.pop()
+        for child in children[parent]:
+            if child in failed and child not in reachable:
+                reachable.add(child)
+                queue.append(child)
+    supported = origins & reachable
+    if missing and not roots:
+        supported = set()
+    latency_candidates = []
     candidates = []
     max_exclusive = max(exclusive.values(), default=0) or 1
     for sid, row in nodes.items():
@@ -166,12 +181,33 @@ def analyze_graph(rows, truncated=False, historical=None, weights=None):
             evidence.append(f"Recorded failure chain includes {len(chain)-1} failed ancestors")
         if comparison is not None:
             evidence.append(f"Root duration is {comparison:.2f}× the historical trace P95")
+        if sid not in supported:
+            if not comparison or comparison <= 1 or failed or truncated:
+                continue
+            latency_candidates.append(dict(span_id=sid, duration_ratio=round(comparison,3)))
+            continue
         candidates.append({"span_id": sid, "service": row["service"], "operation": row["operation"],
             "score": round(score, 2), "category": "origin candidate" if sid in origins else "latency contributor",
             "evidence": evidence, "failure_chain": chain if sid in failed else [],
             "investigate": "Compare this span with healthy calls to the same operation and inspect dependency errors." if sid in failed
                            else "Compare this operation’s exclusive time with healthy traces.",
             "limitations": ["The recorded span has no error status"] if sid not in failed else []})
+    # Independent failing branches share the shortlist. Structural support
+    # precedes exclusive duration, which otherwise rewards waiting callers.
+    for candidate in candidates:
+        sid = candidate["span_id"]
+        child = nodes[sid]
+        parent = nodes.get(parents.get(sid))
+        if parent:
+            same_failure = parent.get("http_status_class") == child.get("http_status_class") == 5
+            repeated = [nodes[k] for k in children[parents[sid]]
+                        if nodes[k]["service"]==child["service"] and nodes[k].get("operation")==child.get("operation")
+                        and ranges[k][0] >= ranges[sid][1] and k != sid]
+            if any(not item.get("failed") for item in repeated):
+                candidate["limitations"].append("A later attempt of the same operation succeeded")
+                candidate["score"] *= .25
+            if same_failure and child.get("exception_observed"):
+                candidate["evidence"].append("Exception recorded at failing dependency")
     candidates.sort(key=lambda row: (-row["score"], row["span_id"]))
     limitations = []
     if missing or truncated:
@@ -192,6 +228,7 @@ def analyze_graph(rows, truncated=False, historical=None, weights=None):
                for linked in dict.fromkeys(row.get("linked", [])) if linked in nodes and linked != sid],
             "roots": roots, "origins": sorted(origins),
             "orphan_count": missing, "cycle_count": cycles, "services": sorted({r["service"] for r in nodes.values()}),
+            "timing_outliers": latency_candidates[:5],
             "candidate_ranking": candidates[:5], "limitations": limitations}
 
 
