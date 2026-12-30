@@ -12,8 +12,8 @@ import knowledge_base as kb
 
 def test_catalog_reproducible_validation_and_counts():
     summary = kb.validate_catalog()
-    assert summary["total_entries"] == 35
-    assert summary["verified_count"] == 35, [r for r in summary["reports"] if not r["verified"]]
+    assert summary["total_entries"] == 45
+    assert summary["verified_count"] == 45, [r for r in summary["reports"] if not r["verified"]]
     assert summary["documented_only_count"] == 0
     for entry in kb.CATALOG:
         assert entry["validation_status"] == "experimentally_verified"
