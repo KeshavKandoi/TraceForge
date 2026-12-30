@@ -115,6 +115,10 @@ class Tinybird:
         self.writes = asyncio.Semaphore(2)
         self.cache = OrderedDict()
         self.cache_bytes = 0
+        self.buffered_bytes = 0
+        self.batches = 0
+        self.acknowledged = OrderedDict()
+        self.in_progress = {}
         self.pending = {}
         self.flights = {}
         self.reset()
@@ -142,11 +146,13 @@ class Tinybird:
         writing = source is not None
         endpoint = "/v0/events" if writing else "/v0/sql"
         options = (dict(params={"name": source, "wait": "true"}, content=body) if writing
-                   else dict(json={"q": query}))
+                   else dict(data={"q": query}))
         headers = {"Authorization": "Bearer " + (self.writer if writing else self.reader),
-                   "Content-Type": "application/x-ndjson" if writing else "application/json",
+                   "Content-Type": "application/x-ndjson" if writing else "application/x-www-form-urlencoded",
                    "Accept-Encoding": "identity"}
         for attempt in range(3):
+            if time.monotonic() < getattr(self, "resume_after", 0):
+                raise HTTPException(429, "Tinybird requested a pause")
             self.charge(tenant, "writes" if writing else "reads")
             try:
                 async with client.stream("POST", self.url+endpoint, headers=headers, **options,
@@ -172,6 +178,10 @@ class Tinybird:
                         return rows, len(data)
                     if response.status_code == 429:
                         self.usage["throttled"] += 1
+                        delay = response.headers.get("Retry-After", "")
+                        if delay.isdecimal() and 0 < len(delay) <= 8 and int(delay):
+                            self.resume_after = time.monotonic() + min(int(delay), 86400)
+                            raise HTTPException(429, "Tinybird requested a pause")
                     elif writing or response.status_code not in (502, 503, 504):
                         break
             except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -187,25 +197,63 @@ class Tinybird:
         data = await asyncio.to_thread(encode_rows, source, payload, tenant)
         if not data or len(data) > MAX_BATCH:
             raise HTTPException(413, "Normalized telemetry exceeds batch limit")
+        # Suppress exact exporter retries only after an acknowledged write.
+        # Include the workspace and table even for payloads with identical timestamps.
+        digest = (tenant, source, hashlib.sha256(data).digest())
+        now = time.monotonic()
+        if self.acknowledged.get(digest, 0) > now:
+            self.usage["replays"] += 1
+            return True
+        if digest in self.in_progress:
+            self.usage["replays"] += 1
+            return await asyncio.shield(self.in_progress[digest])
         key = (tenant, source)
         pending = self.pending.get(key)
-        if pending and pending[0] + len(data) + 1 <= MAX_BATCH:
-            pending[0] += len(data)+1
-            pending[1].append(data)
-            self.usage["combined"] += 1
-        else:
-            pending = [len(data), [data]]
+        merge = pending and pending[0] + len(data) + 1 <= MAX_BATCH
+        required = len(data) + int(bool(merge))
+        if (self.buffered_bytes + required > 16_000_000 or len(self.in_progress) >= 128
+                or (not merge and self.batches >= 8)):
+            self.usage["refused"] += 1
+            raise HTTPException(429, "Telemetry write capacity reached")
+        if not merge:
+            pending = [0, []]
             self.pending[key] = pending
+            self.batches += 1
             pending.append(asyncio.create_task(self.flush(client, key, pending)))
+        else:
+            self.usage["combined"] += 1
+        pending[0] += required
+        self.buffered_bytes += required
+        pending[1].append(data)
+        self.in_progress[digest] = pending[2]
         return await asyncio.shield(pending[2])
 
     async def flush(self, client, key, pending):
-        await asyncio.sleep(self.window)
-        if self.pending.get(key) is pending:
-            del self.pending[key]
         tenant, source = key
-        async with self.writes:
-            return await self.send(client, tenant, source, b"\n".join(pending[1]))
+        accepted = False
+        try:
+            async with asyncio.timeout(24):
+                await asyncio.sleep(self.window)
+                if self.pending.get(key) is pending:
+                    del self.pending[key]
+                async with self.writes:
+                    accepted = await self.send(client, tenant, source, b"\n".join(pending[1]))
+            return accepted
+        except TimeoutError:
+            raise HTTPException(503, "Telemetry write deadline exceeded") from None
+        finally:
+            if self.pending.get(key) is pending:
+                del self.pending[key]
+            self.buffered_bytes -= pending[0]
+            self.batches -= 1
+            for digest, task in list(self.in_progress.items()):
+                if task is pending[2]:
+                    del self.in_progress[digest]
+                    if accepted:
+                        self.acknowledged[digest] = time.monotonic() + 60
+                        self.acknowledged.move_to_end(digest)
+            while len(self.acknowledged) > 1024:
+                self.acknowledged.popitem(last=False)
 
     async def query(self, client, sql, params, workspace):
         rendered = compile_query(sql, params, workspace, self.days)
@@ -214,7 +262,9 @@ class Tinybird:
         if cached and cached[0] > time.monotonic():
             self.usage["hits"] += 1
             self.cache.move_to_end(key)
-            return deepcopy(cached[1])
+            return json.loads(cached[1])
+        if cached:
+            self.cache_bytes -= self.cache.pop(key)[2]
         if key not in self.flights:
             if len(self.flights) >= 12:
                 raise HTTPException(429, "Investigation capacity reached")
@@ -228,10 +278,15 @@ class Tinybird:
             async with asyncio.timeout(10):
                 async with self.reads:
                     rows, size = await self.send(client, key[0], query=sql)
+            # Cache the serialized representation so the byte budget reflects retained memory.
+            # Keep misses short-lived so a newly ingested trace becomes discoverable.
             if self.ttl and size <= 512000:
+                encoded = json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()
+                size = len(encoded)
+                lifetime = self.ttl if rows else min(5, self.ttl)
                 previous = self.cache.pop(key, None)
                 self.cache_bytes -= previous[2] if previous else 0
-                self.cache[key] = (time.monotonic()+self.ttl, rows, size)
+                self.cache[key] = (time.monotonic()+lifetime, encoded, size)
                 self.cache_bytes += size
                 while len(self.cache) > 64 or self.cache_bytes > 2000000:
                     self.cache_bytes -= self.cache.popitem(last=False)[1][2]
