@@ -1,0 +1,9 @@
+**
+!apps/
+!apps/api/
+!apps/api/*.py
+!apps/api/requirements.txt
+!apps/web/
+!apps/web/package-lock.json
+!scripts/
+!scripts/propose_fetch.cjs
