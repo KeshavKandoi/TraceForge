@@ -73,6 +73,8 @@ async def lifespan(app: FastAPI):
     app.state.ingestion_key = ingestion_key
     async with httpx.AsyncClient(timeout=8, limits=httpx.Limits(max_connections=20)) as client:
         app.state.client = client
+        store = app.state.tinybird
+        replay = asyncio.create_task(store.recover(client)) if store and store.journal else None
         worker = None
         if (app.state.multi_user and os.getenv("TRACEFORGE_MONITOR_WORKSPACES")
                 and os.getenv("TRACEFORGE_INTELLIGENCE","1") == "1"):
@@ -80,6 +82,9 @@ async def lifespan(app: FastAPI):
         try:
             yield
         finally:
+            if replay:
+                replay.cancel()
+                await asyncio.gather(replay,return_exceptions=True)
             if worker:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
