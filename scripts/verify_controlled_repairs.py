@@ -12,6 +12,28 @@ from verify_candidate import evaluate_snapshots, apply_change
 
 # These fixtures and their test programs are owned by this script. No supplied repository is run.
 PYTHON = [
+    ("import sqlite3\ndef open_db():\n    return sqlite3.connect('store.sqlite')\n", 3,
+     "assert state.wait < 3.5", "assert state.success",
+     """import sqlite3, time
+from contextlib import closing
+def observed(create):
+    global wait,success
+    with closing(sqlite3.connect("store.sqlite")) as owner:
+        owner.execute("create table stock(id int)")
+        owner.execute("begin immediate")
+        with closing(create()) as guest:
+            start=time.monotonic()
+            try:
+                guest.execute("insert into stock values(1)")
+            except sqlite3.OperationalError:
+                wait=time.monotonic()-start
+            else:
+                raise AssertionError("Writer lock was not respected")
+            owner.rollback()
+            guest.execute("insert into stock values(2)")
+            guest.commit()
+            success=owner.execute("select id from stock").fetchall()==[(2,)]
+""", "state.observed(subject.open_db)"),
     ("import subprocess\ndef probe():\n    return subprocess.run(['worker'], check=True).returncode\n", 3,
      "assert state.observed.get('timeout') == 5", "assert result == 0 and state.observed['check']",
      """import subprocess
@@ -74,7 +96,7 @@ JAVASCRIPT = [
 
 def fixtures():
     for source, line, reproduction, regression, controls, invoke in PYTHON:
-        candidate = propose(source, "subject.py", line, 5)
+        candidate = propose(source, "subject.py", line, 1 if "store.sqlite" in source else 5)
         if not candidate:
             raise ValueError("Rejected controlled Python example at line "+str(line))
         start = "import state, subject\ndef test_behavior():\n    " + invoke + "\n    "
