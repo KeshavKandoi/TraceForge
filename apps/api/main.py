@@ -73,7 +73,16 @@ async def lifespan(app: FastAPI):
     app.state.ingestion_key = ingestion_key
     async with httpx.AsyncClient(timeout=8, limits=httpx.Limits(max_connections=20)) as client:
         app.state.client = client
-        yield
+        worker = None
+        if (app.state.multi_user and os.getenv("TRACEFORGE_MONITOR_WORKSPACES")
+                and os.getenv("TRACEFORGE_INTELLIGENCE","1") == "1"):
+            worker = asyncio.create_task(investigation_router.monitor_workspaces(app))
+        try:
+            yield
+        finally:
+            if worker:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
 
 
 app = FastAPI(title="TraceForge", version="0.1.0", lifespan=lifespan)
@@ -308,7 +317,8 @@ async def forward_standard_traces(request, workspace, content_type):
     return Response(content=upstream.content, media_type="application/x-protobuf")
 
 
-app.include_router(create_router(authorize, clickhouse))
+investigation_router = create_router(authorize, clickhouse)
+app.include_router(investigation_router)
 
 
 @app.get("/health")
@@ -578,10 +588,12 @@ async def source_review(request: Request, response: Response, commit: str = Quer
 
 @app.get("/api/v1/source/diff", dependencies=[Depends(authorize)])
 async def source_diff(request: Request, response: Response, base: str = Query(min_length=40, max_length=40),
-                      head: str = Query(min_length=40, max_length=40)):
+                      head: str = Query(min_length=40, max_length=40),
+                      frame: str | None = Query(None,max_length=200),
+                      line: int | None = Query(None,ge=1,le=64000)):
     import repository
     response.headers["Cache-Control"] = "private, no-store"
-    return await repository.compare_commits(request.app.state.client, request.state.workspace, base, head)
+    return await repository.compare_commits(request.app.state.client, request.state.workspace, base, head, frame=frame, line=line)
 
 
 @app.post("/webhooks/github")
@@ -647,7 +659,7 @@ async def advise(trace_id: str, request: Request, response: Response):
         }
         if not advisor.validate_user_config(user_override):
             raise HTTPException(422, "Invalid provider settings")
-    return await advisor.investigate(
+    decision = await advisor.investigate(
         request.app.state.client,
         request.state.workspace,
         rules,
@@ -655,6 +667,7 @@ async def advise(trace_id: str, request: Request, response: Response):
         True,
         user_override=user_override,
     )
+    return {**decision, "diagnostics": advisor.local_checks(detail,decision)}
 
 
 @app.get("/api/v1/knowledge", dependencies=[Depends(authorize)])
