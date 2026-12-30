@@ -38,3 +38,14 @@ def test_temporal_overlay_is_tenant_agnostic_after_filtering():
     decision=causal(chain,analyze_graph(chain))
     assert decision["primary"]["path"]==["db","api"]
     assert decision["dependencies"][0]["calls"]==1
+
+
+def test_clean_request_handled_error_and_ambiguous_shortlist():
+    clean=[node("a",failed=False),node("b","a",failed=False)]
+    assert not analyze_graph(clean)["candidate_ranking"]
+    clean[1]["failed"]=True
+    assert not analyze_graph(clean)["candidate_ranking"]
+    rows=[node("entry"),node("alpha","entry"),node("beta","entry")]
+    temporal=causal(rows, analyze_graph(rows))
+    assert temporal["primary"] is None
+    assert {item["service"] for item in temporal["ranked"]} == {"alpha","beta"}
