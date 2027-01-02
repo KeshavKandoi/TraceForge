@@ -77,11 +77,17 @@ class Journal:
             conn.execute("INSERT INTO setting VALUES('resume',?) ON CONFLICT(name) DO UPDATE SET value=max(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER))",
                          (int(time.time()+seconds+1),))
 
-    def enqueue(self, tenant, source, payload, days):
+    def purge(self, conn, now):
+        lost = conn.execute("SELECT count(*) FROM delivery WHERE expires<=? AND payload IS NOT NULL", (now,)).fetchone()[0]
+        if lost:
+            conn.execute("INSERT INTO setting VALUES('expired',?) ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+excluded.value", (lost,))
+        conn.execute("DELETE FROM delivery WHERE expires<=?", (now,))
+
+    def enqueue(self, tenant, source, payload, days, lease=None):
         now=int(time.time())
         key=hashlib.sha256(json.dumps([tenant,source]).encode()+payload).hexdigest()
         with self.transaction() as conn:
-            conn.execute("DELETE FROM delivery WHERE expires<=?",(now,))
+            self.purge(conn, now)
             record=conn.execute("SELECT payload IS NULL FROM delivery WHERE id=?", (key,)).fetchone()
             if record:
                 return key, bool(record[0])
@@ -89,15 +95,18 @@ class Journal:
             per_tenant=conn.execute("SELECT coalesce(sum(length(payload)),0) FROM delivery WHERE tenant=?",(tenant,)).fetchone()[0]
             if size+len(payload)>32000000 or count>=2048 or per_tenant+len(payload)>16000000:
                 raise BufferError("Spool full")
-            conn.execute("INSERT INTO delivery(id,tenant,source,payload,created,expires,retry) VALUES(?,?,?,?,?,?,?)",
-                         (key, tenant, source, payload, now,now+min(86400,days*86400),now))
+            conn.execute("INSERT INTO delivery(id,tenant,source,payload,created,expires,retry,claim) VALUES(?,?,?,?,?,?,?,?)",
+                         (key, tenant, source, payload, now, now+min(86400,days*86400),
+                          now+60 if lease else now, lease))
+            if lease:
+                return key, (key, tenant, source, payload, 0, lease)
         return key,False
 
     def claim(self, key=None):
         now=int(time.time())
         lease=secrets.token_hex(12)
         with self.transaction() as conn:
-            conn.execute("DELETE FROM delivery WHERE expires<=?",(now,))
+            self.purge(conn, now)
             row=conn.execute("SELECT id,tenant,source,payload,tries FROM delivery WHERE retry<=? AND payload IS NOT NULL "
                              "AND (? IS NULL OR id=?) ORDER BY retry,created LIMIT 1",(now,key,key)).fetchone()
             if not row:
@@ -105,11 +114,15 @@ class Journal:
             conn.execute("UPDATE delivery SET claim=?,retry=? WHERE id=?",(lease,now+60,row[0]))
             return (*row,lease)
 
-    def finish(self, batch, success):
+    def finish(self, batch, success, terminal=False):
         key,_,_,_,attempt,lease=batch
         now=int(time.time())
         with self.transaction() as conn:
-            if success:
+            if terminal:
+                deleted = conn.execute("DELETE FROM delivery WHERE id=? AND claim=?", (key,lease)).rowcount
+                if deleted:
+                    conn.execute("INSERT INTO setting VALUES('rejected',1) ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1")
+            elif success:
                 conn.execute("UPDATE delivery SET payload=NULL,expires=?,claim=NULL WHERE id=? AND claim=?",
                              (now+60,key,lease))
             else:
