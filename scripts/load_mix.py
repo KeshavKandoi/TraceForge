@@ -57,7 +57,12 @@ def traffic(client, headers, mode, seconds, workers=8):
             samples[kind].append((time.monotonic()-start)*1000)
             results[kind,str(outcome)]+=1
             count+=1
-            time.sleep(rand.uniform(.17,.34) if i<4 else rand.uniform(.26,.5))
+            if seconds > 300:
+                delay = 120 if i < 4 else 300
+                time.sleep(min(delay, max(0, seconds - (time.monotonic() - begin))))
+            else:
+                time.sleep(rand.uniform(.17,.34) if i<4 else rand.uniform(.26,.5))
+    depths=[]
     def peak():
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024)
     def rss():
@@ -70,6 +75,9 @@ def traffic(client, headers, mode, seconds, workers=8):
         barrier.wait()
         while not all(t.done() for t in tasks):
             memory.append(rss())
+            store = getattr(client.app.state, "tinybird", None)
+            if store:
+                depths.append((store.batches, len(store.flights), store.buffered_bytes))
             time.sleep(1)
         for task in tasks:
             task.result()
@@ -79,6 +87,9 @@ def traffic(client, headers, mode, seconds, workers=8):
         return dict(n=len(values),latency_ms={str(p):round(values[math.ceil(len(values)*p/1000)-1],3)
                                             for p in (500,950,990,995)})
     return dict(rss_sampling="current RSS" if sys.platform.startswith("linux") else "peak RSS to date",scope=mode,workers=workers,wall_seconds=elapsed,cpu_s=time.process_time()-cpu,
+                peak_batches=max((d[0] for d in depths), default=0),
+                peak_flights=max((d[1] for d in depths), default=0),
+                peak_buffered_bytes=max((d[2] for d in depths), default=0),
                 total=sum(results.values()),requests_s=sum(results.values())/elapsed,
                 warm_rss_bytes=memory[min(10,len(memory)-1)], final_rss_bytes=memory[-1],rss_history=memory,
                 max_rss_bytes=peak(),statuses={k+"_"+v:n for (k,v),n in results.items()},
@@ -104,7 +115,7 @@ def embedded(seconds):
         os.environ.update(TELEMETRY_STORAGE_BACKEND="tinybird",TRACEFORGE_MODE="lite",
             TRACEFORGE_TOKEN=secrets.token_hex(32),TRACEFORGE_INGESTION_KEY=secrets.token_hex(32),
             TRACEFORGE_MULTI_USER="0", TINYBIRD_READ_TOKEN="mock-reader",TINYBIRD_WRITE_TOKEN="mock-writer",
-            TINYBIRD_BATCH_MS="250",TINYBIRD_STATE_DIR=folder,TINYBIRD_CACHE_SECONDS="15")
+            TINYBIRD_BATCH_MS="250",TINYBIRD_STATE_DIR=folder,TINYBIRD_CACHE_SECONDS="120" if seconds > 300 else "15")
         headers={"authorization":"Bearer "+os.environ["TRACEFORGE_INGESTION_KEY"],"content-type":"application/x-protobuf"}
         def perform(request):
             if request.url.path.endswith("events"):
@@ -122,7 +133,7 @@ def embedded(seconds):
                 return await asyncio.to_thread(perform,request)
         with TestClient(main.app) as client:
             client.headers["authorization"]="Bearer "+os.environ["TRACEFORGE_TOKEN"]
-            main.app.state.client._transport=httpx.MockTransport(respond)
+            main.app.state.client=httpx.AsyncClient(transport=httpx.MockTransport(respond))
             check=client.post("/v1/traces",headers=headers,content=spans())
             check.raise_for_status()
             client.get("/api/v1/traces/"+"61"*16).raise_for_status()
@@ -134,5 +145,5 @@ def embedded(seconds):
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
-    parser.add_argument("--seconds", type=int,choices=range(10,301),default=90,metavar="10..300")
+    parser.add_argument("--seconds", type=int,choices=range(10,7201),default=90,metavar="10..7200")
     embedded(parser.parse_args().seconds)
