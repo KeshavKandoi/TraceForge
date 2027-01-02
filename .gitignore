@@ -22,3 +22,7 @@ infrastructure/collector/tail.local.yaml
 /dist/npm/*.tgz
 /dist/python/*.whl
 /dist/python/*.tar.gz
+
+# Local Python virtual environments
+.venv/
+.venv-*/
