@@ -101,11 +101,15 @@ async def ingest(request, workspace, kind):
                         "INSERT INTO tf_signals FORMAT JSONEachRow", content=body)
                     if not result.is_success or result.headers.get("x-clickhouse-exception-code", "0") != "0":
                         raise HTTPException(503, "Signal storage unavailable")
+            if body:
+                native.record_delivery(request.app.state, workspace, True)
         except HTTPException as error:
+            native.record_delivery(request.app.state, workspace, False)
             return native.otlp_error(error.status_code, error.detail)
         except (DecodeError, ValueError, OverflowError):
             return native.otlp_error(400, "Invalid or unsupported signal batch")
         except (TimeoutError, httpx.HTTPError, KeyError):
+            native.record_delivery(request.app.state, workspace, False)
             return native.otlp_error(503, "Signal storage unavailable")
     return Response(content=b"", media_type="application/x-protobuf")
 
