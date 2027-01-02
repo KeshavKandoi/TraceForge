@@ -111,3 +111,43 @@ def test_retry_holdoff_ack_cleanup_and_pressure(tmp_path,monkeypatch):
     assert db.enqueue("y",tb.TRACES,b"fresh",1)
     clock[0]+=86401
     assert not journal(tmp_path).claim()
+
+
+def test_permanent_and_expired_delivery(tmp_path, monkeypatch):
+    clock = [1920000000]
+    monkeypatch.setattr(local_state.time, "time", lambda: clock[0])
+    store = journal(tmp_path)
+    key, _ = store.enqueue("a", tb.SIGNALS, b"rejected", 1)
+    store.finish(store.claim(key), False, terminal=True)
+    store.enqueue("a", tb.SIGNALS, b"expired", 1)
+    clock[0] += 86401
+    assert not store.claim()
+    with store.transaction() as db:
+        counts = dict(db.execute("SELECT name,value FROM setting"))
+        assert counts["expired"] == counts["rejected"] == "1"
+
+
+def test_postgres_worker_replacement(monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from telemetry_ledger import Ledger
+    if not os.getenv("TF_DISPOSABLE_PG"):
+        pytest.skip("Needs disposable PostgreSQL")
+    monkeypatch.setenv("DATABASE_URL", os.environ["TF_DISPOSABLE_PG"])
+    ledger = Ledger()
+    ledger.initialize()
+    with ledger.transaction() as db:
+        db.execute("TRUNCATE traceforge_allowance, traceforge_receipt")
+    child = subprocess.run([sys.executable, "-c",
+        "import os, telemetry_ledger as t; t.Ledger().reserve('a',11,7); os._exit(17)"])
+    assert child.returncode == 17
+    with ThreadPoolExecutor(4) as workers:
+        grants = list(workers.map(lambda n: Ledger().reserve(str(n%2),11,7)[0], range(30)))
+    assert sum(grants) == 10
+    assert Ledger().reserve("a",11,7,False)[1:] == (11,1)
+    ledger.throttle(60)
+    assert not Ledger().reserve("new",900,450)[0]
+    with ledger.transaction() as db:
+        db.execute("UPDATE traceforge_allowance SET day=day-1,until_at=now()")
+    assert Ledger().reserve("a",11,7) == (True,1,1)
