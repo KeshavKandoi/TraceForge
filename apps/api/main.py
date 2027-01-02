@@ -67,6 +67,9 @@ async def lifespan(app: FastAPI):
         if not ingestion_key:
             raise RuntimeError("Set TRACEFORGE_INGESTION_KEY to sign workspace credentials")
         await accounts.initialize()
+        if app.state.tinybird and app.state.tinybird.shared:
+            await asyncio.to_thread(app.state.tinybird.shared.initialize)
+    app.state.delivery = {}
     app.state.last_ingestion_ack = None
     app.state.last_ingestion_failure = None
     app.state.token = token
@@ -121,7 +124,17 @@ async def authorize(request: Request, credential: Annotated[HTTPAuthorizationCre
 async def clickhouse(request: Request, sql: str, **parameters):
     store = getattr(request.app.state, "tinybird", None)
     if store:
-        return await store.query(request.app.state.client, sql, parameters, request.state.workspace)
+        deadline = getattr(request.state, "query_deadline", None)
+        if deadline is None:
+            hint = getattr(request, "headers", {}).get("x-traceforge-timeout-ms", "11000")
+            milliseconds = int(hint) if hint.isascii() and hint.isdecimal() and len(hint) <= 5 else 11000
+            deadline = asyncio.get_running_loop().time() + min(milliseconds, 11000) / 1000
+            request.state.query_deadline = deadline
+        try:
+            async with asyncio.timeout_at(deadline):
+                return await store.query(request.app.state.client, sql, parameters, request.state.workspace)
+        except TimeoutError:
+            raise HTTPException(503, "Telemetry request deadline exceeded") from None
     lite = getattr(request.app.state, "mode", "standard") == "lite"
     if lite:
         # Query text is internal and all user inputs are ClickHouse parameters.
@@ -207,12 +220,28 @@ class TraceDetail(BaseModel):
 
 @app.get("/api/v1/integrations/ingestion-key", dependencies=[Depends(authorize)])
 async def integration_key(request: Request, response: Response):
-    key = (accounts.workspace_key(request.state.workspace, request.app.state.ingestion_key)
+    key = (accounts.workspace_key(request.state.workspace, request.app.state.ingestion_key,
+                                  await accounts.ingestion_version(request.state.workspace))
            if request.app.state.multi_user else request.app.state.ingestion_key)
     if not key:
         raise HTTPException(404, "Remote ingestion is disabled")
     response.headers["Cache-Control"] = "no-store"
     return {"key": key}
+
+
+@app.post("/api/v1/integrations/rotate", dependencies=[Depends(authorize)])
+async def rotate_ingestion(request: Request, response: Response):
+    accounts.enabled(request)
+    workspace = request.state.workspace
+    version = await accounts.ingestion_version(workspace, rotate=True)
+    response.headers["Cache-Control"] = "no-store"
+    return {"key": accounts.workspace_key(workspace, request.app.state.ingestion_key, version)}
+
+
+@app.get("/api/v1/ingestion/status", dependencies=[Depends(authorize)])
+async def delivery_status(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return native.delivery_status(request.app.state, request.state.workspace)
 
 
 @app.get("/api/v1/integrations/status", dependencies=[Depends(authorize)])
@@ -261,6 +290,7 @@ async def ingest_traces(request: Request):
 async def receive_traces(request: Request, lite: bool):
     try:
         workspace = await ingestion_workspace(request)
+        request.state.ingestion_workspace = workspace
     except HTTPException as error:
         if lite and error.status_code in {401, 404, 503}:
             return native.otlp_error(error.status_code, str(error.detail))
@@ -380,10 +410,12 @@ async def ingestion_health(request: Request):
     state = request.app.state
     if state.mode == "standard":
         return {"mode": "standard", "status": "collector_managed"}
-    await ready(request)
     if state.tinybird:
+        if state.multi_user:
+            return {"mode": "lite", "storage": "tinybird", "status": "unknown"}
         return {"mode": "lite", "storage": "tinybird", "status": "reader_ready",
                 "last_storage_ack": state.last_ingestion_ack, "last_storage_failure": state.last_ingestion_failure}
+    await ready(request)
     writer = bool(state.ingestion_key) and await native.writer_ready(state.client)
     return JSONResponse({
         "mode": "lite",
@@ -717,7 +749,7 @@ async def storage_usage(request: Request, response: Response):
     if not store:
         return {"backend": "clickhouse"}
     # Never reveal other tenants' operations or workspace identifiers.
-    report = store.report()
+    report = await store.snapshot(request.state.workspace)
     if request.app.state.multi_user:
         spent = store.tenants[request.state.workspace]
         return {"backend": "tinybird", "day": report["day"], "budget": store.tenant_limit,
