@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS traceforge_accounts (
     workspace_id text UNIQUE NOT NULL
 );
 ALTER TABLE traceforge_accounts ADD COLUMN IF NOT EXISTS username text;
+ALTER TABLE traceforge_accounts ADD COLUMN IF NOT EXISTS ingestion_version bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS traceforge_sessions (
     digest text PRIMARY KEY,
     workspace_id text NOT NULL REFERENCES traceforge_accounts(workspace_id) ON DELETE CASCADE,
@@ -217,17 +218,28 @@ async def logout(request: Request, response: Response):
     return {"signed_in": False}
 
 
-def workspace_key(workspace, secret):
-    signature = hmac.new(secret.encode(), f"traceforge:ingestion:{workspace}".encode(), "sha256").hexdigest()
+async def ingestion_version(workspace, rotate=False):
+    async with database() as conn:
+        sql = ("UPDATE traceforge_accounts SET ingestion_version=ingestion_version+1 "
+               "WHERE workspace_id=%s RETURNING ingestion_version" if rotate else
+               "SELECT ingestion_version FROM traceforge_accounts WHERE workspace_id=%s")
+        row = await (await conn.execute(sql, (workspace,))).fetchone()
+        if not row:
+            raise HTTPException(401, "Invalid ingestion key")
+        return row[0]
+
+
+def workspace_key(workspace, secret, version=0):
+    suffix = f":{version}" if version else ""
+    signature = hmac.new(secret.encode(), f"traceforge:ingestion:{workspace}{suffix}".encode(), "sha256").hexdigest()
     return f"tf_{workspace}.{signature}"
 
 
 async def workspace_for_ingestion(key, secret):
     workspace = key.removeprefix("tf_").split(".", 1)[0]
-    if not WORKSPACE.fullmatch(workspace) or not hmac.compare_digest(key.encode(), workspace_key(workspace, secret).encode()):
+    if not WORKSPACE.fullmatch(workspace):
         raise HTTPException(401, "Invalid ingestion key")
-    async with database() as conn:
-        result = await conn.execute("SELECT 1 FROM traceforge_accounts WHERE workspace_id = %s", (workspace,))
-        if not await result.fetchone():
-            raise HTTPException(401, "Invalid ingestion key")
+    version = await ingestion_version(workspace)
+    if not hmac.compare_digest(key.encode(), workspace_key(workspace, secret, version).encode()):
+        raise HTTPException(401, "Invalid ingestion key")
     return workspace
