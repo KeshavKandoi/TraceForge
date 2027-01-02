@@ -8,7 +8,7 @@ import Advisor from "./advisor";
 import SourceReview from "./source-review";
 import Signals from "./signals";
 import { apiRequest, sessionRejectedEvent } from "../api-request";
-import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
+import { liveRefresh, refreshDelay, refreshIntervals, RefreshError } from "./live-refresh";
 import SettingsForm from "./settings-form";
 import Intelligence, { AnalysisRequestError, analyzeTrace, InvestigationPanel, SamplingRecommendations, type Investigation } from "./intelligence";
 import IntegrationGuide from "./integration-guide";
@@ -285,7 +285,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
     setRefreshError("");
     let checkStorage = initial;
     return liveRefresh(demo || paused || Boolean(cursor && page === "Trace Explorer" && !traceId) ? 0 :
-      process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird" ? 1800000 : refreshIntervals[page], async signal => {
+      refreshDelay(page), async signal => {
       try {
         const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal, cache: "no-store" as const };
         const response = await request(path, options);
