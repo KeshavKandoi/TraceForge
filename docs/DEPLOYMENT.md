@@ -1,5 +1,7 @@
 # Development rollout procedure
 
+For TraceForge 2.0 use the [Render, Vercel, PostgreSQL and Tinybird release checklist](RELEASE_2.md). It includes rollback and exporter retry requirements.
+
 ## Render build selection
 
 For the full API select Docker, the repository root, and `apps/api/Dockerfile.tinybird`. The context-specific ignore rules exclude local environment files, repositories, dependency trees and test reports. The standard Dockerfile can continue serving ClickHouse or Tinybird if JavaScript review is disabled. Use the [deployment values and smoke checks](TINYBIRD.md) and set the public storage selector at web build time. Keep both Tinybird tokens private to the API. Retain the PostgreSQL account database. No command in this guide is triggered by loading the dashboard.

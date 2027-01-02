@@ -1,6 +1,8 @@
 # Tinybird backend · Hong Kong
 
-Optional TINYBIRD_STATE_DIR enables a private SQLite journal. Create an owned directory with mode 0700 on encrypted persistent storage shared by workers on one host. Normalized telemetry may contain sensitive fields. Drain before changing credentials or destination. The queue retains failed flushes for up to 24 hours with 32 MiB total, 16 MiB per workspace and 2,048 entries. Exporters must retry 503s. Unknown acknowledgements can duplicate rows. Shared daily reservations cover attempts including retries on this volume. Ephemeral hosting loses local state on replacement. With the directory unset quotas are per process. See [request consumption](LOCAL_VALIDATION.md).
+For TraceForge 2.0 use the [local validation, deployment and rollback checklist](RELEASE_2.md).
+
+Optional TINYBIRD_STATE_DIR enables a private SQLite journal. Create an owned directory with mode 0700 on encrypted persistent storage shared by workers on one host. Normalized telemetry may contain sensitive fields. Drain before changing credentials or destination. The queue retains failed flushes for up to 24 hours with 32 MiB total, 16 MiB per workspace and 2,048 entries. Exporters must retry 503s. Unknown acknowledgements can duplicate rows. Shared daily reservations cover attempts including retries on this volume. Ephemeral hosting loses local state on replacement. Multi-user Tinybird uses the PostgreSQL quota ledger with or without a journal. Single-user quotas are local to the process unless a SQLite directory is configured. See [request consumption](LOCAL_VALIDATION.md).
 
 
 The new path uses authenticated direct OTLP ingestion on the existing API. The API owns two separate server-side tokens. Neither is an OTLP key or a browser credential. The Tinybird workspace is selected by those tokens. Each TraceForge workspace is independently selected by server authorization. Do not hand out the backing read token to workspace users.
@@ -57,6 +59,7 @@ TINYBIRD_WRITE_TOKEN=<append only token for both sources>
 TELEMETRY_RETENTION_DAYS=7
 TINYBIRD_DAILY_REQUEST_LIMIT=900
 TINYBIRD_WORKSPACE_LIMIT=450
+TINYBIRD_WRITE_RESERVE=300
 TINYBIRD_CACHE_SECONDS=120
 TINYBIRD_BATCH_MS=150
 TRACEFORGE_MODE=lite
@@ -90,13 +93,13 @@ Remove Compose-only ClickHouse administrator variables from Render as well. Pres
 
 Keep TRACEFORGE_API_URL pointing at your hosted **TraceForge API**, and existing session settings. Set NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND=tinybird on Vercel before a reviewed web build for on-demand refresh by default. Set the SDK OTLP HTTP base URL to the API origin. Use /v1/traces, /v1/logs and /v1/metrics with Authorization Bearer ingestion credential and uncompressed application/x-protobuf. Never point the SDK at Tinybird. Export supported signals in batches, size to fit the API admission limits, and use a long metric export interval. Lower retained volume using deterministic trace sampling when appropriate.
 
-Use /health/live for Render process health. /health/ready issues a cached storage read. /health/ingestion checks reader availability and last actual acknowledgement. It does not claim append access without an acknowledged write. GET /api/v1/storage/usage requires workspace authorization. The integration screen shows the remaining local budget. Verify readiness, send a fresh exception with an identified trace and inspect the corresponding dashboard trace and signals in the same workspace. Verify that a different workspace sees no data.
+Use /health/live for Render process health. /health/ready issues a cached storage read. /health/ingestion is a process diagnostic in Tinybird mode. Use the authenticated /api/v1/ingestion/status for workspace delivery history. It does not claim append access without an acknowledged write. GET /api/v1/storage/usage requires workspace authorization. The integration screen shows the remaining local budget. Verify readiness, send a fresh exception with an identified trace and inspect the corresponding dashboard trace and signals in the same workspace. Verify that a different workspace sees no data.
 
 ## Free plan envelope
 
 [Tinybird Free](https://www.tinybird.co/docs/forward/pricing/free) lists 1,000 requests per organization per day, 10 GB storage, 0.25 vCPU with a 3x burst and one thread per query. [Limits](https://www.tinybird.co/docs/forward/pricing/limits) are organization-wide. The adapter conservatively charges every HTTP attempt including writes, retries and probes. No paid tier or AI subscription is required. This can halt successful ingestion before provider billing limits. With a budget of 900, even one unbatched request every minute can exhaust the process allowance in 15 hours. Retention is not a byte quota. Inspect usage before enabling continuous export.
 
-The process-local counter resets on restart or UTC day boundary. Separate instances, other clients and restarts are invisible to it. A workspace limit cannot bypass the shared limit. Identical concurrent queries share one request and short-lived results use a bounded tenant-keyed cache. Recent inserts become visible after cache expiry. Errors fail closed. Rate limits and connectivity have bounded retries. Network timeouts after an uncertain write can still cause duplicate exporter retries. Traces collapse by workspace, trace and span. Counter samples can repeat. A fixed quota cannot sustain arbitrary traffic. No live requests, billing checks or schema deployments were authorized.
+In account mode one PostgreSQL ledger covers API workers and restarts. Single-user deployments without a persistent journal have a process-local counter. The daily window rolls over at midnight UTC. Other clients are outside this ledger. A workspace limit cannot bypass the shared limit. Identical concurrent queries share one request and short-lived results use a bounded tenant-keyed cache. Recent inserts become visible after cache expiry. Errors fail closed. Rate limits and connectivity have bounded retries. Network timeouts after an uncertain write can still cause duplicate exporter retries. Traces collapse by workspace, trace and span. Counter samples can repeat. A fixed quota cannot sustain arbitrary traffic. No live requests, billing checks or schema deployments were authorized.
 
 Tinybird contracts used here: [Events](https://www.tinybird.co/docs/api-reference/events-api), [queries](https://www.tinybird.co/docs/api-reference/query-api), [data files](https://www.tinybird.co/docs/forward/dev-reference/datafiles/datasource-files), [CLI login](https://www.tinybird.co/docs/forward/dev-reference/commands/tb-login), [deployment](https://www.tinybird.co/docs/forward/dev-reference/commands/tb-deploy).
 
@@ -111,7 +114,7 @@ Optional settings are server-side only. Use TRACEFORGE_VERIFIER_SECRET for the t
 
 ### Free-plan dashboard defaults
 
-Build the web service with `NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND=tinybird` and keep the read and append tokens on the API only. For new browser sessions the initial view loads once with live refresh paused. The saved pause setting overrides this default. Resuming live schedules thirty-minute refreshes. A five-query view left open continuously at that interval uses at most 240 scheduled calls per day before extra requests and retries. The 900/450 settings are process-local safeguards. Check the organization console after restarts and remember that a separate API process would have a separate budget.
+Build the web service with `NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND=tinybird` and keep the read and append tokens on the API only. For new browser sessions the initial view loads once with live refresh paused. The saved pause setting overrides this default. Resuming live schedules thirty-minute refreshes. A five-query view left open continuously at that interval uses at most 240 scheduled calls per day before extra requests and retries. The 900/450 limits cover workers using the same account database. Other clients can consume provider quota outside this ledger.
 
 ## Staged cutover and rollback
 
