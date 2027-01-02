@@ -6,7 +6,7 @@ export const maxDuration = 30;
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, endpoint: string, body?: string) {
-  const previewToken = /^(traces|storage\/usage|signals|source\/(review|deployments)|overview|metrics|services\/graph)/.test(endpoint)
+  const previewToken = /^(ingestion\/status|traces|storage\/usage|signals|source\/(review|deployments)|overview|metrics|services\/graph)/.test(endpoint)
     ? localPreviewToken(request.headers.get("host")) : "";
   const authorization = request.headers.get("authorization") || (previewToken ? `Bearer ${previewToken}` : "");
   const headers = new Headers({ authorization });
@@ -24,6 +24,7 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
   }
   if (body !== undefined) headers.set("Content-Type", "application/json");
   const timeout = AbortSignal.timeout(endpoint.startsWith("auth/") && request.method === "POST" ? 25_000 : 12_000);
+  if (request.method === "GET") headers.set("X-TraceForge-Timeout-Ms", "11000");
   const signal = request.method === "GET" ? AbortSignal.any([timeout, request.signal]) : timeout;
   try {
     const upstream = await fetch(
@@ -44,18 +45,7 @@ async function proxy(request: NextRequest, endpoint: string, body?: string) {
 
 export async function GET(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
-  if (endpoint === "ingestion/status") {
-    try {
-      const origin = process.env.TRACEFORGE_API_URL ?? "http://127.0.0.1:8000";
-      const upstream = await fetch(`${origin}/health/ingestion`, {
-        cache: "no-store", signal: AbortSignal.timeout(3000),
-      });
-      const payload = await upstream.json();
-      return Response.json({ writerUnavailable: payload.mode === "lite" && payload.writer === false });
-    } catch {
-      return Response.json({ writerUnavailable: false });
-    }
-  }
+  if (endpoint === "ingestion/status") return proxy(request, endpoint);
   if (/^intelligence\/(overview|anomalies|models\/status|sampling\/recommendations|solutions|incidents(?:\/[0-9a-f]{24})?|traces\/[0-9a-f]{32}\/analysis)$/.test(endpoint)) return proxy(request, endpoint);
   if (!/^(traces(\/[0-9a-f]{32})?|signals|storage\/usage|knowledge|source\/(review|deployments|diff)|overview|metrics|services\/graph|integrations\/(ingestion-key|status)|auth\/session)$/.test(endpoint)) {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
@@ -65,7 +55,7 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const endpoint = (await context.params).path.join("/");
-  const allowed = /^advisor\/[0-9a-f]{32}$/.test(endpoint) || /^auth\/(signup|login|logout|password)$/.test(endpoint) ||
+  const allowed = endpoint === "integrations/rotate" || /^advisor\/[0-9a-f]{32}$/.test(endpoint) || /^auth\/(signup|login|logout|password)$/.test(endpoint) ||
     /^intelligence\/(traces\/[0-9a-f]{32}\/analyze|incidents\/[0-9a-f]{24}\/state|solutions\/[0-9a-f]{24}\/feedback)$/.test(endpoint);
   if (!allowed || process.env.TRACEFORGE_MULTI_USER !== "1") {
     return Response.json({ detail: "Unknown endpoint" }, { status: 404 });
