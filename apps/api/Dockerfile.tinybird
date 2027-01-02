@@ -8,6 +8,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 
 FROM python:3.12.11-slim
 WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 COPY apps/api/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY apps/api/*.py ./
@@ -16,4 +17,4 @@ COPY --from=parser /parser/node_modules/typescript /apps/web/node_modules/typesc
 COPY scripts/propose_fetch.cjs /scripts/propose_fetch.cjs
 RUN node -e "require('/scripts/propose_fetch.cjs')"
 USER 65534
-CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "exec uvicorn main:app --workers 1 --no-access-log --host 0.0.0.0 --port ${PORT:-8000}"]
