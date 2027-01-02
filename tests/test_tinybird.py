@@ -467,3 +467,34 @@ def test_smoke_probe_diagnostics(config, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "PASS both authenticated reads" in out
     assert "Writes acknowledged: 0/0 | Workspace isolation: not checked | HTTP attempts: 2" in out
+
+    # 4. Read-only --diagnose-existing against embedded ClickHouse with pre-populated smoke rows (zero writes)
+    from urllib.parse import parse_qs
+    chdb = pytest.importorskip("chdb")
+    fields = {tb.TRACES: SPAN_FIELDS, tb.SIGNALS: SIGNAL_FIELDS}
+    with chdb.session.Session() as db:
+        for table, mapping in fields.items():
+            columns = ", ".join(name + " " + kind for name, kind in mapping.items())
+            db.query(f"CREATE TABLE {table} (Workspace String, EventTime DateTime, {columns}) ENGINE=Memory")
+        ws_a, ws_b = "smoke-aaaa1111222233334444", "smoke-bbbb5555666677778888"
+        mark_a, mark_b = "11" * 16, "22" * 16
+        for tenant, marker in ((ws_a, mark_a), (ws_b, mark_b)):
+            for src, payload in smoke_tinybird.samples(tenant, marker):
+                row = json.loads(tb.encode_rows(src, payload, tenant))
+                vals = (row["Workspace"], row["EventTime"], *(row[k] for k in fields[src]))
+                db.query(f"INSERT INTO {src} VALUES " + repr(vals))
+
+        async def diag_answer(request):
+            assert request.url.path.endswith("sql")
+            sql = parse_qs(request.content.decode())["q"][0]
+            return httpx.Response(200, json=json.loads(str(db.query(sql))))
+
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **args: real_client(transport=httpx.MockTransport(diag_answer), **args))
+        monkeypatch.delenv("TINYBIRD_WRITE_TOKEN", raising=False)
+        asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=False, diagnose_existing=True, approved_write=None)))
+        out = capsys.readouterr().out
+        assert "raw.spans count=2 within_retention=2" in out
+        assert "raw.signals count=4 within_retention=4" in out
+        assert "DIAGNOSIS: all existing synthetic rows match compile_query, retention, and workspace isolation" in out
+        assert "Writes acknowledged: 0/0 | Workspace isolation: passed | HTTP attempts: 6" in out
+        assert ws_a not in out and mark_a not in out and "read-test" not in out

@@ -81,9 +81,17 @@ async def run(args):
 
 
 async def probe(args, count_attempt, set_stage, set_isolation, record_write):
-    offline = not (args.read_only or args.approved_write)
+    diagnose = getattr(args, "diagnose_existing", False)
+    offline = not (args.read_only or args.approved_write or diagnose)
     if offline:
         os.environ.update(TINYBIRD_READ_TOKEN="offline-reader", TINYBIRD_WRITE_TOKEN="offline-writer")
+    elif args.read_only or diagnose:
+        if not os.environ.get("TINYBIRD_READ_TOKEN"):
+            if not sys.stdin.isatty():
+                raise SystemExit("Use a terminal or inject TINYBIRD_READ_TOKEN")
+            os.environ["TINYBIRD_READ_TOKEN"] = getpass.getpass("TINYBIRD_READ_TOKEN: ")
+        if not os.environ.get("TINYBIRD_WRITE_TOKEN"):
+            os.environ["TINYBIRD_WRITE_TOKEN"] = "read-only-unused-" + secrets.token_hex(8)
     else:
         for key in ("TINYBIRD_READ_TOKEN", "TINYBIRD_WRITE_TOKEN"):
             if not os.environ.get(key):
@@ -98,6 +106,9 @@ async def probe(args, count_attempt, set_stage, set_isolation, record_write):
     tables = [(tb.TRACES, "otel_traces", "TraceId", 1), (tb.SIGNALS, "tf_signals", "Service", 2)]
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                  event_hooks={"request": [count_attempt]}) as client:
+        if diagnose:
+            await diagnose_existing(store, client, set_stage, set_isolation)
+            return
         for source, table, field, count in tables:
             label = "spans" if source == tb.TRACES else "signals"
             set_stage("schema." + label)
@@ -172,10 +183,102 @@ async def probe(args, count_attempt, set_stage, set_isolation, record_write):
           "six rows and isolated reads" if args.approved_write else "both authenticated reads")
 
 
+async def diagnose_existing(store, client, set_stage, set_isolation):
+    """Read-only diagnostic against existing synthetic smoke records without writing."""
+    set_stage("diagnose.spans.raw")
+    raw_spans_sql = (
+        f"SELECT Workspace, TraceId AS marker, "
+        f"(toUnixTimestamp(now()) - toUnixTimestamp(EventTime)) AS age_seconds, "
+        f"(EventTime >= now() - toIntervalDay({store.days})) AS within_retention "
+        f"FROM {tb.TRACES} "
+        f"WHERE startsWith(Workspace, 'smoke-') AND ServiceName = 'tf-smoke' AND SpanName = 'probe' "
+        f"ORDER BY EventTime DESC LIMIT 20 FORMAT JSON"
+    )
+    span_rows, _ = await store.send(client, "", query=raw_spans_sql)
+
+    set_stage("diagnose.signals.raw")
+    raw_signals_sql = (
+        f"SELECT Workspace, Service AS marker, Signal, "
+        f"(toUnixTimestamp(now()) - toUnixTimestamp(EventTime)) AS age_seconds, "
+        f"(EventTime >= now() - toIntervalDay({store.days})) AS within_retention "
+        f"FROM {tb.SIGNALS} "
+        f"WHERE startsWith(Workspace, 'smoke-') AND startsWith(Service, 'tf-smoke-') "
+        f"ORDER BY EventTime DESC LIMIT 40 FORMAT JSON"
+    )
+    signal_rows, _ = await store.send(client, "", query=raw_signals_sql)
+
+    spans_retained = sum(bool(r.get("within_retention")) for r in span_rows)
+    signals_retained = sum(bool(r.get("within_retention")) for r in signal_rows)
+    span_ages = [int(r.get("age_seconds", 0)) for r in span_rows]
+    age_info = f"min={min(span_ages)}s max={max(span_ages)}s" if span_ages else "none"
+    print(f"raw.spans count={len(span_rows)} within_retention={spans_retained} age={age_info}")
+    print(f"raw.signals count={len(signal_rows)} within_retention={signals_retained}")
+
+    if not span_rows:
+        set_isolation("inconclusive")
+        print("DIAGNOSIS: no existing synthetic spans found matching smoke probe filter.")
+        return
+
+    by_ws = {}
+    for r in span_rows:
+        ws = r.get("Workspace", "")
+        if ws and ws not in by_ws:
+            by_ws[ws] = r.get("marker", "")
+    workspaces = list(by_ws.items())
+
+    total_compiled_spans = 0
+    total_compiled_signals = 0
+    foreign_hits = 0
+    for idx, (ws, marker) in enumerate(workspaces, 1):
+        other_marker = workspaces[(idx) % len(workspaces)][1]
+        set_stage(f"diagnose.compiled.ws{idx}.spans")
+        q_spans = await store.query(
+            client,
+            "SELECT TraceId AS marker FROM otel_traces WHERE TraceId IN ({a:String}, {b:String}) LIMIT 4",
+            {"a": marker, "b": other_marker},
+            ws,
+        )
+        m_spans = sum(r.get("marker") == marker for r in q_spans)
+        f_spans = sum(r.get("marker") == other_marker for r in q_spans if other_marker != marker)
+        total_compiled_spans += m_spans
+        foreign_hits += f_spans
+
+        sig_marker = "tf-smoke-" + marker
+        other_sig = "tf-smoke-" + other_marker
+        expected_sig_count = sum(1 for r in signal_rows if r.get("Workspace") == ws and r.get("marker") == sig_marker)
+        set_stage(f"diagnose.compiled.ws{idx}.signals")
+        q_signals = await store.query(
+            client,
+            "SELECT Service AS marker FROM tf_signals WHERE Service IN ({a:String}, {b:String}) LIMIT 4",
+            {"a": sig_marker, "b": other_sig},
+            ws,
+        )
+        m_sigs = sum(r.get("marker") == sig_marker for r in q_signals)
+        f_sigs = sum(r.get("marker") == other_sig for r in q_signals if other_sig != sig_marker)
+        total_compiled_signals += m_sigs
+        foreign_hits += f_sigs
+        print(
+            f"compiled.ws{idx} spans_matched={m_spans} spans_returned={len(q_spans)} foreign_spans={f_spans} "
+            f"| signals_expected={expected_sig_count} signals_matched={m_sigs} signals_returned={len(q_signals)} foreign_signals={f_sigs}"
+        )
+
+    set_isolation("failed" if foreign_hits else "passed" if total_compiled_spans == len(span_rows) and len(workspaces) >= 2 else "inconclusive")
+    if foreign_hits:
+        set_stage("diagnose.isolation")
+        raise ValueError("Foreign marker")
+    if spans_retained < len(span_rows) or signals_retained < len(signal_rows):
+        print("DIAGNOSIS: existing synthetic rows fell outside EventTime retention window.")
+    elif total_compiled_spans != len(span_rows) or total_compiled_signals != len(signal_rows):
+        print("DIAGNOSIS: compile_query/bind dropped existing visible synthetic rows.")
+    else:
+        print("DIAGNOSIS: all existing synthetic rows match compile_query, retention, and workspace isolation (prior failure matches delayed post-write visibility).")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--read-only", action="store_true")
+    mode.add_argument("--diagnose-existing", action="store_true")
     mode.add_argument("--approved-write", choices=["traceforge_prod"])
     try:
         asyncio.run(run(parser.parse_args()))
