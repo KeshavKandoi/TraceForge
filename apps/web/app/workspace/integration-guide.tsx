@@ -3,7 +3,7 @@
 import { apiRequest } from "../api-request";
 
 import { Copy, Eye, EyeOff } from "lucide-react";
-import { liveRefresh, refreshIntervals, RefreshError } from "./live-refresh";
+import { liveRefresh, refreshDelay, RefreshError } from "./live-refresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Detail } from "./trace-timing";
 
@@ -72,7 +72,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
 
   useEffect(() => {
     if (!authenticated || deployment === "browser") return;
-    return liveRefresh(refreshIntervals.Integrations, refreshDelivery);
+    return liveRefresh(refreshDelay("Integrations"), refreshDelivery);
   }, [authenticated, deployment, refreshDelivery]);
 
   const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
