@@ -13,6 +13,11 @@ def causal(rows, graph, signals=(), revision=None):
     edges = []
     contradictions = defaultdict(list)
     dependencies = Counter()
+    succeeded = {}
+    for row in nodes.values():
+        if not row.get("failed") and row.get("parent_id") and row.get("operation"):
+            key = (row["parent_id"], row["service"], row["operation"])
+            succeeded[key] = max(succeeded.get(key, -1), int(row["start_ns"]))
     for edge in graph["edges"]:
         parent, child = nodes[edge["source"]], nodes[edge["target"]]
         if edge["relationship"] != "parent":
@@ -23,6 +28,9 @@ def causal(rows, graph, signals=(), revision=None):
         if int(child["start_ns"]) < int(parent["start_ns"]) or int(child["end_ns"]) > int(parent["end_ns"]):
             contradictions[b].append("Outside parent interval or clock skew")
             continue
+        key = (a, child["service"], child.get("operation"))
+        if child["failed"] and succeeded.get(key, -1) >= int(child["end_ns"]):
+            contradictions[b].append("Later successful call to the same operation. Possible recovered retry.")
         if child["failed"] and not parent["failed"]:
             contradictions[b].append("Parent succeeded, possible handled failure")
         if parent["failed"] and child["failed"]:
@@ -93,6 +101,13 @@ def causal(rows, graph, signals=(), revision=None):
             continue
         credible.append(item)
         seen_services.add(item["service"])
+    # Retain competing hypotheses for inspection even when a primary is unsafe.
+    if graph.get("truncated"):
+        for item in options:
+            item["contradictions"].append("Span limit reached. Further dependencies may be missing.")
+        eligible = []
+    if len(roots) != 1 or any(contradictions[sid] for item in options for sid in item["path"][1:]):
+        eligible = []
     decision = eligible[0] if len(eligible)==1 and len(credible)==1 and eligible[0] is credible[0] else None
     return dict(decision="candidate" if decision else "abstain", primary=decision, ranked=credible[:5],
                 uncertainty="One supported failure path. Validate with reproduction." if decision else
