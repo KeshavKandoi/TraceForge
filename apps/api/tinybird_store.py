@@ -1,7 +1,6 @@
 """Server-side OTLP adapter. Tinybird workspace credentials never reach SDKs."""
 import asyncio
 from collections import Counter, OrderedDict
-from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -81,10 +80,18 @@ def compile_query(sql, params, workspace, days):
             raise ValueError("Mismatched tenant")
     where = "Workspace = unhex('" + workspace.encode().hex() + "')"
     where += f" AND EventTime >= now() - toIntervalDay({days})"
+    if "TraceId = {trace_id:String}" in sql:
+        where += " AND TraceId = {trace_id:String}"
+    if "Timestamp >= now() - toIntervalMinute({minutes:UInt32})" in sql:
+        where += " AND EventTime >= toDateTime(formatDateTime(now(), '%F %T', 'UTC')) - toIntervalMinute({minutes:UInt32})"
+    if "Timestamp >= fromUnixTimestamp64Milli({start:Int64})" in sql:
+        where += " AND EventTime >= toDateTime(formatDateTime(fromUnixTimestamp64Milli({start:Int64}), '%F %T', 'UTC'))"
     projection = ["toDateTime64(Timestamp, 9, 'UTC') AS Timestamp", "TraceId", "SpanId",
                   "ParentSpanId", "SpanName", "SpanKind", "ServiceName", "ScopeName", "ScopeVersion",
                   "Duration", "StatusCode", "Workspace AS WorkspaceId"]
     for key, typ in JSON_COLUMNS.items():
+        if key not in sql:
+            continue
         expr = f"JSONExtract({key.replace('.', '')}Json, '{typ}')"
         if key == "Events.Timestamp":
             expr = f"arrayMap(t -> toDateTime64(t, 9, 'UTC'), {expr})"
@@ -98,6 +105,10 @@ def compile_query(sql, params, workspace, days):
     return bind(sql, params) + " FORMAT JSON"
 
 
+class RejectedExport(HTTPException):
+    """The provider rejected this payload. Do not replay it automatically."""
+
+
 class Tinybird:
     def __init__(self):
         self.url = os.getenv("TINYBIRD_API_URL", HOST).rstrip("/")
@@ -109,7 +120,11 @@ class Tinybird:
             raise RuntimeError("Configure separate Tinybird read and append tokens")
         self.days = number("TELEMETRY_RETENTION_DAYS", 7, 1, 365)
         self.limit = number("TINYBIRD_DAILY_REQUEST_LIMIT", 900, 1, 1000000)
-        self.tenant_limit = number("TINYBIRD_WORKSPACE_LIMIT", self.limit, 1, self.limit)
+        default_share = max(1, self.limit // 2) if os.getenv("TRACEFORGE_MULTI_USER") == "1" else self.limit
+        self.tenant_limit = number("TINYBIRD_WORKSPACE_LIMIT", default_share, 1, self.limit)
+        self.write_reserve = number("TINYBIRD_WRITE_RESERVE", self.limit // 3, 0, self.limit)
+        self.next_cycle = {}
+        self.waiters = Counter()
         self.ttl = number("TINYBIRD_CACHE_SECONDS", 120, 0, 900)
         self.window = number("TINYBIRD_BATCH_MS", 150, 0, 1500) / 1000
         self.reads = asyncio.Semaphore(2)
@@ -131,6 +146,21 @@ class Tinybird:
             self.journal = Journal(directory, pin)
             self.usage["attempts"] = self.journal.reserve("",self.limit,self.tenant_limit,False)[1]
 
+        self.ledger = self.journal
+        self.shared = None
+        if os.getenv("TRACEFORGE_MULTI_USER") == "1" and os.getenv("DATABASE_URL"):
+            from telemetry_ledger import Ledger
+            self.shared = self.ledger = Ledger()
+
+    async def snapshot(self, tenant):
+        self.report()
+        if self.ledger:
+            _, used, spent = await asyncio.to_thread(
+                self.ledger.reserve, tenant, self.limit, self.tenant_limit, False)
+            self.usage["attempts"] = used
+            self.tenants[tenant] = spent
+        return self.report()
+
     def reset(self):
         self.day = datetime.now(timezone.utc).date()
         self.usage = Counter()
@@ -142,14 +172,37 @@ class Tinybird:
         return dict(backend="tinybird", day=str(self.day), budget=self.limit,
                     remaining=self.limit-self.usage["attempts"], **self.usage)
 
+    def ceilings(self, kind):
+        if kind == "writes":
+            return self.limit, self.tenant_limit
+        return (self.limit - min(self.write_reserve, self.limit - 1),
+                self.tenant_limit - min(self.write_reserve, self.tenant_limit // 3))
+
+    async def admit_cycle(self, tenant, interval, active):
+        budget = await self.snapshot(tenant)
+        total, local = self.ceilings("reads")
+        remaining = min(total - self.usage["attempts"], local - self.tenants[tenant])
+        if remaining < 3 or time.monotonic() < getattr(self, "resume_after", 0):
+            return False
+        spacing = max(300, interval // 2) if active else interval
+        if total - self.usage["attempts"] < budget["budget"] * .1:
+            spacing = min(86400, max(3600, interval * 2))
+        if self.ledger:
+            return await asyncio.to_thread(self.ledger.schedule, tenant, spacing)
+        now = time.monotonic()
+        if self.next_cycle.get(tenant, 0) > now:
+            return False
+        self.next_cycle[tenant] = now + spacing
+        return True
+
     async def reserve(self, tenant, kind):
-        if not self.journal:
+        if not self.ledger:
             self.charge(tenant,kind)
             return
         self.report()
         try:
             granted, used, spent = await asyncio.to_thread(
-                self.journal.reserve, tenant, self.limit, self.tenant_limit)
+                self.ledger.reserve, tenant, *self.ceilings(kind))
         except (OSError, sqlite3.Error):
             raise HTTPException(503, "Telemetry budget storage unavailable") from None
         self.usage["attempts"] = max(used,self.usage["attempts"])
@@ -160,7 +213,9 @@ class Tinybird:
         self.usage[kind] += 1
 
     def charge(self, tenant, kind):
-        if self.report()["remaining"] <= 0 or self.tenants[tenant] >= self.tenant_limit:
+        self.report()
+        total, local = self.ceilings(kind)
+        if self.usage["attempts"] >= total or self.tenants[tenant] >= local:
             self.usage["refused"] += 1
             raise HTTPException(429, "Telemetry request budget reached")
         self.usage["attempts"] += 1
@@ -190,10 +245,11 @@ class Tinybird:
                             data.extend(chunk)
                         result = json.loads(data)
                         if not isinstance(result, dict) or result.get("error"):
+                            self.usage["invalid_result"] += 1
                             break
                         if writing:
                             if result.get("quarantined_rows", 0) or result.get("successful_rows", result.get("rows", -1)) != body.count(b"\n")+1:
-                                break
+                                raise RejectedExport(503, "Incomplete telemetry acknowledgement")
                             self.usage["bytes_sent"] += len(body)
                             return True
                         rows = result["data"]
@@ -206,14 +262,17 @@ class Tinybird:
                         delay = response.headers.get("Retry-After", "")
                         if delay.isdecimal() and 0 < len(delay) <= 8 and int(delay):
                             self.resume_after = time.monotonic() + min(int(delay), 86400)
-                            if self.journal:
-                                await asyncio.to_thread(self.journal.throttle,min(int(delay),86400))
+                            if self.ledger:
+                                await asyncio.to_thread(self.ledger.throttle,min(int(delay),86400))
                             raise HTTPException(429, "Tinybird requested a pause")
+                    elif writing and response.status_code in (400, 413, 422):
+                        raise RejectedExport(503, "Telemetry rejected by storage")
                     elif writing or response.status_code not in (502, 503, 504):
                         break
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 pass
-            except (httpx.HTTPError, TypeError, KeyError, ValueError, AttributeError):
+            except (httpx.HTTPError, TypeError, KeyError, ValueError, AttributeError) as error:
+                self.usage["upstream_" + type(error).__name__] += 1
                 break
             if attempt < 2:
                 await asyncio.sleep(0.15 * 2**attempt)
@@ -256,6 +315,7 @@ class Tinybird:
         return await asyncio.shield(pending[2])
 
     async def deliver(self, client, job):
+        terminal = False
         _, tenant, source, data, _, _ = job
         accepted = False
         try:
@@ -263,8 +323,12 @@ class Tinybird:
                 raise HTTPException(503,"Unknown durable telemetry source")
             accepted = await self.send(client, tenant, source, data)
             return accepted
+        except RejectedExport:
+            terminal = True
+            self.usage["rejected"] += 1
+            raise
         finally:
-            await asyncio.to_thread(self.journal.finish, job, accepted)
+            await asyncio.to_thread(self.journal.finish, job, accepted, terminal)
 
     async def recover(self, client):
         """A single background consumer per process. No network while idle or paused."""
@@ -284,8 +348,11 @@ class Tinybird:
         if not self.journal:
             return await self.send(client, tenant, source, data)
         try:
-            key, accepted = await asyncio.to_thread(self.journal.enqueue,tenant,source,data,self.days)
-            if accepted:
+            lease = os.urandom(12).hex()
+            key, result = await asyncio.to_thread(self.journal.enqueue, tenant, source, data, self.days, lease)
+            if isinstance(result, tuple):
+                return await self.deliver(client, result)
+            if result:
                 return True
             job = await asyncio.to_thread(self.journal.claim,key)
             if not job:
@@ -305,7 +372,21 @@ class Tinybird:
                 if self.pending.get(key) is pending:
                     del self.pending[key]
                 async with self.writes:
-                    accepted = await self.dispatch(client, tenant, source, b"\n".join(pending[1]))
+                    parts = pending[1]
+                    if self.shared and not self.journal:
+                        identities = [hashlib.sha256(json.dumps(key).encode() + part).digest() for part in parts]
+                        fresh = set(await asyncio.to_thread(self.shared.claim, identities))
+                        parts = [part for part, identity in zip(parts, identities) if identity in fresh]
+                    try:
+                        accepted = not parts or await self.dispatch(client, tenant, source, b"\n".join(parts))
+                    finally:
+                        if self.shared and not self.journal and fresh:
+                            await asyncio.to_thread(self.shared.finish, list(fresh), accepted)
+            if accepted:
+                for cache_key in list(self.cache):
+                    if cache_key[0] == tenant and self.cache[cache_key][0] > time.monotonic():
+                        if cache_key[2] and self.cache[cache_key][1] == b"[]":
+                            self.cache_bytes -= self.cache.pop(cache_key)[2]
             return accepted
         except TimeoutError:
             raise HTTPException(503, "Telemetry write deadline exceeded") from None
@@ -325,12 +406,13 @@ class Tinybird:
 
     async def query(self, client, sql, params, workspace):
         rendered = compile_query(sql, params, workspace, self.days)
-        key = (workspace, hashlib.sha256(rendered.encode()).digest())
+        detail = "TraceId = {trace_id:String}" in sql or "Trace = {selected:String}" in sql
+        key = (workspace, hashlib.sha256(rendered.encode()).digest(), detail)
         cached = self.cache.get(key)
         if cached and cached[0] > time.monotonic():
             self.usage["hits"] += 1
             self.cache.move_to_end(key)
-            return json.loads(cached[1])
+            return await asyncio.to_thread(json.loads, cached[1])
         if cached:
             self.cache_bytes -= self.cache.pop(key)[2]
         if key not in self.flights:
@@ -339,7 +421,18 @@ class Tinybird:
             self.flights[key] = asyncio.create_task(self.fetch(client, key, rendered))
         else:
             self.usage["coalesced"] += 1
-        return deepcopy(await asyncio.shield(self.flights[key]))
+        task = self.flights[key]
+        self.waiters[task] += 1
+        try:
+            return await asyncio.to_thread(json.loads, await asyncio.shield(task))
+        finally:
+            self.waiters[task] -= 1
+            if not self.waiters[task]:
+                del self.waiters[task]
+                if not task.done():
+                    task.cancel()
+                    if self.flights.get(key) is task:
+                        self.flights.pop(key)
 
     async def fetch(self, client, key, sql):
         try:
@@ -348,18 +441,20 @@ class Tinybird:
                     rows, size = await self.send(client, key[0], query=sql)
             # Cache the serialized representation so the byte budget reflects retained memory.
             # Keep misses short-lived so a newly ingested trace becomes discoverable.
+            encoded = await asyncio.to_thread(
+                lambda: json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode())
             if self.ttl and size <= 512000:
-                encoded = json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()
                 size = len(encoded)
-                lifetime = self.ttl if rows else min(5, self.ttl)
+                lifetime = min(5, self.ttl) if key[2] and not rows else self.ttl
                 previous = self.cache.pop(key, None)
                 self.cache_bytes -= previous[2] if previous else 0
                 self.cache[key] = (time.monotonic()+lifetime, encoded, size)
                 self.cache_bytes += size
                 while len(self.cache) > 64 or self.cache_bytes > 2000000:
                     self.cache_bytes -= self.cache.popitem(last=False)[1][2]
-            return rows
+            return encoded
         except TimeoutError:
             raise HTTPException(503, "Telemetry query deadline exceeded") from None
         finally:
-            self.flights.pop(key, None)
+            if self.flights.get(key) is asyncio.current_task():
+                self.flights.pop(key, None)
