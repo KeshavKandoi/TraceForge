@@ -220,7 +220,12 @@ def analyze_graph(rows, truncated=False, historical=None, weights=None):
         limitations.append("Multiple recorded roots. Causality between them is unknown.")
     if len(nodes) <= 1:
         limitations.append("A single span cannot establish a distributed failure path.")
-    return {"duration_ms": (max(end for _, end in ranges.values()) - min(start for start, _ in ranges.values())) / 1e6 if ranges else None,
+    if len(candidates) > 1:
+        limitations.append("Several failure paths remain. The first service is a hypothesis, not a confirmed cause.")
+    if truncated:
+        for candidate in candidates:
+            candidate["limitations"].append("Trace clipped at the span limit. Further downstream failures may be missing.")
+    return {"truncated": bool(truncated), "duration_ms": (max(end for _, end in ranges.values()) - min(start for start, _ in ranges.values())) / 1e6 if ranges else None,
             "exclusive_ms": exclusive, "critical_span_ids": critical, "parallel_parent_count": parallel,
             "timing_contribution_ms": sum(exclusive[sid] for sid in critical),
             "edges": [{"source": parent, "target": child, "relationship": "parent"} for child, parent in parents.items()]
