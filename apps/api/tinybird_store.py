@@ -195,6 +195,20 @@ class Tinybird:
         self.next_cycle[tenant] = now + spacing
         return True
 
+    def limit_error(self, tenant, kind):
+        global_cap, tenant_cap = self.ceilings(kind)
+        if self.usage["attempts"] >= global_cap or self.tenants[tenant] >= tenant_cap:
+            now = datetime.now(timezone.utc)
+            seconds = 86400 - (now.hour * 3600 + now.minute * 60 + now.second)
+            if kind == "reads" and (global_cap < self.limit or tenant_cap < self.tenant_limit):
+                message = "Read budget reached. Check Storage usage in Integrations. Budget resets at midnight UTC."
+            else:
+                message = "Daily request limit reached. Budget resets at midnight UTC."
+        else:
+            seconds = max(5, math.ceil(getattr(self, "resume_after", 0) - time.monotonic()))
+            message = "Telemetry provider cooldown. Retry later."
+        return HTTPException(429, message, headers={"Retry-After": str(seconds)})
+
     async def reserve(self, tenant, kind):
         if not self.ledger:
             self.charge(tenant,kind)
@@ -209,7 +223,7 @@ class Tinybird:
         self.tenants[tenant] = max(spent,self.tenants[tenant])
         if not granted:
             self.usage["refused"] += 1
-            raise HTTPException(429,"Shared telemetry allowance unavailable")
+            raise self.limit_error(tenant, kind)
         self.usage[kind] += 1
 
     def charge(self, tenant, kind):
@@ -217,7 +231,7 @@ class Tinybird:
         total, local = self.ceilings(kind)
         if self.usage["attempts"] >= total or self.tenants[tenant] >= local:
             self.usage["refused"] += 1
-            raise HTTPException(429, "Telemetry request budget reached")
+            raise self.limit_error(tenant, kind)
         self.usage["attempts"] += 1
         self.usage[kind] += 1
         self.tenants[tenant] += 1
@@ -232,7 +246,7 @@ class Tinybird:
                    "Accept-Encoding": "identity"}
         for attempt in range(3):
             if time.monotonic() < getattr(self, "resume_after", 0):
-                raise HTTPException(429, "Tinybird requested a pause")
+                raise self.limit_error(tenant, "writes" if writing else "reads")
             await self.reserve(tenant, "writes" if writing else "reads")
             try:
                 async with client.stream("POST", self.url+endpoint, headers=headers, **options,
@@ -260,13 +274,15 @@ class Tinybird:
                     if response.status_code == 429:
                         self.usage["throttled"] += 1
                         delay = response.headers.get("Retry-After", "")
+                        if not delay.isdecimal() or len(delay) > 8 or not int(delay):
+                            delay = "5"
                         if delay.isdecimal() and 0 < len(delay) <= 8 and int(delay):
                             self.resume_after = time.monotonic() + min(int(delay), 86400)
                             if self.ledger:
                                 await asyncio.to_thread(self.ledger.throttle,min(int(delay),86400))
-                            raise HTTPException(429, "Tinybird requested a pause")
+                            raise self.limit_error(tenant, "writes" if writing else "reads")
                     elif writing and response.status_code in (400, 413, 422):
-                        raise RejectedExport(503, "Telemetry rejected by storage")
+                        raise RejectedExport(400, "Storage rejected this batch. Check the OTLP fields and batch size.")
                     elif writing or response.status_code not in (502, 503, 504):
                         break
             except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -375,13 +391,19 @@ class Tinybird:
                     parts = pending[1]
                     if self.shared and not self.journal:
                         identities = [hashlib.sha256(json.dumps(key).encode() + part).digest() for part in parts]
-                        fresh = set(await asyncio.to_thread(self.shared.claim, identities))
-                        parts = [part for part, identity in zip(parts, identities) if identity in fresh]
-                    try:
-                        accepted = not parts or await self.dispatch(client, tenant, source, b"\n".join(parts))
-                    finally:
-                        if self.shared and not self.journal and fresh:
-                            await asyncio.to_thread(self.shared.finish, list(fresh), accepted)
+                        lease, fresh = await asyncio.to_thread(self.shared.claim, identities)
+                        wanted = set(fresh)
+                        parts = [part for part, identity in zip(parts, identities) if identity in wanted]
+                        if fresh:
+                            try:
+                                await self.dispatch(client, tenant, source, b"\n".join(parts))
+                            except HTTPException:
+                                await asyncio.to_thread(self.shared.finish, lease, fresh, False)
+                                raise
+                            await asyncio.to_thread(self.shared.finish, lease, fresh, True)
+                        accepted = True
+                    else:
+                        accepted = await self.dispatch(client, tenant, source, b"\n".join(parts))
             if accepted:
                 for cache_key in list(self.cache):
                     if cache_key[0] == tenant and self.cache[cache_key][0] > time.monotonic():
