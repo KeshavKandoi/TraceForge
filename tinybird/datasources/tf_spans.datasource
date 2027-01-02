@@ -1,3 +1,6 @@
+TOKEN tf-render-reader READ
+TOKEN tf-render-writer APPEND
+
 SCHEMA >
     `Workspace` String `json:$.Workspace`,
     `EventTime` DateTime `json:$.EventTime`,
@@ -22,6 +25,6 @@ SCHEMA >
     `LinksAttributesJson` String `json:$.LinksAttributesJson`
 
 ENGINE "MergeTree"
-ENGINE_PARTITION_KEY "toYYYYMM(EventTime)"
+ENGINE_PARTITION_KEY "toDate(EventTime)"
 ENGINE_SORTING_KEY "Workspace, EventTime, TraceId, SpanId"
 ENGINE_TTL "EventTime + toIntervalDay(7)"
