@@ -305,7 +305,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         else if (traceId) {
           const trace: Detail = result;
           setDetail(trace);
-          setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id) ?? previous);
+          setSelected(previous => trace.spans.find(span => span.span_id === previous?.span_id));
         } else {
           const unique = [...new Map<string, Trace>(result.items.map((trace: Trace) => [trace.trace_id, trace])).values()];
           setRows(unique);
@@ -315,7 +315,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
             checkStorage = false;
             void apiRequest("ingestion/status", { signal }, 5_000)
               .then(reply => reply.ok ? reply.json() : null)
-              .then(status => { if (!signal.aborted) setWriterUnavailable(status?.writerUnavailable === true); })
+              .then(status => { if (!signal.aborted) setWriterUnavailable(status?.status === "failed" || status?.writerUnavailable === true); })
               .catch(() => {});
           }
         }
@@ -472,7 +472,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
         </div>}
         {sessionLoading ? <p role="status">Checking your session…</p> : multiUser && !signedIn ?
           <Link href="/login">Sign in to your workspace</Link> : page === "Settings" ?
-          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab token={token}/>{accountOverview && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={token} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
+          <SettingsForm email={email} username={username}/> : page === "Intelligence" ? <Intelligence onTrace={openTrace}/> : page === "Sampling Studio" ? <><SamplingLab token={token}/>{accountOverview && <SamplingRecommendations/>}</> : page === "Integrations" ? <IntegrationGuide key={email || token} multiUser={multiUser} endpoint={ingestionEndpoint} token={token} authenticated={signedIn || Boolean(token)} onUnlock={() => navigate("Overview")} onTrace={openTrace}/> : !canView ? <form className="panel login" onSubmit={event => { event.preventDefault(); setToken(draft); setDraft(""); }}>
           <div className="login-icon"><Workflow size={24}/></div>
           <h2>Unlock your workspace</h2><p>Enter the access token configured for this TraceForge instance.</p>
           <label htmlFor="token">Workspace token</label><input id="token" type="password" required value={draft} onChange={event => setDraft(event.target.value)}/>
@@ -544,7 +544,7 @@ export default function Dashboard({ ingestionEndpoint, localPreview, multiUser, 
                   <td><TraceTime nanos={row.start_ns}/></td><td className="trace-number">{durationLabel(BigInt(Math.round(row.duration_ms * 1e6)))}</td>
                   <td className="trace-number">{row.span_count}</td><td><span className={`trace-status ${row.failed || row.operation_outcome === "failed" ? "is-failed" : ""}`}>{operationOutcome(row.operation_outcome, row.failed, row.http_status)}</span>{row.http_status && <small className="operation-service">HTTP {row.http_status}</small>}</td></tr>)}</tbody></table>
               {!rows.length && (writerUnavailable
-                ? <p role="status">Trace ingestion is currently unavailable. ClickHouse writer access needs attention.</p>
+                ? <p role="status">The last export failed. Check the ingestion key, request budget, and exporter response.</p>
                 : <p>No retained traces match these filters.</p>)}
             </div>
             <div className="controls pagination">{cursor && <button onClick={() => setCursorHistory(history => history.slice(0, -1))}>Previous page</button>}
