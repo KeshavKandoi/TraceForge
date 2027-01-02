@@ -406,3 +406,64 @@ def test_abandoned_query_is_cancelled(config):
             await asyncio.wait_for(cancelled.wait(), 1)
             assert not store.waiters and not store.flights
     asyncio.run(run())
+
+
+def test_smoke_probe_diagnostics(config, monkeypatch, capsys):
+    """Offline reproduction of ValueError diagnostic reporting and secret redaction."""
+    from types import SimpleNamespace
+    from scripts import smoke_tinybird
+
+    real_client = httpx.AsyncClient
+
+    # 1. Missing rows after 6 acknowledged writes -> row_count failure + inconclusive isolation
+    async def missing_rows(request):
+        if request.url.path.endswith("events"):
+            return httpx.Response(200, json={"successful_rows": len(request.content.splitlines())})
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **args: real_client(transport=httpx.MockTransport(missing_rows), **args))
+    with pytest.raises(ValueError):
+        asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=False, approved_write="traceforge_prod")))
+    out = capsys.readouterr().out
+    assert "preflight.spans expected=0 actual=0" in out
+    assert "write.workspace1.trace acknowledged=yes" in out
+    assert "write.workspace2.metric acknowledged=yes" in out
+    assert "workspace1.spans expected=1 actual=0 matching=0 foreign=0" in out
+    assert "FAIL stage=row_count.workspace1.spans error=ValueError" in out
+    assert "Writes acknowledged: 6/6 | Workspace isolation: inconclusive | HTTP attempts: 9" in out
+    assert "read-test" not in out and "append-test" not in out and "Authorization" not in out
+
+    # 2. Foreign marker leaked across workspaces -> workspace_isolation failure
+    seen_markers = []
+
+    async def leaked_marker(request):
+        if request.url.path.endswith("events"):
+            for raw in request.content.splitlines():
+                row = json.loads(raw)
+                if "TraceId" in row and row["TraceId"] not in seen_markers:
+                    seen_markers.append(row["TraceId"])
+            return httpx.Response(200, json={"successful_rows": len(request.content.splitlines())})
+        from urllib.parse import parse_qs
+        sql = parse_qs(request.content.decode())["q"][0]
+        if "LIMIT 0" in sql:
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": [{"marker": seen_markers[1]}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **args: real_client(transport=httpx.MockTransport(leaked_marker), **args))
+    with pytest.raises(ValueError):
+        asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=False, approved_write="traceforge_prod")))
+    out = capsys.readouterr().out
+    assert "workspace1.spans expected=1 actual=1 matching=0 foreign=1" in out
+    assert "FAIL stage=workspace_isolation.workspace1.spans error=ValueError" in out
+    assert "Writes acknowledged: 6/6 | Workspace isolation: failed | HTTP attempts: 9" in out
+
+    # 3. Read-only mode reports 2 attempts and no writes
+    async def read_only(request):
+        assert request.url.path.endswith("sql")
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **args: real_client(transport=httpx.MockTransport(read_only), **args))
+    asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=True, approved_write=None)))
+    out = capsys.readouterr().out
+    assert "PASS both authenticated reads" in out
+    assert "Writes acknowledged: 0/0 | Workspace isolation: not checked | HTTP attempts: 2" in out
