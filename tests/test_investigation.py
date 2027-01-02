@@ -49,3 +49,21 @@ def test_clean_request_handled_error_and_ambiguous_shortlist():
     temporal=causal(rows, analyze_graph(rows))
     assert temporal["primary"] is None
     assert {item["service"] for item in temporal["ranked"]} == {"alpha","beta"}
+
+
+def test_retry_is_not_promoted_when_later_call_succeeds():
+    first = node("attempt", "entry", True, 1, 8)
+    second = dict(node("retry", "entry", False, 9, 15), service=first["service"])
+    rows = [node("entry"), first, second]
+    report = causal(rows, analyze_graph(rows))
+    assert report["primary"] is None
+    assert any("retry" in msg for msg in report["alternatives"][0]["contradictions"])
+    rows.append(node("db", "entry", True, 16, 22))
+    assert causal(rows, analyze_graph(rows))["primary"]["service"] == "db"
+
+
+def test_partial_recording_never_names_a_primary():
+    rows = [node("entry"), node("cache", "entry")]
+    assert causal(rows, analyze_graph(rows, True))["primary"] is None
+    rows.append(node("lost", "unrecorded"))
+    assert causal(rows, analyze_graph(rows))["primary"] is None

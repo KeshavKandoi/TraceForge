@@ -345,14 +345,30 @@ def test_rotation_and_delivery(config, monkeypatch):
         replacement = a.post("/api/v1/integrations/rotate", json={}).json()["key"]
         assert replacement != keys[0] and b.get(key_path).json()["key"] == keys[1]
 
+        metric_export = packet("metrics")
         def export(key, kind):
             return a.post("/v1/"+kind, headers={"Authorization":"Bearer "+key,
-                "Content-Type":"application/x-protobuf"}, content=spans() if kind=="traces" else packet(kind))
+                "Content-Type":"application/x-protobuf"}, content=spans() if kind=="traces" else metric_export if kind=="metrics" else packet(kind))
         assert export(keys[0],"traces").status_code == 401
         for kind in ("traces","logs","metrics"):
             assert export(replacement,kind).status_code == 200
             assert a.get(status).json()["status"] == "acknowledged"
             assert b.get(status).json()["status"] == "unknown"
+        # A replacement worker can suppress the same normalized payload via PostgreSQL.
+        previous_store = main.app.state.tinybird
+        other_store = tb.Tinybird()
+        assert other_store.shared
+        monkeypatch.setattr(main.app.state, "tinybird", other_store)
+        assert export(replacement,"metrics").status_code == 200
+        assert not other_store.usage["writes"]
+        monkeypatch.setattr(main.app.state, "tinybird", previous_store)
+        for member, spent in ((a, 3), (b, 0)):
+            quota = member.get("/api/v1/storage/usage").json()
+            assert quota["attempts"] == spent and quota["budget"] == 450
+            assert 0 < quota["read_remaining"] <= 300
+        assert b.get("/api/v1/traces").json()["items"] == []
+        assert b.get("/api/v1/signals").status_code == 200
+        assert a.get("/api/v1/storage/usage").json()["attempts"] == 3
         fail = True
         assert export(keys[1],"logs").status_code == 503
         assert b.get(status).json()["status"] == "failed"

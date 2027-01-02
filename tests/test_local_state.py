@@ -151,3 +151,14 @@ def test_postgres_worker_replacement(monkeypatch):
     with ledger.transaction() as db:
         db.execute("UPDATE traceforge_allowance SET day=day-1,until_at=now()")
     assert Ledger().reserve("a",11,7) == (True,1,1)
+    keys = [b"first", b"second"]
+    old, selected = ledger.claim(keys)
+    assert selected == keys
+    with pytest.raises(HTTPException):
+        Ledger().claim(keys)
+    with ledger.transaction() as db:
+        db.execute("UPDATE traceforge_receipt SET expires=now()")
+    valid, claimed = Ledger().claim(keys)
+    ledger.finish(old, keys, False)
+    ledger.finish(valid, claimed, True)
+    assert not Ledger().claim(keys[::-1])[1]
