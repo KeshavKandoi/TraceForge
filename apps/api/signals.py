@@ -105,7 +105,7 @@ async def ingest(request, workspace, kind):
                 native.record_delivery(request.app.state, workspace, True)
         except HTTPException as error:
             native.record_delivery(request.app.state, workspace, False)
-            return native.otlp_error(error.status_code, error.detail)
+            return native.otlp_error(error.status_code, error.detail, error.headers)
         except (DecodeError, ValueError, OverflowError):
             return native.otlp_error(400, "Invalid or unsupported signal batch")
         except (TimeoutError, httpx.HTTPError, KeyError):
