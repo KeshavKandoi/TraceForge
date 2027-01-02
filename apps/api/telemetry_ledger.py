@@ -1,6 +1,7 @@
 """One UTC allowance across API workers. No telemetry payloads in account storage."""
 import hashlib
 import os
+import uuid
 from contextlib import contextmanager
 
 import psycopg
@@ -26,6 +27,7 @@ class Ledger:
                     until_at timestamptz);
                 CREATE TABLE IF NOT EXISTS traceforge_receipt(
                     digest bytea PRIMARY KEY, expires timestamptz, accepted boolean);
+                ALTER TABLE traceforge_receipt ADD COLUMN IF NOT EXISTS lease uuid;
                 CREATE INDEX IF NOT EXISTS traceforge_receipt_expiry ON traceforge_receipt(expires)
             """)
 
@@ -63,6 +65,7 @@ class Ledger:
         return self.deadline("watch-" + hashlib.sha256(tenant.encode()).hexdigest(), seconds, False)
 
     def claim(self, identities):
+        lease = uuid.uuid4()
         with self.transaction() as db:
             db.execute("DELETE FROM traceforge_receipt WHERE expires<=now()")
             existing = dict(db.execute("SELECT digest,accepted FROM traceforge_receipt WHERE digest=ANY(%s)",
@@ -72,14 +75,14 @@ class Ledger:
             fresh = [key for key in identities if key not in existing]
             if fresh:
                 with db.cursor() as cursor:
-                    cursor.executemany("INSERT INTO traceforge_receipt VALUES (%s,now()+interval '60 seconds',false)",
-                                       [(key,) for key in fresh])
-            return fresh
+                    cursor.executemany("INSERT INTO traceforge_receipt(digest,expires,accepted,lease) VALUES (%s,now()+interval '60 seconds',false,%s)",
+                                       [(key, lease) for key in fresh])
+            return lease, fresh
 
-    def finish(self, identities, success):
+    def finish(self, lease, identities, success):
         with self.transaction() as db:
             if success:
-                db.execute("UPDATE traceforge_receipt SET accepted=true,expires=now()+interval '24 hours' WHERE digest=ANY(%s)",
-                           (identities,))
+                db.execute("UPDATE traceforge_receipt SET accepted=true,expires=now()+interval '24 hours' WHERE digest=ANY(%s) AND lease=%s AND NOT accepted",
+                           (identities, lease))
             else:
-                db.execute("DELETE FROM traceforge_receipt WHERE digest=ANY(%s) AND NOT accepted", (identities,))
+                db.execute("DELETE FROM traceforge_receipt WHERE digest=ANY(%s) AND lease=%s AND NOT accepted", (identities, lease))
