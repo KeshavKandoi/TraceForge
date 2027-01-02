@@ -750,8 +750,12 @@ async def storage_usage(request: Request, response: Response):
         return {"backend": "clickhouse"}
     # Never reveal other tenants' operations or workspace identifiers.
     report = await store.snapshot(request.state.workspace)
+    read_cap, workspace_cap = store.ceilings("reads")
+    spent = store.tenants[request.state.workspace]
+    read_left = max(0, min(read_cap - report.get("attempts", 0), workspace_cap - spent))
     if request.app.state.multi_user:
-        spent = store.tenants[request.state.workspace]
         return {"backend": "tinybird", "day": report["day"], "budget": store.tenant_limit,
-                "attempts": spent, "remaining": min(report["remaining"], store.tenant_limit-spent)}
+                "attempts": spent, "remaining": max(0, min(report["remaining"], store.tenant_limit-spent)),
+                "read_remaining": read_left}
+    report["read_remaining"] = read_left
     return report
