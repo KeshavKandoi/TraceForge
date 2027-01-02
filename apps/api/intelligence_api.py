@@ -325,6 +325,7 @@ def create_router(authorize, query):
     analyses = OrderedDict()
     overviews = OrderedDict()
     overview_flights = {}
+    overview_waiters = Counter()
     pending_overviews = set()
     slots = asyncio.Semaphore(2)
     active = set()
@@ -669,7 +670,17 @@ def create_router(authorize, query):
                     finished.exception()
 
             flight.add_done_callback(remove)
-        result = await asyncio.shield(flight)
+        overview_waiters[flight] += 1
+        try:
+            result = await asyncio.shield(flight)
+        finally:
+            overview_waiters[flight] -= 1
+            if not overview_waiters[flight]:
+                del overview_waiters[flight]
+                if not flight.done():
+                    flight.cancel()
+                    if overview_flights.get(key) is flight:
+                        del overview_flights[key]
         return with_investigations(workspace, result, "joined" if joined else "computed")
 
     def with_investigations(workspace, result, cache_state):
@@ -1147,19 +1158,8 @@ def create_router(authorize, query):
             request = SimpleNamespace(app=app, state=SimpleNamespace(workspace=tenant))
             try:
                 backend = getattr(app.state, "tinybird", None)
-                journal = getattr(backend,"journal",None)
-                if journal:
-                    # Reserve before calling storage, including a failed or cancelled cycle.
-                    budget = backend.report()
-                    remaining = budget["remaining"]
-                    if remaining < 3:
-                        continue
-                    spacing = interval if not notified else max(300,interval//2)
-                    if remaining < budget["budget"]*.2:
-                        spacing = min(86400,max(3600,interval*2))
-                    if not await asyncio.to_thread(journal.schedule,tenant,spacing):
-                        continue
-
+                if backend and not await backend.admit_cycle(tenant, interval, bool(notified)):
+                    continue
 
                 info = await overview_result(request,60,7)
                 # The SQL transition survives worker restarts. Missing services
