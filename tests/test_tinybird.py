@@ -61,7 +61,7 @@ def test_independent(config, monkeypatch):
         assert request.headers["authorization"] == "Bearer read-test"
         return httpx.Response(200, json={"data":[]})
     with TestClient(main.app) as client:
-        monkeypatch.setattr(main.app.state.client, "_transport", httpx.MockTransport(answer))
+        monkeypatch.setattr(main.app.state, "client", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
         headers = {"authorization":"Bearer "+"b"*48,"content-type":"application/x-protobuf"}
         for source in ["traces","logs","metrics"]:
             result = client.post("/v1/"+source, headers=headers,
@@ -73,7 +73,7 @@ def test_independent(config, monkeypatch):
         assert client.get("/api/v1/signals").status_code == 200
         assert client.get("/api/v1/traces").status_code == 200
         assert client.get("/api/v1/storage/usage").json()["writes"] == 3
-        assert len(calls) == 6
+        assert len(calls) == 5
 
 
 def test_sql(config):
@@ -149,6 +149,7 @@ def test_coalescing(config):
 def test_quarantine_and_budget(config):
     store=tb.Tinybird()
     store.limit=2
+    store.write_reserve=0
     async def answer(request):
         if request.url.path.endswith("sql"):
             return httpx.Response(429)
@@ -245,3 +246,147 @@ def test_probe_against_embedded_sql(config, monkeypatch):
         client = httpx.AsyncClient
         monkeypatch.setattr(httpx, "AsyncClient", lambda **args: client(transport=httpx.MockTransport(answer), **args))
         asyncio.run(smoke_tinybird.run(SimpleNamespace(read_only=False, approved_write=True)))
+
+
+def test_daily_workload(config, monkeypatch):
+    """UTC day, three tabs per workspace, half-hour reads and hourly exports."""
+    from types import SimpleNamespace
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("TRACEFORGE_MULTI_USER", "1")
+    store = tb.Tinybird()
+    now = 0
+    from datetime import datetime
+
+    class Clock:
+        @staticmethod
+        def now(zone):
+            return datetime.fromtimestamp(1893456000 + now, zone)
+
+    monkeypatch.setattr(tb, "datetime", Clock)
+    store.reset()
+    monkeypatch.setattr(tb, "time", SimpleNamespace(monotonic=lambda: now))
+    attempts = 0
+
+    async def answer(req):
+        nonlocal attempts
+        attempts += 1
+        if req.url.path.endswith("sql") and attempts in (1, 3, 7):
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"data": [{"n": 1}], "successful_rows": len(req.content.splitlines())})
+
+    async def run():
+        nonlocal now
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            store.window = 0
+            for tick in range(48):
+                for tenant in ("a", "b", "c"):
+                    assert await store.admit_cycle(tenant, 1800, False)
+                    assert not await store.admit_cycle(tenant, 1800, False)
+                    for sql in ("SELECT 1 FROM otel_traces", "SELECT 2 FROM otel_traces"):
+                        for retry in range(2):
+                            try:
+                                await asyncio.gather(*(store.query(client, sql, {}, tenant) for _ in range(3)))
+                                break
+                            except HTTPException as error:
+                                assert retry == 0 and error.status_code == 429
+                                now += 1
+                    if tick % 2 == 0:
+                        await store.write(client, tb.TRACES, native.decode_traces(spans(), tenant), tenant)
+                        await asyncio.gather(*(store.write(client, tb.SIGNALS,
+                            signals.normalize(packet(kind), kind, tenant), tenant) for kind in ("logs", "metrics")))
+                if tick < 47:
+                    now += 1800
+            assert attempts == store.report()["attempts"] == 435
+            assert store.usage["coalesced"] >= 576
+            while store.tenants["a"] < store.ceilings("reads")[1]:
+                store.charge("a", "reads")
+            with pytest.raises(HTTPException):
+                store.charge("a", "reads")
+            while store.usage["attempts"] < store.ceilings("reads")[0]:
+                store.charge("b", "reads")
+            with pytest.raises(HTTPException):
+                store.charge("c", "reads")
+            for _ in range(300):
+                await store.send(client, "c", tb.TRACES, b"{}")
+            with pytest.raises(HTTPException):
+                await store.send(client, "c", tb.TRACES, b"{}")
+            assert store.report()["attempts"] == 900
+            now = 86400
+            assert store.report()["remaining"] == 900
+            assert not store.tenants
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not __import__("os").getenv("TF_DISPOSABLE_PG"), reason="Needs local PostgreSQL")
+def test_rotation_and_delivery(config, monkeypatch):
+    import os
+    import secrets
+    monkeypatch.setenv("DATABASE_URL", os.environ["TF_DISPOSABLE_PG"])
+    monkeypatch.setenv("TRACEFORGE_MULTI_USER", "1")
+    status = "/api/v1/ingestion/status"
+    key_path = "/api/v1/integrations/ingestion-key"
+    fail = False
+
+    async def answer(req):
+        if fail:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"successful_rows": len(req.content.splitlines()), "data": []})
+
+    with TestClient(main.app, base_url="https://testserver") as a:
+        b = TestClient(main.app, base_url="https://testserver")
+        monkeypatch.setattr(main.app.state, "client", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+        keys = []
+        for client in (a, b):
+            login = dict(email=secrets.token_hex(8)+"@test.local", password=secrets.token_hex(16))
+            assert client.post("/api/v1/auth/signup", json=dict(login, username="tester")).status_code == 201
+            assert client.post("/api/v1/auth/login", json=login).status_code == 200
+            keys.append(client.get(key_path).json()["key"])
+            assert client.get(status).json()["status"] == "unknown"
+        replacement = a.post("/api/v1/integrations/rotate", json={}).json()["key"]
+        assert replacement != keys[0] and b.get(key_path).json()["key"] == keys[1]
+
+        def export(key, kind):
+            return a.post("/v1/"+kind, headers={"Authorization":"Bearer "+key,
+                "Content-Type":"application/x-protobuf"}, content=spans() if kind=="traces" else packet(kind))
+        assert export(keys[0],"traces").status_code == 401
+        for kind in ("traces","logs","metrics"):
+            assert export(replacement,kind).status_code == 200
+            assert a.get(status).json()["status"] == "acknowledged"
+            assert b.get(status).json()["status"] == "unknown"
+        fail = True
+        assert export(keys[1],"logs").status_code == 503
+        assert b.get(status).json()["status"] == "failed"
+        assert a.get(status).json()["status"] == "acknowledged"
+        workspace = replacement[3:].split(".")[0]
+        main.app.state.delivery[workspace] = (time.time()-3601,True)
+        assert a.get(status).json()["status"] == "stale"
+
+
+def test_abandoned_query_is_cancelled(config):
+    async def run():
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        store = tb.Tinybird()
+
+        async def hang(req):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(hang)) as client:
+            async def read():
+                return await store.query(client, "SELECT 1 FROM otel_traces", {}, "a")
+            first = asyncio.create_task(read())
+            await asyncio.wait_for(started.wait(), 1)
+            second = asyncio.create_task(read())
+            await asyncio.sleep(0)
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+            assert not cancelled.is_set()
+            second.cancel()
+            await asyncio.gather(second, return_exceptions=True)
+            await asyncio.wait_for(cancelled.wait(), 1)
+            assert not store.waiters and not store.flights
+    asyncio.run(run())
