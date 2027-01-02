@@ -1,3 +1,6 @@
+TOKEN tf-render-reader READ
+TOKEN tf-render-writer APPEND
+
 SCHEMA >
     `Workspace` String `json:$.Workspace`,
     `EventTime` DateTime `json:$.EventTime`,
@@ -13,6 +16,6 @@ SCHEMA >
     `Fingerprint` String `json:$.Fingerprint`
 
 ENGINE "MergeTree"
-ENGINE_PARTITION_KEY "toYYYYMM(EventTime)"
+ENGINE_PARTITION_KEY "toDate(EventTime)"
 ENGINE_SORTING_KEY "Workspace, EventTime, Service, Trace"
 ENGINE_TTL "EventTime + toIntervalDay(7)"
