@@ -7,8 +7,8 @@ import { liveRefresh, refreshDelay, RefreshError } from "./live-refresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Detail } from "./trace-timing";
 
-export default function IntegrationGuide({ endpoint, token, authenticated, onUnlock, onTrace }: {
-  endpoint: string; token: string; authenticated: boolean; onUnlock: () => void; onTrace: (id: string) => void;
+export default function IntegrationGuide({ endpoint, token, authenticated, multiUser, onUnlock, onTrace }: {
+  endpoint: string; token: string; authenticated: boolean; multiUser: boolean; onUnlock: () => void; onTrace: (id: string) => void;
 }) {
   const [credential, setCredential] = useState("");
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -18,24 +18,12 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [debug, setDebug] = useState(false);
   const [deployment, setDeployment] = useState<"local" | "docker" | "compose" | "managed" | "vps" | "kubernetes" | "serverless" | "edge" | "browser">("local");
   const [nodeFramework, setNodeFramework] = useState<"node" | "express" | "fastify" | "typescript">("node");
-  const [usage, setUsage] = useState<{backend: string; remaining: number; budget: number; attempts?: number}>();
-  useEffect(() => {
-    setUsage(undefined);
-    if (!authenticated) return;
-    const controller = new AbortController();
-    void apiRequest("storage/usage", {
-      headers: token ? { authorization: `Bearer ${token}` } : undefined,
-      signal: controller.signal, cache: "no-store",
-    }).then(async response => {
-      if (response.ok) {
-        const data = await response.json();
-        if (!controller.signal.aborted) setUsage(data);
-      }
-    }).catch(() => undefined); // A legacy server can still deliver traces.
-    return () => controller.abort();
-  }, [authenticated, token]);
+  const [usage, setUsage] = useState<{backend: string; remaining: number; budget: number; attempts?: number; read_remaining?: number}>();
+  const [quotaUnavailable, setQuotaUnavailable] = useState(false);
+  const [delivery, setDelivery] = useState("loading");
+  const [rotating, setRotating] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
-  const [storageError, setStorageError] = useState(false);
   const [language, setLanguage] = useState<"node" | "next" | "python" | "otel">("node");
   const [startupInput, setStartupInput] = useState("");
   const [startedAt, setStartedAt] = useState<number>();
@@ -49,31 +37,49 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [deliveryUnavailable, setDeliveryUnavailable] = useState(false);
-
-
   const refreshDelivery = useCallback(async (signal: AbortSignal) => {
-    const [deliveryResult, healthResult] = await Promise.allSettled([
-      apiRequest("integrations/status", {
-        headers: token ? { authorization: `Bearer ${token}` } : undefined,
-        cache: "no-store", signal,
-      }).then(response => {
-        if (!response.ok) throw new RefreshError(response, "Delivery status unavailable");
-        return response.json();
-      }),
-      apiRequest("ingestion/status", { cache: "no-store", signal })
-        .then(response => response.ok ? response.json() : null),
-    ]);
-    if (signal?.aborted) return;
-    setDeliveryUnavailable(deliveryResult.status === "rejected");
-    if (deliveryResult.status === "rejected") throw deliveryResult.reason;
-    setStorageError(healthResult.status === "fulfilled" && healthResult.value?.writerUnavailable === true);
+    const options = { headers: token ? { authorization: `Bearer ${token}` } : undefined, signal };
+    const check = async (path: string) => {
+      const response = await apiRequest(path, options);
+      if (!response.ok) throw new RefreshError(response, "Status unavailable");
+      return response.json();
+    };
+    const [health, quota] = await Promise.allSettled([check("ingestion/status"), check("storage/usage")]);
+    if (signal.aborted) return;
+    setUsage(quota.status === "fulfilled" ? quota.value : undefined);
+    setQuotaUnavailable(quota.status === "rejected");
+    setDelivery(health.status === "fulfilled" ? health.value?.status ?? "unknown" : "unavailable");
+    if (health.status === "rejected") throw health.reason;
+    if (quota.status === "rejected") throw quota.reason;
   }, [token]);
 
   useEffect(() => {
     if (!authenticated || deployment === "browser") return;
     return liveRefresh(refreshDelay("Integrations"), refreshDelivery);
-  }, [authenticated, deployment, refreshDelivery]);
+  }, [authenticated, deployment, refreshDelivery, refreshVersion]);
+
+  async function rotateKey() {
+    if (rotating || !window.confirm("Revoke the current workspace key immediately? Every exporter must be updated with the replacement.")) return;
+    setRotating(true);
+    setRevealed(false);
+    setCredential("");
+    setVerification(undefined);
+    setStartedAt(undefined);
+    try {
+      const reply = await apiRequest("integrations/rotate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      if (!reply.ok) throw new Error();
+      const { key } = await reply.json();
+      if (!key || typeof key !== "string") throw new Error();
+      setCredential(key);
+      setStatus("Key rotated. Replace the configuration in every exporter and restart them.");
+    } catch {
+      setStatus("Rotation could not be confirmed. Reload the current key before trying again.");
+    } finally {
+      setRotating(false);
+    }
+  }
 
   const safeServiceName = serviceName.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 128) || "my-app";
   const traceId = probeId.trim().toLowerCase();
@@ -317,11 +323,19 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     <h2>Connect an app</h2>
     {usage?.backend === "tinybird" && <section className="integration-step">
       <h3>Tinybird · daily API budget</h3>
-      <p role="status">{usage.remaining} of {usage.budget} local attempts available at last check.
+      <p role="status">{usage.remaining} of {usage.budget} requests available at last check.
         {usage.remaining <= usage.budget * 0.2 && " Reduce polling or increase exporter batch sizes."}</p>
+      {typeof usage.read_remaining === "number" && <p>{usage.read_remaining === 0
+        ? "Read allowance exhausted. Remaining attempts are reserved for ingestion."
+        : `Up to ${usage.read_remaining} more reads are available within this budget.`}</p>}
       <meter min={0} max={usage.budget} value={usage.remaining} aria-label="Local telemetry request budget remaining" />
-      <p>These counters cover the current API process since startup or midnight UTC. Check the Tinybird console for organization usage.</p>
+      <p>Resets at midnight UTC. Reads may stop earlier to reserve writes. Other clients can consume the organization allowance.</p>
     </section>}
+    {authenticated && deployment !== "browser" && <>
+      <p role="status">Last export · {({ acknowledged: "Storage acknowledged the export", stale: "Last report is over an hour old", failed: "Delivery failed. Check the exporter and budget.", unknown: "No recent report", unavailable: "Delivery status unavailable", loading: "Checking delivery…" } as Record<string,string>)[delivery] ?? "No recent report"}</p>
+      {quotaUnavailable && <p role="status">Request budget unavailable. Retry when account storage recovers.</p>}
+      <button type="button" onClick={() => setRefreshVersion(value => value + 1)}>Refresh delivery and budget</button>
+    </>}
     <section className="integration-step">
       <h3>1. Select your application</h3>
       <div className="controls">
@@ -388,7 +402,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
       {endpoint.startsWith("http:") && <p role="status">This loopback endpoint is for local processes. Containers and remote runtimes need a reachable HTTPS endpoint.</p>}
       {!reachableEndpoint ? <p role="status">Configure a reachable HTTPS trace endpoint on this TraceForge instance before connecting a remote application.</p> :
         !authenticated ? <button type="button" className="accent" onClick={onUnlock}>Unlock workspace to connect</button> :
-        loading ? <p role="status">Loading your connection URL…</p> : !connectionUrl ?
+        rotating ? <p role="status">Rotating ingestion key…</p> : loading ? <p role="status">Loading your connection URL…</p> : !connectionUrl ?
           <button type="button" onClick={() => setConnectionAttempt(value => value + 1)}>Retry connection setup</button> : <>
           {language === "otel" && <p>{edge ? "Collector export destination" : "Trace endpoint"} <code>{endpoint}</code>. Use HTTP protobuf with Bearer authorization and compression disabled.</p>}
           <div className="integration-config">
@@ -405,6 +419,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
               onClick={() => void copySetting(environment, "Environment variables copied.")}>
               <Copy size={16}/> Copy environment variables
             </button>
+            {multiUser && <button type="button" disabled={rotating} onClick={() => void rotateKey()}>Rotate ingestion key</button>}
           </div>
         </>}
       {status && <p className="integration-feedback" role="status">{status}</p>}
@@ -444,7 +459,7 @@ export default function IntegrationGuide({ endpoint, token, authenticated, onUnl
     <section className="integration-step">
       <h3>3. Verify connection</h3>
       {browser ? <p>Verify fresh traffic from your instrumented backend.</p> : !authenticated ? <p>Sign in to verify workspace trace storage.</p> : <>
-      <p role="status">{storageError || deliveryUnavailable || probeResult?.problem ? "Connection problem" : probeResult?.found ? (probeResult.diagnostic ? "Diagnostic trace received" : "Application connected") : startedAt ? "Waiting for fresh application traces" : "Not connected"}</p>
+      <p role="status">{delivery === "failed" || delivery === "unavailable" || probeResult?.problem ? "Connection problem" : probeResult?.found ? (probeResult.diagnostic ? "Diagnostic trace received" : "Application connected") : startedAt ? "Waiting for fresh application traces" : "Not connected"}</p>
       <div className="controls">
         <button disabled={checking} onClick={() => { setStartedAt(Date.now()); setVerification(undefined); }}>Start verification</button>
         <button disabled={!startedAt || checking} onClick={() => void checkApplication()}>{checking ? "Checking…" : "Check for app traces"}</button>
