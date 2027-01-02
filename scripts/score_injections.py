@@ -22,6 +22,8 @@ def rank(engine, rows):
         return evidence.rank_enhanced(rows)
     if engine=="local":
         return evidence.rank_v1(rows)
+    if engine not in {"graph", "temporal", "primary"}:
+        raise ValueError(f"Unknown ranking engine: {engine}")
     graph=intelligence.analyze_graph(rows)
     if engine=="graph":
         return graph["candidate_ranking"]

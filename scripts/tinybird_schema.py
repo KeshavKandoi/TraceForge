@@ -19,11 +19,14 @@ SIGNAL_FIELDS = dict(Recorded="String", Service="String", Revision="String", Tra
 def schema(fields, sort, days):
     columns = {"Workspace": "String", "EventTime": "DateTime", **fields}
     definitions = ",\n".join(f"    `{key}` {kind} `json:$.{key}`" for key, kind in columns.items())
-    return f'''SCHEMA >
+    return f'''TOKEN tf-render-reader READ
+TOKEN tf-render-writer APPEND
+
+SCHEMA >
 {definitions}
 
 ENGINE "MergeTree"
-ENGINE_PARTITION_KEY "toYYYYMM(EventTime)"
+ENGINE_PARTITION_KEY "toDate(EventTime)"
 ENGINE_SORTING_KEY "Workspace, EventTime, {sort}"
 ENGINE_TTL "EventTime + toIntervalDay({days})"
 '''
