@@ -76,9 +76,12 @@ def protobuf_response(message, status=200):
     return Response(message.SerializeToString(), status, headers, "application/x-protobuf")
 
 
-def otlp_error(status, message):
-    return protobuf_response(Status(code={400: 3, 401: 16, 404: 5, 413: 8, 415: 3,
+def otlp_error(status, message, headers=None):
+    response = protobuf_response(Status(code={400: 3, 401: 16, 404: 5, 413: 8, 415: 3,
                                           429: 8, 503: 14}[status], message=message), status)
+    if headers and "Retry-After" in headers:
+        response.headers["Retry-After"] = headers["Retry-After"]
+    return response
 
 
 def safe_text(text, limit=4096):
@@ -299,7 +302,7 @@ async def ingest(request, workspace):
                     stored = await store.write(request.app.state.client, TRACES, batch.payload, workspace)
                 except HTTPException as error:
                     stats.update(outcome="storage_error", rejected=batch.retained)
-                    return otlp_error(error.status_code, error.detail)
+                    return otlp_error(error.status_code, error.detail, error.headers)
             else:
                 stored = await write_batch(request.app.state.client, batch.payload, stats)
             if not stored:
