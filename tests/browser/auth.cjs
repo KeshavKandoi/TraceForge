@@ -54,6 +54,11 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
       res.setHeader("Set-Cookie", `${cookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`);
       return json(200, { signed_in: false });
     }
+    if (path === "integrations/rotate") {
+      assert.equal(req.method, "POST");
+      assert.ok(hasCookie);
+      return json(200, {key: "r".repeat(48)});
+    }
     if (req.method === "POST") {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -89,6 +94,8 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
     if (path === `traces/${outgoingTraceId}`) {
       return json(200, { trace_id: outgoingTraceId, spans: [freshApplicationSpan ?? outgoingSpan], truncated: false });
     }
+    if (path === "storage/usage") return json(200, {backend:"tinybird", remaining:301, budget:450, read_remaining:151});
+    if (path === "ingestion/status") return json(200, {status:"stale"});
     if (path === "integrations/ingestion-key") return json(200, { key: "k".repeat(48) });
     if (path === "integrations/status") return json(200, { connected: true });
     if (path === `traces/${probeId}`) {
@@ -287,6 +294,13 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
 
   await page.getByRole("button", { name: "Integrations", exact: true }).click();
   await page.getByLabel("Runtime").selectOption("next");
+  await page.getByText(/151 more reads/).waitFor();
+  await page.getByText(/Last report is over an hour old/).waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Rotate ingestion key" }).click();
+  await page.getByText(/Key rotated/).waitFor();
+  assert.equal(calls["integrations/rotate"], 1);
+  assert.equal(calls["integrations/status"] || 0, 0);
   await page.getByRole("button", { name: "Show credentials" }).click();
   await page.getByText(/NODE_OPTIONS="--require=@traceforge-cloud\/node"/).waitFor();
   assert.equal(await page.getByText(/TRACEFORGE_LOG_EXPORTS=1/).count(), 0);
@@ -322,7 +336,8 @@ test("account submission, outages, reload, and cross-tab revocation", { timeout:
   await page.getByRole("link", { name: "Configure the Collector bridge" }).waitFor();
   await page.getByLabel("Deployment").selectOption("browser");
   assert.equal(await page.getByRole("button", { name: "Copy environment variables" }).count(), 0);
-  assert.equal(await page.locator(".integration-step").count(), 3);
+  assert.equal(await page.locator(".integration-step").count(), 4);
+  await page.getByRole("meter").waitFor();
   const secondTab = await context.newPage();
   for (const path of ["/", "/login", "/signup"]) {
     await secondTab.goto(origin + path);

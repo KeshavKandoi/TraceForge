@@ -58,7 +58,7 @@ export function liveRefresh(interval: number, request: (signal: AbortSignal) => 
         void run();
       } else {
         schedule(controller.signal.aborted ? 0 : failures
-          ? Math.min(60000, interval * 2 ** Math.min(failures, 4)) * (0.85 + Math.random() * .3)
+          ? Math.min(Math.max(interval, 60000), interval * 2 ** Math.min(failures, 4)) * (0.85 + Math.random() * .3)
           : interval);
       }
     }
