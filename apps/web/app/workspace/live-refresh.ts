@@ -5,6 +5,11 @@ export const refreshIntervals: Record<string, number> = {
   Integrations: 15000,
 };
 
+export function refreshDelay(page: string) {
+  return process.env.NEXT_PUBLIC_TELEMETRY_STORAGE_BACKEND === "tinybird"
+    ? 1_800_000 : refreshIntervals[page];
+}
+
 export class RefreshError extends Error {
   readonly status: number;
   readonly retryAt: number;
