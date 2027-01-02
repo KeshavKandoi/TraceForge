@@ -325,6 +325,25 @@ def begin_ingestion(request):
     return time.monotonic()
 
 
+def record_delivery(state, workspace, success):
+    if not hasattr(state, "delivery"):
+        state.delivery = {}
+    if workspace not in state.delivery and len(state.delivery) >= 1024:
+        state.delivery.pop(next(iter(state.delivery)))
+    state.delivery[workspace] = (time.time(), success)
+
+
+def delivery_status(state, workspace):
+    stamp, ok = getattr(state, "delivery", {}).get(workspace, (None, False))
+    if stamp is None:
+        status = "unknown"
+    elif time.time() - stamp > 3600:
+        status = "stale"
+    else:
+        status = "acknowledged" if ok else "failed"
+    return {"status": status, "timestamp": stamp, "writerUnavailable": status == "failed"}
+
+
 def finish_ingestion(request, started, response=None):
     stats = request.state.ingestion_stats
     status = response.status_code if response is not None else 500
@@ -334,6 +353,9 @@ def finish_ingestion(request, started, response=None):
     stats.update(http_status=status, duration_ms=round((time.monotonic() - started) * 1000, 1))
     stats.setdefault("outcome", "rejected")
     state = request.app.state
+    workspace = getattr(request.state, "ingestion_workspace", None)
+    if workspace is not None and stats["attempted_rows"] and (stats["storage_acknowledged"] or status >= 429):
+        record_delivery(state, workspace, stats["storage_acknowledged"])
     if stats["storage_acknowledged"]:
         state.last_ingestion_ack = time.time()
     if status >= 500:
